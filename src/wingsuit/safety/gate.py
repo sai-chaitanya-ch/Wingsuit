@@ -721,7 +721,11 @@ def _windows_caret_reading(text: str) -> str:
     a PowerShell backtick before a letter goes. It drops a ^ that
     normalize_windows_for_deny keeps (`rd^ x`, ^`del), so WINDOWS_DENY_TEXT
     reads it as one more text; the other readings stay, so it only adds denies."""
-    out = _WIN_CARET_OR_BT_NL_RE.sub(" ", text) if ("^\n" in text or "^\r\n" in text or "`\n" in text or "`\r\n" in text) else text
+    out = (
+        _WIN_CARET_OR_BT_NL_RE.sub(" ", text)
+        if ("^\n" in text or "^\r\n" in text or "`\n" in text or "`\r\n" in text)
+        else text
+    )
     if "'" in out or '"' in out:
         out = _WIN_QUOTE_WORD_RE.sub(r"\2", out)
     if "^" in out:
