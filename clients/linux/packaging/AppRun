@@ -1,21 +1,21 @@
 #!/bin/sh
-# Freefall AppImage entry point.
+# Wingsuit AppImage entry point.
 #
-#   Freefall.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
+#   Wingsuit.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
 #                                      none is running, then the client
-#   Freefall.AppImage brain [flags]    run only the brain (loopback)
-#   Freefall.AppImage client [flags]   run only the client
+#   Wingsuit.AppImage brain [flags]    run only the brain (loopback)
+#   Wingsuit.AppImage client [flags]   run only the client
 #
-# Client flags: freefall-linux --help. Dry-run is the default mode; full
+# Client flags: wingsuit-linux --help. Dry-run is the default mode; full
 # screen is the default capture, --private NAME binds one app instead.
 set -eu
 HERE="$(dirname "$(readlink -f "$0")")"
 PY="$HERE/python/bin/python3"
-CLIENT="$HERE/usr/bin/freefall-linux"
+CLIENT="$HERE/usr/bin/wingsuit-linux"
 export PYTHONNOUSERSITE=1
 
 brain() {
-  exec "$PY" -I -c 'import sys; from freefall.cli import main; sys.argv[0] = "freefall-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"
+  exec "$PY" -I -c 'import sys; from wingsuit.cli import main; sys.argv[0] = "wingsuit-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"
 }
 
 listening() {
@@ -24,7 +24,7 @@ listening() {
 
 # The install command for PipeWire's library on this distribution.
 pipewire_install() {
-  release=${FREEFALL_OS_RELEASE:-/etc/os-release}
+  release=${WINGSUIT_OS_RELEASE:-/etc/os-release}
   ids=
   if [ -r "$release" ]; then
     ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' "$release" | tr -d '"' | tr '\n' ' ')
@@ -42,12 +42,12 @@ pipewire_install() {
 # It is not in the AppImage: it has to match the PipeWire on this computer.
 # Without it the client cannot even start, so say what to install instead.
 need_pipewire() {
-  [ -e "$HERE/usr/share/freefall/needs-libpipewire" ] || return 0
+  [ -e "$HERE/usr/share/wingsuit/needs-libpipewire" ] || return 0
   "$PY" -I -c 'import ctypes; ctypes.CDLL("libpipewire-0.3.so.0")' 2>/dev/null && return 0
   {
-    echo "error: Freefall's Linux client needs PipeWire's library (libpipewire-0.3.so.0), and this system does not have it."
+    echo "error: Wingsuit's Linux client needs PipeWire's library (libpipewire-0.3.so.0), and this system does not have it."
     echo "Install it with: $(pipewire_install)"
-    echo "Then start Freefall again."
+    echo "Then start Wingsuit again."
   } >&2
   exit 1
 }
@@ -60,10 +60,10 @@ esac
 need_pipewire
 
 # Only the token made below proves a brain; never one from the environment.
-unset FREEFALL_OWNER_TOKEN FREEFALL_OWNER_BRAIN
-# A brain already listens: the client uses it. If it is another Freefall's
-# brain, which serves only the Freefall that started it, the client says so in
-# plain words and exits 3 (close the other Freefall first).
+unset WINGSUIT_OWNER_TOKEN WINGSUIT_OWNER_BRAIN
+# A brain already listens: the client uses it. If it is another Wingsuit's
+# brain, which serves only the Wingsuit that started it, the client says so in
+# plain words and exits 3 (close the other Wingsuit first).
 if listening; then
   exec "$CLIENT" "$@"
 fi
@@ -94,11 +94,11 @@ trap 'exit 143' TERM
 # answer before anything is sent, so a program that only holds the port gets
 # nothing (same handshake as the Mac app). A brain this script did not start
 # (the exec above) gets no token, and the client says it is not verified.
-FREEFALL_OWNER_TOKEN=$("$PY" -I -c 'import secrets; print(secrets.token_hex(32))')
-FREEFALL_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session
-export FREEFALL_OWNER_TOKEN FREEFALL_OWNER_BRAIN
+WINGSUIT_OWNER_TOKEN=$("$PY" -I -c 'import secrets; print(secrets.token_hex(32))')
+WINGSUIT_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session
+export WINGSUIT_OWNER_TOKEN WINGSUIT_OWNER_BRAIN
 # The brain keeps the shell's keys, but a hosted safety check or speech-to-text
-# only when named (public #1250); `Freefall.AppImage brain` run by hand does not add it.
+# only when named (public #1250); `Wingsuit.AppImage brain` run by hand does not add it.
 ( brain --only-named-hosted ) &
 BRAIN=$!
 i=0

@@ -24,10 +24,12 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     shutil.copyfile(REPO / SCRIPT, script)
     (root / CHECK_MSI).parent.mkdir(parents=True)
     shutil.copyfile(REPO / CHECK_MSI, root / CHECK_MSI)
-    exe = root / "clients/target/release/freefall-windows.exe"
+    exe = root / "clients/target/release/wingsuit-windows.exe"
+    app_exe = root / "clients/target/release/wingsuit-app.exe"
     exe.parent.mkdir(parents=True)
     client = pe(["KERNEL32.dll"])  # a client the import check passes
     exe.write_bytes(client)
+    app_exe.write_bytes(client)
     stage = script.parent / "out/stage"
     stage.mkdir(parents=True)
     stale = stage / "stale.txt"
@@ -37,8 +39,11 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     $ErrorActionPreference = 'Stop'
     function cargo {
         $global:LASTEXITCODE = 0
-        $exe = Join-Path $env:CHECKOUT 'clients\target\release\freefall-windows.exe'
-        @{ reason = 'compiler-artifact'; target = @{ name = 'freefall-windows' }; executable = $exe } |
+        $exe = Join-Path $env:CHECKOUT 'clients\target\release\wingsuit-windows.exe'
+        $appExe = Join-Path $env:CHECKOUT 'clients\target\release\wingsuit-app.exe'
+        @{ reason = 'compiler-artifact'; target = @{ name = 'wingsuit-windows' }; executable = $exe } |
+            ConvertTo-Json -Compress
+        @{ reason = 'compiler-artifact'; target = @{ name = 'wingsuit-app' }; executable = $appExe } |
             ConvertTo-Json -Compress
     }
     function Invoke-WebRequest { throw 'stopped before download' }
@@ -60,3 +65,4 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     )
     assert not stale.exists()
     assert (stage / "bin" / exe.name).read_bytes() == client
+    assert (stage / "bin" / app_exe.name).read_bytes() == client

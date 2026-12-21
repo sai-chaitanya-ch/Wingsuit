@@ -12,25 +12,25 @@ from PIL import Image
 
 from ws_test_server import socket_dir, ws_connection, ws_endpoint
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.cli import pointer_check
-from freefall.clock import SessionClock
-from freefall.commands import Command, Rejected, parse_line
-from freefall.config import Config, load_config
-from freefall.decide.fake import FakeDecider
-from freefall.point import PointerError, get_pointer, guard_for, pointer_url
-from freefall.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
-from freefall.point.gestures import Gesture, Lane, classify
-from freefall.point.wire import Rect, WireError, decode
-from freefall.privacy import box_around
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.server.session import Session
-from freefall.types import Frame
+from wingsuit.act.executor import Executor
+from wingsuit.act.quartz import DryRunBackend
+from wingsuit.brain import Brain, BrainConfig
+from wingsuit.capture.ring import FrameRing
+from wingsuit.cli import pointer_check
+from wingsuit.clock import SessionClock
+from wingsuit.commands import Command, Rejected, parse_line
+from wingsuit.config import Config, load_config
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.point import PointerError, get_pointer, guard_for, pointer_url
+from wingsuit.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
+from wingsuit.point.gestures import Gesture, Lane, classify
+from wingsuit.point.wire import Rect, WireError, decode
+from wingsuit.privacy import box_around
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.safety.gate import SafetyGate
+from wingsuit.safety.killswitch import KillSwitch
+from wingsuit.server.session import Session
+from wingsuit.types import Frame
 from brain_host import as_brain_host
 
 
@@ -185,7 +185,7 @@ def test_classify_reads_each_dexter_gesture():
     assert classify(rows(0.2, 0.3, left=(1, 0, 0, 0)), held=True).kind == "release"
 
 
-def test_lane_maps_gestures_to_gated_freefall_lines():
+def test_lane_maps_gestures_to_gated_wingsuit_lines():
     cap = Rect(50, 40, 300, 200)
     lane = Lane(cap)
 
@@ -241,7 +241,7 @@ def test_pointer_streams_masked_capture_and_maps_steps_to_lines():
 
 
 def test_pointer_times_out_without_the_last_command_ack(monkeypatch):
-    monkeypatch.setattr("freefall.point.dexter.STEP_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("wingsuit.point.dexter.STEP_TIMEOUT_S", 0.01)
     steps = [(rows(0.5, 0.5, left=(1, 0, 0, 0)), None), (rows(0.5, 0.5), "complete")]
     lines = []
 
@@ -402,8 +402,8 @@ def test_pointer_lines_cannot_nest_a_point():
 def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
     """A point line in background mode: each pointer line gets a cmd id, the
     gate and a computer.commands round trip in background mode; nothing else."""
-    from freefall.server import Hub
-    from freefall.server.session import HEADER
+    from wingsuit.server import Hub
+    from wingsuit.server.session import HEADER
 
     pointer = ScriptedPointer(["move 150 100", "click 200 150"])
     monkeypatch.setattr(Session, "pointer", lambda self: pointer if self.target_app else None)
@@ -499,8 +499,8 @@ def empty_config(tmp_path):
 
 
 def test_pointer_config_and_url_rules(monkeypatch, empty_config):
-    monkeypatch.setenv("FREEFALL_POINTER", "dexter")
-    monkeypatch.setenv("FREEFALL_DEXTER_URL", "ws://127.0.0.1:8770/ws")
+    monkeypatch.setenv("WINGSUIT_POINTER", "dexter")
+    monkeypatch.setenv("WINGSUIT_DEXTER_URL", "ws://127.0.0.1:8770/ws")
     cfg = load_config(empty_config)
     assert pointer_url(cfg.pointer, cfg) == "ws://127.0.0.1:8770/ws"
     assert pointer_url("dexter:wss://gpu.example:443/ws", cfg) == "wss://gpu.example:443/ws"
@@ -520,7 +520,7 @@ def test_pointer_config_and_url_rules(monkeypatch, empty_config):
 
 
 def test_url_errors_never_print_a_secret():
-    from freefall.point.dexter import check_url
+    from wingsuit.point.dexter import check_url
 
     at = chr(64)
     bad = [
@@ -549,7 +549,7 @@ def test_remote_cleartext_needs_an_explicit_opt_in(monkeypatch, empty_config):
         pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg)
     with pytest.raises(PointerError, match="unencrypted"):
         pointer_url("dexter:ws://gpu.example:8765/ws", cfg)
-    monkeypatch.setenv("FREEFALL_DEXTER_ALLOW_CLEARTEXT", "1")
+    monkeypatch.setenv("WINGSUIT_DEXTER_ALLOW_CLEARTEXT", "1")
     cfg = load_config(empty_config)
     assert cfg.dexter_allow_cleartext is True
     assert pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg) == "ws://10.0.0.5:8765/ws"
@@ -559,7 +559,7 @@ def test_doctor_pointer_check():
     line, fix = pointer_check(Config())
     assert line.startswith("off") and fix is None
     line, fix = pointer_check(Config(pointer="dexter"))
-    assert "MISCONFIGURED" in line and "FREEFALL_DEXTER_URL" in fix
+    assert "MISCONFIGURED" in line and "WINGSUIT_DEXTER_URL" in fix
 
     async def up(url, key):
         return "model dexter-1-0.8b, 30 Hz, handshake 4 ms"
@@ -589,7 +589,7 @@ def test_probe_handshake_sends_no_frames():
 
 
 def test_mcp_point_tool_quotes_the_instruction():
-    from freefall.mcp import build
+    from wingsuit.mcp import build
 
     class Bridge:
         async def call(self, op, **args):
@@ -603,7 +603,7 @@ def test_mcp_point_tool_quotes_the_instruction():
     server = build(bridge)
 
     async def go():
-        return await server.call_tool("freefall_point", {"instruction": 'Click "Apply" \\ now'})
+        return await server.call_tool("wingsuit_point", {"instruction": 'Click "Apply" \\ now'})
 
     asyncio.run(go())
     op, args = bridge.last

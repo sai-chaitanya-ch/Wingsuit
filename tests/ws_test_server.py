@@ -60,7 +60,7 @@ def owner_fields(token=APP_OWNER_TOKEN, nonce=None):
     the token itself): a fresh nonce and its HMAC."""
     import secrets
 
-    from freefall.server import OWNER_APP_ROLE, owner_proof
+    from wingsuit.server import OWNER_APP_ROLE, owner_proof
 
     nonce = nonce or secrets.token_hex(32)
     return {"owner_nonce": nonce, "owner_proof": owner_proof(token, OWNER_APP_ROLE, nonce)}

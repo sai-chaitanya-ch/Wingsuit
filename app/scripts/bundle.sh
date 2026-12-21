@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build Freefall.app and FixtureApp.app into app/build/.
+# Build Wingsuit.app and FixtureApp.app into app/build/.
 #
 #   scripts/bundle.sh                  release build, ad-hoc signature
-#   FREEFALL_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
-#   FREEFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
+#   WINGSUIT_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
+#   WINGSUIT_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                      Developer ID signature with hardened runtime
 #                                      and a secure timestamp (ready to notarize)
-#   FREEFALL_SIGNING=stable scripts/bundle.sh
+#   WINGSUIT_SIGNING=stable scripts/bundle.sh
 #                                      a stable identity, so macOS keeps the app's
 #                                      privacy permissions across rebuilds (this Mac
 #                                      only). `make app` uses this (public #831).
@@ -15,8 +15,8 @@
 #                                      your Apple Development identity when there is
 #                                      exactly one, else a self-signed one that
 #                                      local-identity.sh creates in its own keychain.
-#                                      FREEFALL_LOCAL_SIGN=1 is the older name.
-#   FREEFALL_SIGNING=adhoc (the default here, and `make app-adhoc`)
+#                                      WINGSUIT_LOCAL_SIGN=1 is the older name.
+#   WINGSUIT_SIGNING=adhoc (the default here, and `make app-adhoc`)
 #                                      ad-hoc signature: every rebuild drops the
 #                                      permissions. The DMG build (scripts/build_dmg.sh)
 #                                      never uses a local identity.
@@ -26,8 +26,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-CONFIG="${FREEFALL_CONFIG:-release}"
-SIGN_ID="${FREEFALL_SIGN_ID:-}"
+CONFIG="${WINGSUIT_CONFIG:-release}"
+SIGN_ID="${WINGSUIT_SIGN_ID:-}"
 OUT="build"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
@@ -58,16 +58,16 @@ sign_choice() {
   fi
 }
 
-SIGNING="${FREEFALL_SIGNING:-adhoc}"
-[ "${FREEFALL_LOCAL_SIGN:-0}" = 1 ] && SIGNING=stable
+SIGNING="${WINGSUIT_SIGNING:-adhoc}"
+[ "${WINGSUIT_LOCAL_SIGN:-0}" = 1 ] && SIGNING=stable
 case "$SIGNING" in
   adhoc|stable) ;;
-  *) echo "error: FREEFALL_SIGNING must be adhoc or stable, not $SIGNING" >&2; exit 2 ;;
+  *) echo "error: WINGSUIT_SIGNING must be adhoc or stable, not $SIGNING" >&2; exit 2 ;;
 esac
-LOCAL_KC="$HOME/Library/Keychains/freefall-signing.keychain-db"
+LOCAL_KC="$HOME/Library/Keychains/wingsuit-signing.keychain-db"
 SIGNED_WITH=""
 if [ -n "$SIGN_ID" ]; then
-  SIGNED_WITH="the identity in FREEFALL_SIGN_ID"
+  SIGNED_WITH="the identity in WINGSUIT_SIGN_ID"
 elif [ "$SIGNING" = stable ]; then
   have_local=0
   [ -f "$LOCAL_KC" ] && have_local=1
@@ -84,7 +84,7 @@ elif [ "$SIGNING" = stable ]; then
       trap 'printf "%s\n" "$OLD_KCS" | set_keychains' EXIT
       SIGN_ID="$(scripts/local-identity.sh)"
       SIGN_KC="$LOCAL_KC"
-      SIGNED_WITH="the local identity \"Freefall Local Signing\" (its own keychain, $LOCAL_KC)"
+      SIGNED_WITH="the local identity \"Wingsuit Local Signing\" (its own keychain, $LOCAL_KC)"
       # codesign only finds identities on the user's keychain search list, so add
       # the signing keychain while this script runs; the trap puts the list back.
       printf '%s\n%s\n' "$OLD_KCS" "$SIGN_KC" | set_keychains
@@ -98,10 +98,10 @@ sign() {
   if [ -n "$SIGN_KC" ]; then codesign --keychain "$SIGN_KC" "$@"; else codesign "$@"; fi
 }
 
-echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
-swift build -c "$CONFIG" --product FreefallApp
+echo "==> swift build -c $CONFIG (WingsuitApp, FixtureApp, wingsuit-client)"
+swift build -c "$CONFIG" --product WingsuitApp
 swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product freefall-client
+swift build -c "$CONFIG" --product wingsuit-client
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
@@ -114,10 +114,10 @@ make_app() {
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
-  if [ "$name" = Freefall ]; then
+  if [ "$name" = Wingsuit ]; then
     # The benchmark's model picks (best overall, best value, best local per
     # provider), read by the app for its defaults and the Models page.
-    cp ../src/freefall/model_picks.json "$app/Contents/Resources/model_picks.json"
+    cp ../src/wingsuit/model_picks.json "$app/Contents/Resources/model_picks.json"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
@@ -130,27 +130,27 @@ make_app() {
 }
 
 mkdir -p "$OUT"
-make_app "Freefall" FreefallApp Resources/Freefall-Info.plist Resources/Freefall.entitlements Resources/AppIcon.icns
+make_app "Wingsuit" WingsuitApp Resources/Wingsuit-Info.plist Resources/Wingsuit.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
-cp "$BIN/freefall-client" "$OUT/freefall-client"
+cp "$BIN/wingsuit-client" "$OUT/wingsuit-client"
 if [ -n "$SIGN_ID" ]; then
-  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/freefall-client"
+  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/wingsuit-client"
 else
-  codesign --force --options runtime --sign - "$OUT/freefall-client"
+  codesign --force --options runtime --sign - "$OUT/wingsuit-client"
 fi
 
-plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-client"
+plutil -lint "$OUT/Wingsuit.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/Wingsuit.app $OUT/FixtureApp.app $OUT/wingsuit-client"
 if [ -z "$SIGN_ID" ]; then
   echo "    signing: ad hoc. Each rebuild drops macOS permissions (Screen Recording, Accessibility, Microphone)."
-  echo "    make app signs with a stable identity so they stay; FREEFALL_SIGN_ID signs with a Developer ID (docs/app.md)."
-elif [ "$SIGNING" = stable ] && [ "$SIGNED_WITH" != "the identity in FREEFALL_SIGN_ID" ]; then
+  echo "    make app signs with a stable identity so they stay; WINGSUIT_SIGN_ID signs with a Developer ID (docs/app.md)."
+elif [ "$SIGNING" = stable ] && [ "$SIGNED_WITH" != "the identity in WINGSUIT_SIGN_ID" ]; then
   echo "    signing: $SIGNED_WITH."
   echo "    Why: macOS ties Screen Recording, Accessibility and Microphone to the signature, so with a stable"
   echo "    one they survive rebuilds. Builds signed this way run only on this Mac."
   echo "    Undo: make app-adhoc (ad-hoc signature, permissions drop on each rebuild)."
   if [ -n "$SIGN_KC" ]; then
-    echo "    Remove the local identity: make forget-signing (then allow Freefall again after the next build)."
+    echo "    Remove the local identity: make forget-signing (then allow Wingsuit again after the next build)."
   fi
 fi

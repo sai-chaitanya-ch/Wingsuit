@@ -57,7 +57,7 @@ def pins(out: Path | None) -> list[str]:
 MACHINE_PATH = re.compile(
     r"/Users/(?!Shared\b)[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]+|[A-Z]:\\{1,2}Users\\{1,2}(?!runneradmin\b)\w+"
 )
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
@@ -85,9 +85,10 @@ def leaks() -> list[str]:
         for i, line in enumerate(text.splitlines(), start=1):
             if MACHINE_PATH.search(line):
                 problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
-            for m in EMAIL.finditer(line):
-                if not EMAIL_OK.search(m.group(0)):
-                    problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
+            if "@" in line:
+                for m in EMAIL.finditer(line):
+                    if not EMAIL_OK.search(m.group(0)):
+                        problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
     return problems
 
 

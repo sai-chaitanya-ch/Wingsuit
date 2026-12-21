@@ -18,8 +18,8 @@ from brain_host import as_brain_host
 from test_background_recovery import planner
 from test_server import ack, client, frame, send, until
 
-from freefall.clock import ActionTiming
-from freefall.server.dispatch import SessionBrain
+from wingsuit.clock import ActionTiming
+from wingsuit.server.dispatch import SessionBrain
 
 
 def test_a_refused_shortcut_with_a_changed_screen_does_not_crash_the_task(monkeypatch):

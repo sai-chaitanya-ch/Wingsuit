@@ -1,6 +1,6 @@
 """Drive consent, confirmations and the Live provider are the brain's own
 settings (public #958). Only the app that started the brain, which presents
-the owner token it handed the brain, may loosen them; any other client (freefall
+the owner token it handed the brain, may loosen them; any other client (wingsuit
 connect, the Rust clients, a remote client) can only make them stricter."""
 
 import asyncio
@@ -13,9 +13,9 @@ from websockets.exceptions import ConnectionClosed
 from test_server import client, send
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
-from freefall.config import Config
-from freefall.server import OWNER_APP_ROLE, OWNER_BRAIN_ROLE, OWNER_TOKEN_ENV, Hub, owner_proof, take_owner_token
-from freefall.server.session import LiveStartError, Session
+from wingsuit.config import Config
+from wingsuit.server import OWNER_APP_ROLE, OWNER_BRAIN_ROLE, OWNER_TOKEN_ENV, Hub, owner_proof, take_owner_token
+from wingsuit.server.session import LiveStartError, Session
 
 STRANGERS = [
     {},  # no proof: another local process or user
@@ -78,7 +78,7 @@ def test_the_brain_proves_the_owner_token_only_to_the_app():
 def test_mcp_control_still_reaches_the_apps_session(monkeypatch):
     """MCP reaches the app's brain over the owner-only control channel, not a
     WebSocket session, so closing every other session leaves it working."""
-    from freefall import mcp, server
+    from wingsuit import mcp, server
 
     async def run():
         hub = Hub(Config(provider="fake", decider="fake"), owner_token=APP_OWNER_TOKEN)

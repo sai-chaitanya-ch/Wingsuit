@@ -10,8 +10,8 @@ from brain_host import as_brain_host
 from test_brain import make
 from test_server import client
 
-from freefall.brain.loop import private_drive_shortcut
-from freefall.commands import parse_line
+from wingsuit.brain.loop import private_drive_shortcut
+from wingsuit.commands import parse_line
 
 
 def press(keys):

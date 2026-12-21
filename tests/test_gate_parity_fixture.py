@@ -22,8 +22,8 @@ from pathlib import Path
 
 from brain_host import as_brain_host
 
-from freefall.commands import Command
-from freefall.safety import gate as g
+from wingsuit.commands import Command
+from wingsuit.safety import gate as g
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "clients/brain/gate/tests/fixtures/gate_cases.json"
@@ -117,8 +117,8 @@ def test_reported_held_names_are_unchanged(monkeypatch):
     full only on the fixture's Unicode version; elsewhere below U+0530."""
     import unicodedata
 
-    from freefall.act import keys
-    from freefall.server.dispatch import _reported_name
+    from wingsuit.act import keys
+    from wingsuit.server.dispatch import _reported_name
 
     def name(n: str, windows: bool) -> str:
         monkeypatch.setattr(keys, "sys", type("S", (), {"platform": "win32" if windows else "darwin"}))
@@ -184,7 +184,7 @@ def test_the_rust_gate_compiles_the_python_patterns():
     assert _rust_raw("WIN_SHELL_WORD") == g.WIN_SHELL_WORD.pattern
     # The agent patterns (agent.rs) are exported as escaped string literals.
     src = PATTERNS.read_text(encoding="utf-8")
-    for name in ("_FREEFALL_AGENT", "_CHECKS_OFF", "_QUOTED", "_COMMAND_END", "_CONTINUATION"):
+    for name in ("_WINGSUIT_AGENT", "_CHECKS_OFF", "_QUOTED", "_COMMAND_END", "_CONTINUATION"):
         literal = _rust_str(getattr(g, name).pattern)
         assert f"pub const {name.lstrip('_')}: &str = {literal};" in src, name
 

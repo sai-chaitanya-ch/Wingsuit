@@ -11,9 +11,6 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use freefall_client_core::backend::{Capture, Frame};
-use freefall_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
-use freefall_client_core::protocol::DisplayInfo;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -27,12 +24,20 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, GWL_STYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
+    MONITORINFOF_PRIMARY,
+};
 use windows::core::{BOOL, Interface};
+use wingsuit_client_core::backend::{Capture, Frame};
+use wingsuit_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
+use wingsuit_client_core::protocol::DisplayInfo;
 
 use super::jpeg::Jpeg;
 use super::probe;
@@ -253,6 +258,29 @@ pub struct WinCapture {
     streams: HashMap<isize, Stream>,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
+    /// Optional UIA client for best-effort focused password-field masking.
+    uia: Option<IUIAutomation>,
+}
+
+const ES_PASSWORD_STYLE: isize = 0x0020;
+
+unsafe extern "system" fn collect_password_child(hwnd: windows::Win32::Foundation::HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: lparam points to a live Vec<[f64; 4]> for the duration of EnumChildWindows.
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() && (GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_PASSWORD_STYLE) != 0 {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+                let out = &mut *(lparam.0 as *mut Vec<[f64; 4]>);
+                out.push([
+                    r.left as f64,
+                    r.top as f64,
+                    (r.right - r.left) as f64,
+                    (r.bottom - r.top) as f64,
+                ]);
+            }
+        }
+    }
+    BOOL(1)
 }
 
 impl WinCapture {
@@ -277,6 +305,8 @@ impl WinCapture {
             monitors,
             streams: HashMap::new(),
             target,
+            // SAFETY: COM is initialized (MTA) by win::init.
+            uia: unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok() },
         })
     }
 
@@ -329,6 +359,52 @@ impl WinCapture {
         }
         let d3d = &self.d3d;
         self.streams.get_mut(&hwnd).unwrap().latest(d3d)
+    }
+
+    fn password_rects(&self, hwnds: &[isize]) -> Vec<[f64; 4]> {
+        let mut rects = Vec::new();
+        // SAFETY: read-only Win32/UIA queries for visible password fields.
+        unsafe {
+            if !hwnds.is_empty() {
+                for &h in hwnds {
+                    let _ = EnumChildWindows(
+                        Some(probe::hwnd(h)),
+                        Some(collect_password_child),
+                        LPARAM(&mut rects as *mut _ as isize),
+                    );
+                }
+            } else {
+                let fg = GetForegroundWindow();
+                if !fg.0.is_null() {
+                    let _ = EnumChildWindows(
+                        Some(fg),
+                        Some(collect_password_child),
+                        LPARAM(&mut rects as *mut _ as isize),
+                    );
+                }
+            }
+            if let Some(uia) = &self.uia
+                && let Ok(focused) = uia.GetFocusedElement()
+                && focused.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false)
+                && let Ok(r) = focused.CurrentBoundingRectangle()
+                && r.right > r.left
+                && r.bottom > r.top
+            {
+                let allowed = match self.target {
+                    Some(t) => focused.CurrentProcessId().ok().is_some_and(|p| p as u32 == t.pid),
+                    None => true,
+                };
+                if allowed {
+                    rects.push([
+                        r.left as f64,
+                        r.top as f64,
+                        (r.right - r.left) as f64,
+                        (r.bottom - r.top) as f64,
+                    ]);
+                }
+            }
+        }
+        rects
     }
 
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
@@ -390,7 +466,13 @@ impl Capture for WinCapture {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let crop_origin = [
+                rect[0] as f64 + (plan.region[0] - rect[0] as f64).floor().max(0.0),
+                rect[1] as f64 + (plan.region[1] - rect[1] as f64).floor().max(0.0),
+            ];
+            let masks = self.password_rects(&[]);
+            frame::blackout_rects(&mut img, crop_origin, &masks);
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -416,6 +498,7 @@ impl Capture for WinCapture {
         }
         // Close streams of windows that are gone; the monitor streams stay.
         let live: Vec<isize> = wanted.iter().map(|(h, _, _)| *h).collect();
+        let masks = self.password_rects(&live);
         self.streams.retain(|k, _| *k < 0 || live.contains(k));
         let mut images: Vec<(Bgra, [f64; 4], [f64; 4])> = Vec::new();
         for (hwnd, rect, part) in wanted {
@@ -441,7 +524,8 @@ impl Capture for WinCapture {
                 keep: *part,
             })
             .collect();
-        let img = frame::composite(plan.region, &layers);
+        let mut img = frame::composite(plan.region, &layers);
+        frame::blackout_rects(&mut img, [plan.region[0], plan.region[1]], &masks);
         self.encode(img, Some(target))
     }
 }

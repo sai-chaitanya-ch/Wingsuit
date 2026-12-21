@@ -8,15 +8,15 @@ of the turn's max_tokens; minimal or a zero budget gets none.
 
 from __future__ import annotations
 
-from freefall.providers.base import Message
-from freefall.providers.gemini import (
+from wingsuit.providers.base import Message
+from wingsuit.providers.gemini import (
     MAX_OUTPUT_CAP,
     THINKING_HEADROOM,
     build_payload,
     default_thinking,
     output_budget,
 )
-from freefall.providers.gemini_computer_use import build_payload as cu_payload
+from wingsuit.providers.gemini_computer_use import build_payload as cu_payload
 
 
 def budget(model: str, max_tokens: int = 600) -> int:

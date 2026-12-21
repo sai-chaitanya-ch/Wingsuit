@@ -1,10 +1,10 @@
 //! A command as the OS input events live mode would post. Port of
-//! `freefall/act/events.py` (pure: dry runs and tests see exactly what
+//! `wingsuit/act/events.py` (pure: dry runs and tests see exactly what
 //! live mode posts); `tests/parity.rs` checks every plan the suite made.
 
 use serde_json::{Map, Value};
 
-use freefall_pycompat::text::{len, prefix, repr, round};
+use wingsuit_pycompat::text::{len, prefix, repr, round};
 
 use crate::keys::{MODIFIERS, flags_for, key_code};
 use crate::mapping::Mapping;

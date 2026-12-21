@@ -4,9 +4,9 @@ import asyncio
 
 import pytest
 
-from freefall import instant
-from freefall.commands import Command, Rejected, parse_line, quote
-from freefall.safety.gate import SafetyGate
+from wingsuit import instant
+from wingsuit.commands import Command, Rejected, parse_line, quote
+from wingsuit.safety.gate import SafetyGate
 from test_brain import make
 from test_instant import ack, client, send, until
 from brain_host import as_brain_host
@@ -108,7 +108,7 @@ def test_open_with_a_full_stop_follows_the_lead_rule():
 
 
 def test_tld_list_is_the_iana_root_zone():
-    from freefall.tlds import TLDS
+    from wingsuit.tlds import TLDS
 
     assert {"com", "org", "io", "uk", "de", "dev", "app"} <= TLDS
     assert not {"csv", "notatld", "heic", "local", "localhost"} & TLDS

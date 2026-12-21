@@ -17,12 +17,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.decide.base import MalformedDecision, Question, risk
-from freefall.decide.gemini_decisions import MODEL, GeminiDecider, option_ids
-from freefall.safety import egress
-from freefall.types import Frame
+from wingsuit.config import Config
+from wingsuit.decide import get_decider
+from wingsuit.decide.base import MalformedDecision, Question, risk
+from wingsuit.decide.gemini_decisions import MODEL, GeminiDecider, option_ids
+from wingsuit.safety import egress
+from wingsuit.types import Frame
 
 SECRET = "AIza" + "gemini" * 5  # built at runtime: not a real key
 QUESTIONS = [
@@ -53,7 +53,7 @@ def server(reply, seen=None):
         return reply(request) if callable(reply) else reply
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
-    with patch("freefall.decide.gemini_decisions.client", return_value=client):
+    with patch("wingsuit.decide.gemini_decisions.client", return_value=client):
         yield
 
 
@@ -185,7 +185,7 @@ def test_registry_and_models():
 
 
 def test_doctor_and_egress_see_the_gemini_key():
-    from freefall.cli import _key_vendor
+    from wingsuit.cli import _key_vendor
 
     assert _key_vendor("gemini:gemini-decision-2") == "gemini"
     assert _key_vendor("gemini-decision") == "gemini"

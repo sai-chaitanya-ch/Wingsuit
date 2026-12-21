@@ -13,9 +13,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from freefall import server
-from freefall.config import Config
-from freefall.mcp import Bridge
+from wingsuit import server
+from wingsuit.config import Config
+from wingsuit.mcp import Bridge
 
 
 async def ask(port, payload):
@@ -68,7 +68,7 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only end to end")
 def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
-    import freefall.mcp as mcp
+    import wingsuit.mcp as mcp
 
     async def run():
         ready = asyncio.get_running_loop().create_future()
@@ -103,3 +103,15 @@ def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
         assert not control.exists()
 
     asyncio.run(run())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACL check")
+def test_windows_socket_dir_is_restricted_to_owner(monkeypatch, tmp_path):
+    from wingsuit import datadir
+
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    p = server.socket_path(8765)
+    assert p.parent.is_dir()
+    kind, detail = datadir._privacy(p.parent)
+    assert kind == "private", detail

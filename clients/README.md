@@ -1,4 +1,4 @@
-# Freefall clients for Windows and Linux
+# Wingsuit clients for Windows and Linux
 
 Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. The macOS
 client is the Swift package in `app/` (moving to `clients/macos/`). Layout,
@@ -22,13 +22,13 @@ Every test runs on any OS: the OS seams (`core/src/backend.rs`: capture,
 accessibility, input, process identity) have fakes (`core/src/fakes.rs`) that
 never capture the real screen or touch the real pointer or keyboard. The
 end-to-end tests start the brain with the scripted fake model
-(`scripts/fake_brain.py`, loopback only, no key) when `FREEFALL_PYTHON` points
+(`scripts/fake_brain.py`, loopback only, no key) when `WINGSUIT_PYTHON` points
 at a Python with the brain installed; `make test-clients` sets it.
 
 Try a client against a local brain, with the fakes:
 
 ```
-cargo run --manifest-path clients/Cargo.toml -p freefall-linux -- --fake --text "show me a dry run"
+cargo run --manifest-path clients/Cargo.toml -p wingsuit-linux -- --fake --text "show me a dry run"
 ```
 
 Modes: dry-run (the default), background (needs `--private`: it acts only on
@@ -39,7 +39,7 @@ headless binaries refuse it).
 ## Linux client
 
 ```
-freefall-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
+wingsuit-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
                [--max-width N]
 ```
 
@@ -63,9 +63,9 @@ names this flag.
 Background mode needs a working stop monitor: without one (no XInput2, or a
 stop shortcut the compositor did not bind) only dry-run and guide run.
 Portal calls time out (10 s for a call, 120 s for a dialog answer).
-After the Wayland portal opens the stream, Freefall waits up to 5 seconds
+After the Wayland portal opens the stream, Wingsuit waits up to 5 seconds
 for the first usable PipeWire frame. If the portal omits the stream size
-or reports an empty size, Freefall uses the frame dimensions.
+or reports an empty size, Wingsuit uses the frame dimensions.
 The capture links only to the portal's own stream: by its `pipewire-serial`
 (ScreenCast v6), or, from an older portal, by the node id that session
 returned, and only when the portal's PipeWire remote lists that node. If it
@@ -74,7 +74,7 @@ a camera.
 Frames come as 32-bit RGB in shared memory or, for compositors that share
 only DMA-BUFs and require a modifier (niri), as linear DMA-BUFs, which the
 CPU reads directly. Tiled DMA-BUF layouts are not offered. If the compositor
-and Freefall find no format in common, PipeWire's error ("no more input
+and Wingsuit find no format in common, PipeWire's error ("no more input
 formats") stops capture at once instead of after the 5 seconds.
 
 `--private NAME` matches /proc comm, the executable name, X11 WM_CLASS or the
@@ -103,11 +103,11 @@ Hosted services (public #1250): the brain the AppImage or the Windows client
 starts by itself keeps the shell's keys but runs with `serve
 --only-named-hosted`, so the safety check and speech-to-text use a hosted
 model only when you named one (`decider` / `stt` in the config file,
-`FREEFALL_DECIDER` / `FREEFALL_STT`, `--decider` / `--stt`). Both
+`WINGSUIT_DECIDER` / `WINGSUIT_STT`, `--decider` / `--stt`). Both
 clients print at the start of every run which hosted services the brain sends
 the screen, text or audio to, from its `session.created`; a job an older brain
-does not report is printed as "an unknown service". `Freefall.AppImage brain`
-and `freefall-brain.cmd` run by hand do not add the flag.
+does not report is printed as "an unknown service". `Wingsuit.AppImage brain`
+and `wingsuit-brain.cmd` run by hand do not add the flag.
 
 Consent before the first frame: a run without `--text` connects, prints
 "connected, no screen sent" and exits. It sends no frame, and the client
@@ -116,27 +116,27 @@ A real run with `--text` names those hosted services, and the brain itself
 when `--brain` is on another machine, then waits for Enter before its first
 frame (`--yes` accepts without asking; no terminal and no `--yes` sends no
 frame). What is shared and how to stop is printed after the yes. The yes is
-kept per recipient in `~/.freefall/client-consent.json`
-(`%USERPROFILE%\.freefall` on Windows), and a run that names a service not
+kept per recipient in `~/.wingsuit/client-consent.json`
+(`%USERPROFILE%\.wingsuit` on Windows), and a run that names a service not
 accepted yet asks again, as the Mac app's disclosure does. `--fake` runs send
 the fixture frame and do not ask.
 
-Owner proof: a launcher that starts the brain (AppRun, `freefall.cmd`, the
+Owner proof: a launcher that starts the brain (AppRun, `wingsuit.cmd`, the
 Windows client's own start) gives it a fresh 32-byte token in
-`FREEFALL_OWNER_TOKEN`, and the client the same token with
-`FREEFALL_OWNER_BRAIN` naming that brain's URL. The client proves the token
+`WINGSUIT_OWNER_TOKEN`, and the client the same token with
+`WINGSUIT_OWNER_BRAIN` naming that brain's URL. The client proves the token
 with HMAC-SHA256 over a fresh nonce in `session.create` and stops with "brain
 not verified" before any frame unless the brain proves it back in
 `session.created` (the Mac app's handshake, `core/src/owner.rs`). A brain the
 launch did not start is used but named: "brain not verified: this launch did
 not start the brain". The Windows client starts its brain on the next free
-port when another program (not a Freefall brain) holds the asked one.
-`FREEFALL_OWNER_BRAIN` names the brain the token is for, so a token in the
+port when another program (not a Wingsuit brain) holds the asked one.
+`WINGSUIT_OWNER_BRAIN` names the brain the token is for, so a token in the
 environment is never offered to a brain at another address. Until the proof
 matches, the client acts on nothing the brain sends. A brain started with a
-token serves only the Freefall that started it, so a second launch while it
+token serves only the Wingsuit that started it, so a second launch while it
 runs (a second AppImage, Start menu entry or terminal run) is refused: the
-client says another Freefall is running and to close it first, and exits 3.
+client says another Wingsuit is running and to close it first, and exits 3.
 
 Dependencies are pinned exactly in `Cargo.toml` and fixed with checksums in
 `Cargo.lock`; build with `--locked`. Add one only pinned, with a reason.

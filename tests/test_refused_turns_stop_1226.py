@@ -20,7 +20,7 @@ from brain_host import as_brain_host
 from test_background_recovery import planner
 from test_server import ack, client, send, until
 
-from freefall.brain.loop import REFUSED_TURNS_LIMIT
+from wingsuit.brain.loop import REFUSED_TURNS_LIMIT
 
 OPEN_NOTEPAD = ["press win+r", 'type "notepad"', "press enter", 'type "hello"']
 

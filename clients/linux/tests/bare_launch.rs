@@ -8,7 +8,7 @@ use std::process::Command;
 #[test]
 fn a_run_without_text_builds_no_screen_backend() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let out = Command::new(env!("CARGO_BIN_EXE_freefall-linux"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wingsuit-linux"))
         .args(["--brain", &format!("ws://127.0.0.1:{port}/v1/session")])
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
@@ -17,5 +17,5 @@ fn a_run_without_text_builds_no_screen_backend() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("cannot reach the brain"), "{stderr}");
-    assert!(!stderr.contains("Freefall is sharing"), "{stderr}");
+    assert!(!stderr.contains("Wingsuit is sharing"), "{stderr}");
 }

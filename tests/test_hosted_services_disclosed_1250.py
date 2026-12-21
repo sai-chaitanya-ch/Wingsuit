@@ -21,11 +21,11 @@ from pathlib import Path
 
 import pytest
 
-from freefall import cli
-from freefall import config as config_mod
-from freefall import server as server_mod
-from freefall.config import Config
-from freefall.server.dispatch import MissingKey
+from wingsuit import cli
+from wingsuit import config as config_mod
+from wingsuit import server as server_mod
+from wingsuit.config import Config
+from wingsuit.server.dispatch import MissingKey
 
 HOSTED_DECIDER = Config().decider
 HOSTED_STT = Config().stt
@@ -34,9 +34,9 @@ PLANNER = "anthropic:claude-sonnet-5"
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    """No user config, no FREEFALL_/FREEFALL_ variables; OpenAI and Anthropic keys set."""
+    """No user config, no WINGSUIT_/WINGSUIT_ variables; OpenAI and Anthropic keys set."""
     for name in list(os.environ):
-        if name.startswith(("FREEFALL_", "FREEFALL_")):
+        if name.startswith(("WINGSUIT_", "WINGSUIT_")):
             monkeypatch.delenv(name)
     monkeypatch.setattr(config_mod, "CONFIG_PATHS", [tmp_path / "none.toml"])
     monkeypatch.chdir(tmp_path)
@@ -46,7 +46,7 @@ def env(monkeypatch, tmp_path):
 
 
 def serve_config(env, *argv):
-    """The Config `freefall serve ARGV` would listen with (the server is not started)."""
+    """The Config `wingsuit serve ARGV` would listen with (the server is not started)."""
     seen = {}
 
     async def fake_serve(host, port, cfg):
@@ -77,7 +77,7 @@ def test_only_named_hosted_keeps_unnamed_jobs_on_this_computer(env, capsys):
 
 
 def test_only_named_hosted_keeps_what_the_user_named(env):
-    env.setenv("FREEFALL_DECIDER", "structured:anthropic:claude-haiku-5")
+    env.setenv("WINGSUIT_DECIDER", "structured:anthropic:claude-haiku-5")
     cfg = serve_config(env, "--only-named-hosted", "--stt", HOSTED_STT)
     assert (cfg.decider, cfg.stt) == ("structured:anthropic:claude-haiku-5", HOSTED_STT)
     assert cfg.kept_local == []
@@ -98,7 +98,7 @@ def test_the_apps_brain_without_an_openai_key_reports_no_openai_job(env, capsys)
     env.delenv("OPENAI_API_KEY")
     env.delenv("ANTHROPIC_API_KEY")
     env.setenv("OPENROUTER_API_KEY", "sk-or-test-not-real")
-    env.setenv("FREEFALL_APP_KEYS", "OPENROUTER_API_KEY")
+    env.setenv("WINGSUIT_APP_KEYS", "OPENROUTER_API_KEY")
     seen = {}
 
     async def fake_serve(host, port, cfg):
@@ -137,15 +137,15 @@ def test_the_linux_appimage_starts_its_brain_with_only_named_hosted():
     app_run = (Path(__file__).resolve().parents[1] / "clients/linux/packaging/AppRun").read_text()
     code = [ln.strip() for ln in app_run.splitlines() if not ln.strip().startswith("#")]
     assert "( brain --only-named-hosted ) &" in code
-    assert 'brain) shift; brain "$@" ;;' in code  # `Freefall.AppImage brain` by hand: unchanged
+    assert 'brain) shift; brain "$@" ;;' in code  # `Wingsuit.AppImage brain` by hand: unchanged
 
 
 def test_session_created_reports_speech_to_text():
     from jsonschema import Draft202012Validator
 
-    from freefall.server.session import Session
+    from wingsuit.server.session import Session
 
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "freefall-protocol.v1.json").read_text())
+    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "wingsuit-protocol.v1.json").read_text())
 
     class WS:
         def __init__(self):
@@ -168,10 +168,10 @@ def test_session_created_reports_speech_to_text():
 
 
 def test_missing_key_points_the_apps_brain_at_settings(monkeypatch):
-    monkeypatch.delenv("FREEFALL_APP_KEYS", raising=False)
+    monkeypatch.delenv("WINGSUIT_APP_KEYS", raising=False)
     by_hand = str(MissingKey("anthropic", "ANTHROPIC_API_KEY"))
     assert by_hand == "No key for Anthropic. Add it in Settings > Models, or export ANTHROPIC_API_KEY=<your key>."
-    monkeypatch.setenv("FREEFALL_APP_KEYS", "")  # the app started this brain, with no key saved
+    monkeypatch.setenv("WINGSUIT_APP_KEYS", "")  # the app started this brain, with no key saved
     from_app = str(MissingKey("anthropic", "ANTHROPIC_API_KEY"))
     assert from_app == "No key for Anthropic. Paste it in Settings > Models."
     assert "ANTHROPIC_API_KEY" not in from_app

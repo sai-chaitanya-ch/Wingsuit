@@ -2,10 +2,10 @@
 //! Windows shell commands (a Windows client). Port of
 //! `normalize_for_deny`, `DENY_TEXT`, `WINDOWS_DENY_TEXT`,
 //! `WINDOWS_DENY_COMMAND`, `WINDOWS_DENY_LAUNCH` and
-//! `normalize_windows_for_deny` in `freefall/safety/gate.py`.
+//! `normalize_windows_for_deny` in `wingsuit/safety/gate.py`.
 //!
 //! The patterns are Python's own (`pypatterns.rs`), translated by
-//! `freefall_pycompat::pattern`
+//! `wingsuit_pycompat::pattern`
 //! and run on fancy-regex, which backtracks like Python's `re`. fancy-regex
 //! stops after a backtrack limit; a search that hits it, or any other engine
 //! error, denies (fails closed).
@@ -16,9 +16,9 @@ use std::sync::OnceLock;
 use fancy_regex::{Regex as Fancy, RegexBuilder};
 use regex::{Captures, Regex};
 
-use freefall_pycompat::pattern::{Flags, translate};
-use freefall_pycompat::pyclass::{SPACE, WORD};
-use freefall_pycompat::text::{digit_value, is_space};
+use wingsuit_pycompat::pattern::{Flags, translate};
+use wingsuit_pycompat::pyclass::{SPACE, WORD};
+use wingsuit_pycompat::text::{digit_value, is_space};
 
 use crate::pypatterns;
 use crate::rules::LINE_BREAKS;
@@ -175,21 +175,40 @@ fn marks_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(&format!("[{}]", pypatterns::INVISIBLE_MARKS)).expect("marks class compiles"))
 }
 
+fn strip_cmd_carets(text: &str) -> String {
+    if text.contains('"') && (text.contains("/c") || text.contains("/C") || text.contains("/k") || text.contains("/K"))
+    {
+        let unquoted = normalizer().cmd_quote_caret.replace_all(text, "${1}");
+        drop_carets(&unquoted)
+    } else {
+        drop_carets(text)
+    }
+}
+
+fn windows_variants(text: &str, strip_marks: bool) -> Vec<String> {
+    let stripped = (strip_marks && marks_re().is_match(text)).then(|| marks_re().replace_all(text, "").into_owned());
+    let mut out = Vec::with_capacity(4);
+    for t in std::iter::once(text).chain(stripped.as_deref()) {
+        if !out.iter().any(|s| s == t) {
+            out.push(t.to_string());
+        }
+        if t.contains('^') {
+            let no_caret = strip_cmd_carets(t);
+            if !out.contains(&no_caret) {
+                out.push(no_caret);
+            }
+        }
+    }
+    out
+}
+
 /// Python `_windows_search`: `re` on the raw text and again without cmd.exe's
 /// `^` escapes; then the same without invisible marks, which can sit inside
 /// a word (`c\u{ad}all start diskpart`). An engine error is returned.
 fn windows_search_with(re: &Fancy, text: &str, strip_marks: bool) -> Result<bool, fancy_regex::Error> {
-    let stripped = (strip_marks && marks_re().is_match(text)).then(|| marks_re().replace_all(text, "").into_owned());
-    for t in std::iter::once(text).chain(stripped.as_deref()) {
-        if re.is_match(t)? {
+    for t in windows_variants(text, strip_marks) {
+        if re.is_match(&t)? {
             return Ok(true);
-        }
-        if t.contains('^') {
-            // Python: _CARET.sub("", _CMD_QUOTE_CARET.sub(r"\1", t)).
-            let unquoted = normalizer().cmd_quote_caret.replace_all(t, "${1}");
-            if re.is_match(&drop_carets(&unquoted))? {
-                return Ok(true);
-            }
         }
     }
     Ok(false)
@@ -444,18 +463,35 @@ pub fn deny_search(text: &str) -> Result<bool, fancy_regex::Error> {
 /// The raw searches of [`windows_deny_text`], both passes; an error is the
 /// backtrack limit, which [`windows_deny_text`] turns into a deny.
 pub fn windows_search(text: &str) -> Result<bool, fancy_regex::Error> {
-    if windows_search_with(windows_deny_re(), text, true)?
-        || (windows_search_with(windows_anywhere_re(), text, true)? && !prose_start(text))
-    {
+    let variants = windows_variants(text, true);
+    let deny_re = windows_deny_re();
+    for t in &variants {
+        if deny_re.is_match(t)? {
+            return Ok(true);
+        }
+    }
+    let any_re = windows_anywhere_re();
+    let mut any_hit = false;
+    for t in &variants {
+        if any_re.is_match(t)? {
+            any_hit = true;
+            break;
+        }
+    }
+    if any_hit && !prose_start(text) {
         return Ok(true);
     }
     // Public #607's reading: every caret dropped, with backticks and quotes.
     // A reading equal to the text, or to the text without ^ escapes, was
-    // read above (windows_search_with); it is not read again.
+    // read above; it is not read again.
     if has_escape_or_quote(text) {
         let caret = windows_caret_reading(text);
-        let unquoted = normalizer().cmd_quote_caret.replace_all(text, "${1}");
-        if caret != text && caret != drop_carets(&unquoted) && windows_deny_re().is_match(&caret)? {
+        let no_caret = if text.contains('^') {
+            Some(strip_cmd_carets(text))
+        } else {
+            None
+        };
+        if caret != text && no_caret.as_deref() != Some(caret.as_str()) && deny_re.is_match(&caret)? {
             return Ok(true);
         }
     }
@@ -1207,12 +1243,22 @@ pub const ESCAPED_REASON: &str = "types text spelled in escape codes";
 /// spanning two readings.
 pub const READINGS_SEP: &str = "\n;\n";
 
+const ANSI_C_NUL_MARKERS: [&str; 7] = ["\0", "\\0", "\\400", "\\x0", "\\u0", "\\U0", "\\c"];
+
 /// Undo shell obfuscation for the deny check only; the typed text is unchanged.
 pub fn normalize_for_deny(text: &str) -> String {
     let n = normalizer();
-    let out = n.ifs.replace_all(text, " ");
+    let out = if text.contains("$IFS") || text.contains("${IFS}") {
+        n.ifs.replace_all(text, " ")
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
     // A backslash before a line break continues the command on the next line.
-    let out = n.continuation.replace_all(&out, " ");
+    let out = if out.contains("\\\n") || out.contains("\\\r\n") {
+        n.continuation.replace_all(&out, " ").into_owned()
+    } else {
+        out.into_owned()
+    };
     // Quotes inside or around a bare word vanish in the shell: ba''sh,
     // b"a"sh, 'sh' and $'curl' run bash, sh and curl. $'...' is read as bash
     // reads it (ansi_c_reading): $'\x73h', $'sh' and $'\563h' run sh,
@@ -1222,30 +1268,61 @@ pub fn normalize_for_deny(text: &str) -> String {
     // add a deny.
     // main's reading before #340 (ansi_c_strings_v1) comes first and as it
     // was, so this is never laxer than main.
-    let mut readings: Vec<String> = vec![ansi_c_strings_v1(&out)];
-    // #340's reading of case, esac and $(( (legacy) is checked too, so the
-    // newer reading can only add a deny.
-    for (quotes, cut, legacy) in [
-        (true, true, false),
-        (true, false, false),
-        (true, true, true),
-        (true, false, true),
-        (false, true, false),
-        (false, false, false),
-    ] {
-        let r = ansi_c_reading(&out, quotes, cut, legacy);
-        if !readings.contains(&r) {
-            readings.push(r);
+    // Fast path: ansi_c_reading and ansi_c_strings_v1 only diverge on "$'" or '$"';
+    // cut diverges only when a NUL escape can occur, legacy only on case/esac/((.
+    let has_ac = out.contains("$'");
+    let readings: Vec<String> = if !has_ac && !out.contains("$\"") {
+        vec![out]
+    } else {
+        let cuts: &[bool] = if has_ac && ANSI_C_NUL_MARKERS.iter().any(|m| out.contains(m)) {
+            &[true, false]
+        } else {
+            &[true]
+        };
+        let legacies: &[bool] = if out.contains("((") || out.contains("case") || out.contains("esac") {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        let mut raw = vec![if has_ac { ansi_c_strings_v1(&out) } else { out.clone() }];
+        for &legacy in legacies {
+            for &cut in cuts {
+                let r = ansi_c_reading(&out, true, cut, legacy);
+                if !raw.contains(&r) {
+                    raw.push(r);
+                }
+            }
         }
-    }
-    let mut done: Vec<String> = vec![];
-    for r in readings {
-        let r = n.quoted.replace_all(&r, |c: &Captures| {
-            c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str()).to_string()
-        });
+        if !has_ac {
+            let r = out.replace("$\"", "\"");
+            if !raw.contains(&r) {
+                raw.push(r);
+            }
+        } else {
+            for &cut in cuts {
+                let r = ansi_c_reading(&out, false, cut, false);
+                if !raw.contains(&r) {
+                    raw.push(r);
+                }
+            }
+        }
+        raw
+    };
+    let mut done: Vec<String> = Vec::with_capacity(readings.len());
+    for mut r in readings {
+        if r.contains('\'') || r.contains('"') {
+            r = n
+                .quoted
+                .replace_all(&r, |c: &Captures| {
+                    c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str()).to_string()
+                })
+                .into_owned();
+        }
         // The shell drops a backslash before a letter, digit, - . or /: s\udo
         // runs sudo and rm \-rf / runs rm -rf /.
-        let r = n.escape.replace_all(&r, "${1}").into_owned();
+        if r.contains('\\') {
+            r = n.escape.replace_all(&r, "${1}").into_owned();
+        }
         if !done.contains(&r) {
             done.push(r);
         }

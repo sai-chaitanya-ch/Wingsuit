@@ -7,8 +7,8 @@ import math
 import random
 from pathlib import Path
 
-from freefall.audio import EnergyVAD, read_wav
-from freefall.audio.sources import resample
+from wingsuit.audio import EnergyVAD, read_wav
+from wingsuit.audio.sources import resample
 
 RATE = 16000
 FIX = Path(__file__).parent / "fixtures" / "voice"
@@ -111,6 +111,6 @@ def test_recorded_speech_with_pauses_is_never_cut_before_it_ends():
 
 
 def _db(pcm):
-    from freefall.audio import rms_dbfs
+    from wingsuit.audio import rms_dbfs
 
     return rms_dbfs(pcm)

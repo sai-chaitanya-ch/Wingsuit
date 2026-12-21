@@ -11,9 +11,9 @@ and test_redact.py.
 
 import pytest
 
-from freefall import providers
-from freefall.config import Config
-from freefall.redact import redact
+from wingsuit import providers
+from wingsuit.config import Config
+from wingsuit.redact import redact
 
 KEYS = ("OLLAMA_API_KEY", "OPENAI_COMPATIBLE_API_KEY")
 
@@ -53,7 +53,7 @@ def test_ollamas_key_goes_to_ollama_only(env):
 
 
 def test_ollama_still_needs_no_key_and_errors_hide_it(env):
-    from freefall.cli import _key_vendor
+    from wingsuit.cli import _key_vendor
 
     assert _key_vendor("ollama:qwen2.5vl:7b") is None  # never "No key for ollama"
     env.setenv("OLLAMA_API_KEY", "ollama-test-key-not-real")

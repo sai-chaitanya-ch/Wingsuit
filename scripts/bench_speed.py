@@ -12,7 +12,7 @@ real Hub, Session, Brain and safety gate in this process. The speech-to-text,
 the planner (fake:scripted) and the decider (fake) are stand-ins with fixed,
 seeded latencies, and the client is a simulated FixtureApp (a search
 field, a Search button and a result label, rendered with PIL), so every number
-is a property of Freefall's own pipeline under those stated latencies, not of
+is a property of Wingsuit's own pipeline under those stated latencies, not of
 any model or Mac.
 
 Clocks, all on the client, measured from the end of speech (the last voiced
@@ -79,9 +79,9 @@ MODEL_FRAMES = {"planner": 0, "decider": 0}
 
 def count_model_frames():
     """Count images at the model calls of this process; returns the undo."""
-    from freefall.decide.fake import FakeDecider
-    from freefall.providers.chatgpt import ChatGPTProvider
-    from freefall.providers.fake import FakeProvider
+    from wingsuit.decide.fake import FakeDecider
+    from wingsuit.providers.chatgpt import ChatGPTProvider
+    from wingsuit.providers.fake import FakeProvider
 
     saved = [(FakeProvider, "stream", FakeProvider.stream), (ChatGPTProvider, "stream", ChatGPTProvider.stream)]
     saved.append((FakeDecider, "decide", FakeDecider.decide))
@@ -261,8 +261,8 @@ class BenchSTT:
 
 
 def load_pcm(name: str) -> bytes:
-    from freefall.audio import read_wav
-    from freefall.audio.sources import resample
+    from wingsuit.audio import read_wav
+    from wingsuit.audio.sources import resample
 
     pcm, rate = read_wav(FIX / f"{name}.wav")
     return resample(pcm, rate, RATE)
@@ -270,7 +270,7 @@ def load_pcm(name: str) -> bytes:
 
 def last_voiced_s(pcm: bytes, rate: int = RATE, threshold_db: float = -40.0) -> float:
     """End of the last voiced 20 ms frame (bench_live's definition of speech end)."""
-    from freefall.audio.vad import rms_dbfs
+    from wingsuit.audio.vad import rms_dbfs
 
     step = rate // 50 * 2
     end = 0.0
@@ -297,7 +297,7 @@ def make_endpointer(spec: str):
     """A callable fed each sent chunk; True once the utterance has ended."""
     if spec.startswith("release:"):
         return None
-    from freefall.audio.vad import EnergyVAD
+    from wingsuit.audio.vad import EnergyVAD
 
     vad = EnergyVAD(rate=RATE)
     return lambda chunk: any(e.kind == "end" for e in vad.feed(chunk))
@@ -316,8 +316,8 @@ def fan(n_samples: int, rng: random.Random, level: float = 600.0) -> bytes:
 def replay_cases() -> dict[str, tuple[bytes, bytes]]:
     """name -> (what the mic hears, the speech alone): every bench request,
     plus "Scroll down" followed by a fan and by a cough."""
-    from freefall.audio import read_wav
-    from freefall.audio.sources import resample
+    from wingsuit.audio import read_wav
+    from wingsuit.audio.sources import resample
 
     cases = {p.stem: (load_pcm(p.stem),) * 2 for p in sorted(FIX.glob("*.wav"))}
     scroll = load_pcm("scroll")
@@ -333,7 +333,7 @@ def replay(args) -> dict:
     40 ms chunks (no realtime, no brain) with seeded room noise and a 3 s tail.
     Records when it ended relative to the last voiced sample of the speech, and
     whether it ended before that (a cut-off: the rest of the request is lost)."""
-    from freefall.audio.vad import EnergyVAD
+    from wingsuit.audio.vad import EnergyVAD
 
     rng = random.Random(args.seed)
     step = int(RATE * CHUNK_S) * 2
@@ -380,7 +380,7 @@ def replay_table(results: dict) -> str:
 
 def make_codex_stub(folder: Path) -> tuple[Path, Path]:
     """A `codex` executable that is tests/codex_stub.py (no model, no network),
-    and the settings file it loads. Freefall gives Codex a trimmed
+    and the settings file it loads. Wingsuit gives Codex a trimmed
     environment, so the settings travel in that file. BENCH_CODEX_START_MS
     delays `app-server` before it answers: a cold start of that length."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -603,19 +603,19 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
 
 
 async def _run_all(args) -> dict:
-    from freefall.config import load_config
-    from freefall.server import Hub
-    from freefall.server import session as session_mod
+    from wingsuit.config import load_config
+    from wingsuit.server import Hub
+    from wingsuit.server import session as session_mod
     from websockets.asyncio.server import serve
 
     for k in [k for k in os.environ if k.endswith("_API_KEY")]:
         del os.environ[k]  # nothing in this process can call a model
-    scratch = Path(args.scratch).resolve()  # absolute: Freefall trusts only an absolute Codex path
+    scratch = Path(args.scratch).resolve()  # absolute: Wingsuit trusts only an absolute Codex path
     runs_dir = scratch / f"speed-{args.label}"
     shutil.rmtree(runs_dir, ignore_errors=True)
     scratch.mkdir(parents=True, exist_ok=True)
     try:
-        from freefall.server import dispatch
+        from wingsuit.server import dispatch
 
         dispatch.SCRIPTED_VENDORS.clear()  # this process drives only the simulated fixture
     except (ImportError, AttributeError):
@@ -652,11 +652,11 @@ async def _run_all(args) -> dict:
                 jitter = lambda: rng.uniform(1 - args.jitter, 1 + args.jitter)  # noqa: E731
                 stt_holder["stt"] = BenchSTT(sc.transcript, args.stt_ms * jitter() / 1000)
                 os.environ.update(
-                    FREEFALL_FAKE_SCRIPT_FILE=str(script),
-                    FREEFALL_FAKE_TTFT_MS=str(args.ttft_ms * jitter()),
-                    FREEFALL_FAKE_CHUNK_MS="10",
-                    FREEFALL_FAKE_DECIDE_MS=str(args.decide_ms),
-                    FREEFALL_FAKE_ANSWERS=json.dumps({"step_done": 0.95, "risk": 0, "needs_replan": 0.05}),
+                    WINGSUIT_FAKE_SCRIPT_FILE=str(script),
+                    WINGSUIT_FAKE_TTFT_MS=str(args.ttft_ms * jitter()),
+                    WINGSUIT_FAKE_CHUNK_MS="10",
+                    WINGSUIT_FAKE_DECIDE_MS=str(args.decide_ms),
+                    WINGSUIT_FAKE_ANSWERS=json.dumps({"step_done": 0.95, "risk": 0, "needs_replan": 0.05}),
                 )
                 pcm = mix_noise(pcm_clean, rng)
                 before = set(runs_dir.glob("*.jsonl")) if runs_dir.exists() else set()
@@ -666,7 +666,7 @@ async def _run_all(args) -> dict:
                 r["planner_frames"], r["decider_frames"] = MODEL_FRAMES["planner"], MODEL_FRAMES["decider"]
                 r["model_frames"] = r["planner_frames"] + r["decider_frames"]
                 if codex_settings is not None:
-                    from freefall.providers import chatgpt
+                    from wingsuit.providers import chatgpt
 
                     await chatgpt.close_all()  # every run starts like a fresh app launch
                 events = []
@@ -778,9 +778,9 @@ def main() -> int:
     args = ap.parse_args()
     if not args.endpoint == "vad" and not args.endpoint.startswith("release:"):
         ap.error("--endpoint is vad or release:MS")
-    import freefall
+    import wingsuit
 
-    print(f"brain from {Path(freefall.__file__).parent}")
+    print(f"brain from {Path(wingsuit.__file__).parent}")
     Path(args.scratch).mkdir(parents=True, exist_ok=True)
     saved = {k: v for k, v in vars(args).items() if k != "scratch"}  # no local paths in shared results
     if args.replay:

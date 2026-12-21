@@ -32,7 +32,7 @@ def stop(*_):
 
 signal.signal(signal.SIGTERM, stop)
 (state / f"{role}.pid").write_text(str(os.getpid()))
-(state / f"{role}.token").write_text(os.environ.get("FREEFALL_OWNER_TOKEN", ""))
+(state / f"{role}.token").write_text(os.environ.get("WINGSUIT_OWNER_TOKEN", ""))
 (state / f"{role}.ready").touch()
 if role == "client" and os.environ.get("TEST_EXIT"):
     (state / "client.input").write_text(sys.stdin.read())
@@ -47,12 +47,12 @@ def appdir(tmp_path):
     (tmp_path / "child.py").write_text(CHILD)
     command = f"exec {shlex.quote(sys.executable)} {shlex.quote(str(tmp_path / 'child.py'))}"
     # The Python stand-in: the brain, a fixed owner token, or the port probe.
-    brain_case = f"*freefall.cli*) {command} brain ;;"
+    brain_case = f"*wingsuit.cli*) {command} brain ;;"
     token_case = f"*secrets*) echo {'0' * 64} ;;"
     python = f'case "$*" in {brain_case} {token_case} *) {command} probe ;; esac'
     for name, script in (
         ("python/bin/python3", python),
-        ("usr/bin/freefall-linux", f'{command} client "$@"'),
+        ("usr/bin/wingsuit-linux", f'{command} client "$@"'),
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True)
@@ -102,7 +102,7 @@ def test_apprun_preserves_client_input_and_exit_status(appdir):
 def test_apprun_gives_the_brain_it_starts_and_the_client_one_owner_token(appdir):
     result = subprocess.run(
         [appdir / "AppRun"],
-        env={**os.environ, "TEST_APPDIR": str(appdir), "TEST_EXIT": "0", "FREEFALL_OWNER_TOKEN": "stale" * 8},
+        env={**os.environ, "TEST_APPDIR": str(appdir), "TEST_EXIT": "0", "WINGSUIT_OWNER_TOKEN": "stale" * 8},
         stdin=subprocess.DEVNULL,
         timeout=5,
     )
@@ -116,7 +116,7 @@ def test_apprun_attaches_to_a_running_brain_by_exec(appdir):
     (appdir / "brain.ready").touch()  # the probe now sees a brain listening
     result = subprocess.Popen(
         [appdir / "AppRun"],
-        env={**os.environ, "TEST_APPDIR": str(appdir), "TEST_EXIT": "0", "FREEFALL_OWNER_TOKEN": "stale" * 8},
+        env={**os.environ, "TEST_APPDIR": str(appdir), "TEST_EXIT": "0", "WINGSUIT_OWNER_TOKEN": "stale" * 8},
         stdin=subprocess.DEVNULL,
     )
     assert result.wait(timeout=5) == 0

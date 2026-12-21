@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Wingsuit</title>
+<style>
+  :root {
+    --canopy: #FF6233;
+    --canopy-hi: #FF8F61;
+    --canopy-deep: #E34A1C;
+    --canopy-soft: rgba(255, 98, 51, 0.13);
+    --sky: #5E9BFF;
+    --hold: #F2A600;
+    --cutaway: #E3365A;
+    --landed: #1FA971;
+    --ink: #15171C;
+    --ink2: #5A606C;
+    --ink3: #8C919C;
+    --hairline: rgba(21, 23, 28, 0.10);
+    --hairline-strong: rgba(21, 23, 28, 0.18);
+    --surface: #FFFFFF;
+    --surface-sunken: #F2F3F5;
+    --card: #FFFFFF;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", "Consolas", monospace;
+    --radius-card: 10px;
+    --radius-field: 8px;
+    --radius-btn: 7px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canopy: #FF7246;
+      --canopy-hi: #FF9C73;
+      --canopy-deep: #F0582B;
+      --canopy-soft: rgba(255, 114, 70, 0.16);
+      --sky: #7EAFFF;
+      --hold: #FFBB2E;
+      --cutaway: #FF5577;
+      --landed: #38C98B;
+      --ink: #F3F4F7;
+      --ink2: #A4A9B5;
+      --ink3: #6D7380;
+      --hairline: rgba(255, 255, 255, 0.09);
+      --hairline-strong: rgba(255, 255, 255, 0.18);
+      --surface: #1D1F26;
+      --surface-sunken: #15171C;
+      --card: #23262F;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    border: 1px solid var(--hairline);
+  }
+
+  /* Header / Drag Strip */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--surface);
+    cursor: grab;
+  }
+  .header:active { cursor: grabbing; }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .logo {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, var(--canopy-hi), var(--canopy), var(--canopy-deep));
+    display: grid;
+    place-items: center;
+    box-shadow: 0 2px 6px rgba(255, 98, 51, 0.28);
+    flex-shrink: 0;
+  }
+  .logo svg { width: 14px; height: 14px; fill: #fff; }
+  .title-col { display: flex; flex-direction: column; }
+  .title-row { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink2);
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
+  .dot.connected { background: var(--landed); }
+  .dot.connecting, .dot.running { background: var(--hold); }
+  .dot.unreachable { background: var(--cutaway); }
+
+  .hdr-actions { display: flex; align-items: center; gap: 4px; cursor: default; }
+  .icon-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink2);
+    border-radius: var(--radius-btn);
+    padding: 5px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .icon-btn:hover { background: var(--surface-sunken); color: var(--ink); }
+  .icon-btn.active { background: var(--canopy-soft); color: var(--canopy); border-color: rgba(255,98,51,0.25); }
+  .icon-btn.danger:hover { color: var(--cutaway); background: rgba(227,54,90,0.12); }
+
+  /* Body */
+  .main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    background: var(--surface);
+  }
+  .view { display: none; flex-direction: column; gap: 11px; height: 100%; }
+  .view.active { display: flex; }
+
+  .banner {
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    padding: 9px 11px;
+    font-size: 12px;
+    color: var(--ink2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .banner.warn { border-color: rgba(242, 166, 0, 0.35); background: rgba(242, 166, 0, 0.08); color: var(--ink); }
+  .banner.error { border-color: rgba(227, 54, 90, 0.4); background: rgba(227, 54, 90, 0.10); color: var(--ink); }
+
+  .scope-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-btn);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--ink2);
+    font-family: var(--font);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .seg button.selected {
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    font-weight: 600;
+  }
+  .seg.modes { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .seg.modes button { padding: 6px 4px; text-align: center; }
+  .seg.modes button.drive.selected { color: var(--canopy); }
+
+  select, input[type="text"], input[type="password"], textarea {
+    font-family: var(--font);
+    font-size: 12.5px;
+    color: var(--ink);
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-field);
+    padding: 7px 10px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  select:focus, input:focus, textarea:focus { border-color: var(--canopy); }
+
+  .composer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  textarea#task-input {
+    width: 100%;
+    min-height: 74px;
+    max-height: 130px;
+    resize: vertical;
+    font-size: 13px;
+    line-height: 1.4;
+    user-select: text;
+  }
+  .composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .hint { font-size: 11px; color: var(--ink3); }
+
+  .btn {
+    border: 1px solid var(--hairline-strong);
+    background: var(--card);
+    color: var(--ink);
+    border-radius: var(--radius-btn);
+    padding: 6px 12px;
+    font-family: var(--font);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.12s, background 0.12s;
+  }
+  .btn:hover { background: var(--surface-sunken); }
+  .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+  .btn.primary {
+    border-color: transparent;
+    background: linear-gradient(180deg, var(--canopy), var(--canopy-deep));
+    color: #fff;
+  }
+  .btn.primary:hover { opacity: 0.93; background: linear-gradient(180deg, var(--canopy), var(--canopy-deep)); }
+  .btn.stop {
+    border-color: rgba(227, 54, 90, 0.35);
+    background: rgba(227, 54, 90, 0.12);
+    color: var(--cutaway);
+  }
+
+  .card {
+    background: var(--surface-sunken);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-card);
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink2);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .say-bubble {
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    color: var(--ink);
+    user-select: text;
+  }
+  .steps { display: flex; flex-direction: column; gap: 5px; max-height: 170px; overflow-y: auto; }
+  .step-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    padding: 5px 7px;
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+  }
+  .step-cmd { font-family: var(--mono); font-size: 11px; color: var(--ink); word-break: break-word; user-select: text; }
+  .badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 99px;
+    flex-shrink: 0;
+  }
+  .badge.done { background: rgba(31, 169, 113, 0.14); color: var(--landed); }
+  .badge.running { background: rgba(242, 166, 0, 0.16); color: var(--hold); }
+  .badge.failed { background: rgba(227, 54, 90, 0.14); color: var(--cutaway); }
+
+  /* Settings & History layout */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; font-weight: 600; color: var(--ink2); }
+  .split-history { display: grid; grid-template-columns: 230px 1fr; gap: 12px; flex: 1; min-height: 0; }
+  .hist-list {
+    border-right: 1px solid var(--hairline);
+    padding-right: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    overflow-y: auto;
+  }
+  .hist-item {
+    text-align: left;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink);
+    border-radius: 7px;
+    padding: 7px 9px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .hist-item:hover { background: var(--surface-sunken); }
+  .hist-item.selected { background: var(--canopy-soft); border-color: rgba(255,98,51,0.3); }
+  .hist-detail { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+
+  /* Footer */
+  .footer {
+    border-top: 1px solid var(--hairline);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ink3);
+    background: var(--surface);
+  }
+  .mono { font-family: var(--mono); }
+
+  /* Modals */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(14, 18, 34, 0.56);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 100%;
+    max-width: 390px;
+    background: var(--card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal h3 { margin: 0; font-size: 14.5px; }
+  .modal p { margin: 0; font-size: 12.5px; color: var(--ink2); white-space: pre-wrap; user-select: text; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="header" id="drag-strip">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 4L3 10.5l3.2 2.2L12 9.4l5.8 3.3L21 10.5 12 4zm0 7.6L8.2 14l2.3 5.8h3L15.8 14 12 11.6z"/></svg>
+      </div>
+      <div class="title-col">
+        <div class="title-row"><span>Wingsuit</span></div>
+        <div class="status-pill"><span class="dot" id="brain-dot"></span><span id="status-text">Connecting...</span></div>
+      </div>
+    </div>
+    <div class="hdr-actions" id="hdr-buttons">
+      <button class="icon-btn active" id="nav-home" title="Launcher">Home</button>
+      <button class="icon-btn" id="nav-history" title="Task History">History</button>
+      <button class="icon-btn" id="nav-settings" title="Settings &amp; API Keys">Settings</button>
+      <button class="icon-btn" id="btn-minimize" title="Minimize to tray">&#8212;</button>
+      <button class="icon-btn danger" id="btn-quit" title="Quit Wingsuit">&#10005;</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- LAUNCHER VIEW -->
+    <div class="view active" id="view-home">
+      <div class="banner error" id="toast-box" style="display:none;">
+        <span id="toast-text"></span>
+        <button class="btn" id="toast-dismiss" style="padding:2px 8px;">OK</button>
+      </div>
+
+      <div class="banner" id="key-warning" style="display:none;">
+        <span>No API key or local server active. Open <strong>Settings</strong> to add a key, or select <span class="mono">fake:demo</span>.</span>
+        <button class="btn" id="open-settings-quick" style="padding:3px 9px;">Settings</button>
+      </div>
+
+      <div class="scope-row">
+        <div class="seg" role="group" aria-label="Capture Scope">
+          <button id="scope-screen" class="selected">Whole screen</button>
+          <button id="scope-private">Private app</button>
+        </div>
+        <div id="private-picker" style="display:none; flex:1; min-width:150px; gap:4px; align-items:center;">
+          <select id="app-select" style="flex:1;"><option value="">Pick an app...</option></select>
+          <button class="btn" id="btn-refresh-apps" title="Refresh windows" style="padding:6px 8px;">&#8635;</button>
+        </div>
+      </div>
+
+      <div class="seg modes" role="group" aria-label="Execution Mode">
+        <button data-mode="dry-run" class="selected">Dry-run</button>
+        <button data-mode="guide">Guide</button>
+        <button data-mode="background">Background</button>
+        <button data-mode="drive" class="drive">Drive</button>
+      </div>
+      <div class="hint" id="mode-desc">Dry-run plans every action safely without clicking or typing.</div>
+
+      <div class="composer">
+        <textarea id="task-input" placeholder="What should Wingsuit help you with? (Press Enter to run, Shift+Enter for newline)"></textarea>
+        <div class="composer-bar">
+          <span class="hint">Esc twice stops immediately</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn stop" id="btn-stop" style="display:none;">Stop (Esc x2)</button>
+            <button class="btn primary" id="btn-run">Run Task</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="live-card" style="display:none;">
+        <div class="card-title">
+          <span id="live-title">Active Task</span>
+          <span class="badge running" id="live-badge">Running</span>
+        </div>
+        <div class="say-bubble" id="live-say" style="display:none;"></div>
+        <div class="steps" id="live-steps"></div>
+        <div class="hint mono" id="live-log" style="max-height:54px; overflow-y:auto;"></div>
+      </div>
+
+      <div class="card" id="recent-card" style="display:none;">
+        <div class="card-title">
+          <span>Recent</span>
+          <button class="icon-btn" id="btn-see-all-history" style="padding:1px 6px;">All</button>
+        </div>
+        <div id="recent-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+      </div>
+    </div>
+
+    <!-- SETTINGS VIEW -->
+    <div class="view" id="view-settings">
+      <div class="banner" id="settings-msg" style="display:none;"></div>
+      <div class="card">
+        <div class="card-title"><span>Model &amp; Safety</span></div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="cfg-provider">Model Provider (`vendor:model`)</label>
+            <input type="text" id="cfg-provider" list="provider-presets" />
+            <datalist id="provider-presets">
+              <option value="openrouter:anthropic/claude-haiku-5.5"></option>
+              <option value="openai:gpt-5"></option>
+              <option value="anthropic:claude-sonnet-4-5"></option>
+              <option value="gemini:gemini-2.5-flash"></option>
+              <option value="openai-compatible:claude-opus"></option>
+              <option value="openai-compatible:gemini-3.1-flash-lite"></option>
+              <option value="ollama:qwen3-vl:8b"></option>
+              <option value="fake:demo"></option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="cfg-decider">Safety Checker (`decider`)</label>
+            <input type="text" id="cfg-decider" list="decider-presets" />
+            <datalist id="decider-presets">
+              <option value="local"></option>
+              <option value="openai:gpt-6-luna"></option>
+            </datalist>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="cfg-stt">Speech-to-Text (`stt`)</label>
+            <input type="text" id="cfg-stt" />
+          </div>
+          <div class="field" style="justify-content:flex-end;">
+            <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:500;">
+              <input type="checkbox" id="cfg-drive-allowed" />
+              Allow Drive mouse/keyboard control in settings
+            </label>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="cfg-compat-url">OpenAI-Compatible Base URL</label>
+            <input type="text" id="cfg-compat-url" list="compat-url-presets" placeholder="http://localhost:20128/v1" />
+            <datalist id="compat-url-presets">
+              <option value="http://localhost:20128/v1"></option>
+              <option value="http://127.0.0.1:20128/v1"></option>
+              <option value="http://localhost:8000/v1"></option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="compat-model-select">Endpoint Models (`openai-compatible:&lt;id&gt;`)</label>
+            <div style="display:flex; gap:6px;">
+              <select id="compat-model-select" style="flex:1;">
+                <option value="">Click Load to query /v1/models...</option>
+              </select>
+              <button class="btn" id="btn-load-models">Load Models</button>
+            </div>
+            <span class="hint" id="compat-models-msg"></span>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button class="btn primary" id="btn-save-settings">Save &amp; Restart Brain</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>API Keys (Windows Credential Manager)</span></div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="key-account" style="min-width:210px;" class="mono"></select>
+          <span class="hint" id="key-status-badge" style="flex:1;"></span>
+          <button class="btn" id="btn-delete-key" style="display:none;">Remove</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <input type="password" id="key-value" placeholder="Paste API key (stored securely in Credential Manager, never in files)" style="flex:1;" />
+          <button class="btn primary" id="btn-save-key">Save Key</button>
+        </div>
+        <div class="hint">Keys are stored exclusively in Windows Credential Manager and handed only to the local brain process environment.</div>
+      </div>
+    </div>
+
+    <!-- HISTORY VIEW -->
+    <div class="view" id="view-history">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="text" id="hist-search" placeholder="Search task history..." style="flex:1;" />
+        <button class="btn" id="btn-clear-history">Clear History</button>
+      </div>
+      <div class="split-history">
+        <div class="hist-list" id="hist-list"></div>
+        <div class="hist-detail" id="hist-detail">
+          <div class="hint">Select a task on the left to inspect its steps and status.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="mono" id="footer-model">openrouter:anthropic/claude-haiku-5.5</span>
+    <span>Tray shortcut: <span class="mono">Ctrl+Alt+Space</span></span>
+  </div>
+</div>
+
+<!-- DISCLOSURE MODAL -->
+<div class="modal-backdrop" id="modal-disclosure">
+  <div class="modal">
+    <h3>Before Wingsuit Starts</h3>
+    <p id="disclosure-prompt"></p>
+    <div class="modal-actions">
+      <button class="btn" id="disclosure-decline">Cancel</button>
+      <button class="btn primary" id="disclosure-accept">I Understand</button>
+    </div>
+  </div>
+</div>
+
+<!-- DRIVE CONSENT MODAL -->
+<div class="modal-backdrop" id="modal-drive">
+  <div class="modal">
+    <h3>Enable Drive Control?</h3>
+    <p>Drive mode allows Wingsuit to move your mouse pointer and type keys directly on your Windows desktop.
+
+- Moving your mouse or typing pauses the agent.
+- Pressing Esc twice within 1 second stops immediately.
+- Risky actions still ask for your confirmation first.</p>
+    <div class="modal-actions">
+      <button class="btn" id="drive-cancel">Stay in Dry-run</button>
+      <button class="btn primary" id="drive-enable">Enable Drive Mode</button>
+    </div>
+  </div>
+</div>
+
+<!-- CONFIRM ACTION MODAL -->
+<div class="modal-backdrop" id="modal-confirm">
+  <div class="modal">
+    <h3>Confirm Action</h3>
+    <p id="confirm-summary"></p>
+    <div class="modal-actions">
+      <button class="btn" id="confirm-deny">Deny</button>
+      <button class="btn primary" id="confirm-allow">Allow</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const post = (obj) => window.chrome.webview.postMessage(obj);
+  const $ = (id) => document.getElementById(id);
+
+  const MODE_DESC = {
+    "dry-run": "Dry-run plans every action safely without clicking or typing.",
+    "guide": "Guide explains answers and next steps without touching your apps.",
+    "background": "Background acts inside the chosen Private app window using UI Automation.",
+    "drive": "Drive controls real mouse & keyboard input (move pointer or Esc x2 to stop)."
+  };
+
+  let state = {
+    view: "home",
+    mode: "dry-run",
+    scope: "screen",
+    running: false,
+    driveConsented: false,
+    config: null,
+    keys: [],
+    history: [],
+    selectedHistId: null,
+    pendingConfirmId: null
+  };
+
+  function setView(view) {
+    state.view = view;
+    for (const v of ["home", "settings", "history"]) {
+      $(`view-${v}`).classList.toggle("active", v === view);
+      $(`nav-${v}`).classList.toggle("active", v === view);
+    }
+    post({ type: "set_view", view });
+  }
+
+  function setMode(mode) {
+    if (mode === "drive" && !state.driveConsented) {
+      $("modal-drive").classList.add("open");
+      return;
+    }
+    state.mode = mode;
+    document.querySelectorAll(".seg.modes button").forEach((b) => {
+      b.classList.toggle("selected", b.dataset.mode === mode);
+    });
+    $("mode-desc").textContent = MODE_DESC[mode] || "";
+    if (mode === "background" && state.scope !== "private") {
+      setScope("private");
+    }
+  }
+
+  function setScope(scope) {
+    state.scope = scope;
+    $("scope-screen").classList.toggle("selected", scope === "screen");
+    $("scope-private").classList.toggle("selected", scope === "private");
+    $("private-picker").style.display = scope === "private" ? "flex" : "none";
+    if (scope === "private") post({ type: "refresh_apps" });
+  }
+
+  function renderBrain(status, note) {
+    const dot = $("brain-dot");
+    dot.className = "dot " + (status || "");
+    const labels = {
+      connected: "Ready",
+      connecting: "Connecting...",
+      unreachable: "Brain offline",
+      running: "Running..."
+    };
+    $("status-text").textContent = labels[status] || status || "Ready";
+    if (status === "unreachable" && note) {
+      showToast(note);
+    }
+  }
+
+  function showToast(msg) {
+    $("toast-text").textContent = msg;
+    $("toast-box").style.display = "flex";
+  }
+
+  function updateKeyBadge() {
+    const acc = $("key-account").value;
+    const item = state.keys.find((k) => k.account === acc);
+    if (!item) return;
+    const parts = [];
+    if (item.in_credential_manager) parts.push("Saved in Credential Manager");
+    if (item.in_env) parts.push("Set in environment");
+    $("key-status-badge").textContent = parts.length ? parts.join(" · ") : "Not saved";
+    $("btn-delete-key").style.display = item.in_credential_manager ? "inline-flex" : "none";
+  }
+
+  function renderKeys(keys) {
+    state.keys = keys || [];
+    const sel = $("key-account");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const k of state.keys) {
+      const opt = document.createElement("option");
+      opt.value = k.account;
+      opt.textContent = k.account + (k.in_credential_manager ? " (saved)" : "");
+      sel.appendChild(opt);
+    }
+    if (prev && state.keys.some((k) => k.account === prev)) sel.value = prev;
+    updateKeyBadge();
+
+    const anyKey = state.keys.some((k) => k.in_credential_manager || k.in_env);
+    const isLocal = state.config && (state.config.provider.startsWith("ollama:") || state.config.provider.startsWith("lmstudio:") || state.config.provider.startsWith("fake:"));
+    $("key-warning").style.display = (!anyKey && !isLocal) ? "flex" : "none";
+  }
+
+  function renderConfig(cfg) {
+    if (!cfg) return;
+    state.config = cfg;
+    $("cfg-provider").value = cfg.provider || "";
+    $("cfg-decider").value = cfg.decider || "";
+    $("cfg-stt").value = cfg.stt || "";
+    $("cfg-compat-url").value = cfg.openai_compatible_base_url || "";
+    $("cfg-drive-allowed").checked = !!cfg.drive_allowed;
+    $("footer-model").textContent = cfg.provider || "";
+  }
+
+  const BASE_PROVIDER_PRESETS = [
+    "openrouter:anthropic/claude-haiku-5.5",
+    "openai:gpt-5",
+    "anthropic:claude-sonnet-4-5",
+    "gemini:gemini-2.5-flash",
+    "openai-compatible:claude-opus",
+    "openai-compatible:gemini-3.1-flash-lite",
+    "ollama:qwen3-vl:8b",
+    "fake:demo",
+  ];
+
+  function renderCompatModels(models, err) {
+    $("btn-load-models").disabled = false;
+    const sel = $("compat-model-select");
+    const dl = $("provider-presets");
+    if (err) {
+      $("compat-models-msg").textContent = err;
+      return;
+    }
+    const list = models || [];
+    $("compat-models-msg").textContent = `Loaded ${list.length} model(s) from endpoint.`;
+    sel.innerHTML = '<option value="">Pick an endpoint model...</option>';
+    for (const m of list) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    const seen = new Set(BASE_PROVIDER_PRESETS);
+    dl.innerHTML = "";
+    for (const p of BASE_PROVIDER_PRESETS) {
+      const opt = document.createElement("option");
+      opt.value = p;
+      dl.appendChild(opt);
+    }
+    for (const m of list) {
+      const spec = `openai-compatible:${m}`;
+      if (seen.has(spec)) continue;
+      seen.add(spec);
+      const opt = document.createElement("option");
+      opt.value = spec;
+      dl.appendChild(opt);
+    }
+  }
+
+  function renderApps(apps) {
+    const sel = $("app-select");
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">Pick an app...</option>';
+    for (const name of (apps || [])) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      sel.appendChild(opt);
+    }
+    if (prev && (apps || []).includes(prev)) sel.value = prev;
+  }
+
+  function renderSteps(steps) {
+    const box = $("live-steps");
+    box.innerHTML = "";
+    for (const s of (steps || [])) {
+      const row = document.createElement("div");
+      row.className = "step-row";
+      const left = document.createElement("div");
+      left.style.flex = "1";
+      const cmd = document.createElement("div");
+      cmd.className = "step-cmd";
+      cmd.textContent = s.line;
+      left.appendChild(cmd);
+      if (s.detail) {
+        const sub = document.createElement("div");
+        sub.className = "hint";
+        sub.textContent = s.detail;
+        left.appendChild(sub);
+      }
+      const badge = document.createElement("span");
+      badge.className = "badge " + (s.status === "done" ? "done" : s.status === "failed" ? "failed" : "running");
+      badge.textContent = s.status;
+      row.appendChild(left);
+      row.appendChild(badge);
+      box.appendChild(row);
+    }
+  }
+
+  function renderHistory(history) {
+    state.history = history || [];
+    const recent = $("recent-list");
+    recent.innerHTML = "";
+    $("recent-card").style.display = state.history.length ? "flex" : "none";
+    for (const item of state.history.slice(0, 3)) {
+      const b = document.createElement("button");
+      b.className = "hist-item";
+      b.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;">${esc(item.title)}</span><span class="badge ${item.landed ? 'done' : 'failed'}">${item.landed ? 'done' : 'stopped'}</span></div>`;
+      b.onclick = () => { state.selectedHistId = item.id; setView("history"); renderHistoryPane(); };
+      recent.appendChild(b);
+    }
+    renderHistoryPane();
+  }
+
+  function renderHistoryPane() {
+    const q = ($("hist-search").value || "").trim().toLowerCase();
+    const list = $("hist-list");
+    list.innerHTML = "";
+    const filtered = state.history.filter((t) => !q || t.title.toLowerCase().includes(q));
+    if (!filtered.length) {
+      list.innerHTML = '<div class="hint" style="padding:8px;">No matching tasks.</div>';
+      $("hist-detail").innerHTML = '<div class="hint">No tasks recorded yet.</div>';
+      return;
+    }
+    if (!state.selectedHistId || !filtered.some((t) => t.id === state.selectedHistId)) {
+      state.selectedHistId = filtered[0].id;
+    }
+    for (const t of filtered) {
+      const btn = document.createElement("button");
+      btn.className = "hist-item" + (t.id === state.selectedHistId ? " selected" : "");
+      btn.innerHTML = `<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.title)}</div><div class="hint">${esc(t.mode)} · ${(t.duration_ms / 1000).toFixed(1)}s</div>`;
+      btn.onclick = () => { state.selectedHistId = t.id; renderHistoryPane(); };
+      list.appendChild(btn);
+    }
+    const sel = filtered.find((t) => t.id === state.selectedHistId);
+    if (!sel) return;
+    const stepsHtml = (sel.steps || []).map((s) => `<div class="step-row"><div class="step-cmd">${esc(s.line)}${s.detail ? `<div class="hint">${esc(s.detail)}</div>` : ""}</div><span class="badge ${s.status === 'done' ? 'done' : s.status === 'failed' ? 'failed' : 'running'}">${esc(s.status)}</span></div>`).join("");
+    $("hist-detail").innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:600;">${esc(sel.title)}</div>
+          <div class="hint">${esc(sel.mode)}${sel.target_app ? " · " + esc(sel.target_app) : ""} · ${(sel.duration_ms / 1000).toFixed(2)}s</div>
+        </div>
+        <button class="btn" id="btn-replay-dry">Replay in Dry-run</button>
+      </div>
+      ${sel.summary ? `<div class="say-bubble">${esc(sel.summary)}</div>` : ""}
+      <div class="steps" style="max-height:none;">${stepsHtml || '<div class="hint">No commands were dispatched.</div>'}</div>
+    `;
+    $("btn-replay-dry").onclick = () => {
+      $("task-input").value = sel.title;
+      setMode("dry-run");
+      setView("home");
+    };
+  }
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function startTask() {
+    if (state.running) return;
+    const text = $("task-input").value.trim();
+    if (!text) return;
+    const target_app = state.scope === "private" ? ($("app-select").value || null) : null;
+    if (state.mode === "background" && !target_app) {
+      showToast("Pick a target app in Private mode for Background execution.");
+      return;
+    }
+    post({
+      type: "start_task",
+      text,
+      mode: state.mode,
+      target_app,
+      drive_consented: state.driveConsented
+    });
+  }
+
+  // Event wiring
+  $("drag-strip").addEventListener("mousedown", (e) => {
+    if (!e.target.closest("#hdr-buttons")) post({ type: "start_drag" });
+  });
+  $("nav-home").onclick = () => setView("home");
+  $("nav-history").onclick = () => setView("history");
+  $("nav-settings").onclick = () => setView("settings");
+  $("open-settings-quick").onclick = () => setView("settings");
+  $("btn-see-all-history").onclick = () => setView("history");
+  $("btn-minimize").onclick = () => post({ type: "hide_to_tray" });
+  $("btn-quit").onclick = () => post({ type: "quit_app" });
+  $("toast-dismiss").onclick = () => ($("toast-box").style.display = "none");
+
+  $("scope-screen").onclick = () => setScope("screen");
+  $("scope-private").onclick = () => setScope("private");
+  $("btn-refresh-apps").onclick = () => post({ type: "refresh_apps" });
+
+  document.querySelectorAll(".seg.modes button").forEach((b) => {
+    b.onclick = () => setMode(b.dataset.mode);
+  });
+
+  $("btn-run").onclick = startTask;
+  $("btn-stop").onclick = () => post({ type: "stop_task" });
+  $("task-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      startTask();
+    }
+  });
+
+  $("key-account").onchange = updateKeyBadge;
+  $("btn-save-settings").onclick = () => {
+    post({
+      type: "save_settings",
+      provider: $("cfg-provider").value,
+      decider: $("cfg-decider").value,
+      stt: $("cfg-stt").value,
+      drive_allowed: $("cfg-drive-allowed").checked,
+      openai_compatible_base_url: $("cfg-compat-url").value
+    });
+  };
+  $("btn-load-models").onclick = () => {
+    $("btn-load-models").disabled = true;
+    $("compat-models-msg").textContent = "Querying /v1/models...";
+    post({
+      type: "fetch_compat_models",
+      base_url: $("cfg-compat-url").value
+    });
+  };
+  $("compat-model-select").onchange = () => {
+    const m = $("compat-model-select").value;
+    if (m) $("cfg-provider").value = `openai-compatible:${m}`;
+  };
+  $("btn-save-key").onclick = () => {
+    const val = $("key-value").value.trim();
+    if (!val) return;
+    post({ type: "save_key", account: $("key-account").value, value: val });
+    $("key-value").value = "";
+  };
+  $("btn-delete-key").onclick = () => post({ type: "delete_key", account: $("key-account").value });
+  $("hist-search").oninput = renderHistoryPane;
+  $("btn-clear-history").onclick = () => post({ type: "clear_history" });
+
+  // Modals
+  $("disclosure-accept").onclick = () => {
+    $("modal-disclosure").classList.remove("open");
+    post({ type: "respond_disclosure", accepted: true });
+  };
+  $("disclosure-decline").onclick = () => {
+    $("modal-disclosure").classList.remove("open");
+    post({ type: "respond_disclosure", accepted: false });
+  };
+  $("drive-enable").onclick = () => {
+    state.driveConsented = true;
+    $("modal-drive").classList.remove("open");
+    setMode("drive");
+  };
+  $("drive-cancel").onclick = () => {
+    $("modal-drive").classList.remove("open");
+    setMode("dry-run");
+  };
+  $("confirm-allow").onclick = () => {
+    $("modal-confirm").classList.remove("open");
+    if (state.pendingConfirmId) {
+      post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: true });
+      state.pendingConfirmId = null;
+    }
+  };
+  $("confirm-deny").onclick = () => {
+    $("modal-confirm").classList.remove("open");
+    if (state.pendingConfirmId) {
+      post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: false });
+      state.pendingConfirmId = null;
+    }
+  };
+
+  window.chrome.webview.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || !msg.type) return;
+    switch (msg.type) {
+      case "bootstrap":
+        renderConfig(msg.config);
+        renderKeys(msg.keys);
+        renderApps(msg.apps);
+        renderHistory(msg.history);
+        renderBrain(msg.brain_status, msg.brain_note);
+        break;
+      case "navigate":
+        if (msg.view) setView(msg.view);
+        break;
+      case "apps_list":
+        renderApps(msg.apps);
+        break;
+      case "brain_state":
+        if (!state.running) renderBrain(msg.status, msg.note);
+        break;
+      case "settings_saved":
+        renderConfig(msg.config);
+        renderKeys(msg.keys);
+        $("settings-msg").textContent = msg.message;
+        $("settings-msg").style.display = "flex";
+        break;
+      case "compat_models":
+        renderCompatModels(msg.models, msg.error);
+        break;
+      case "task_started":
+        state.running = true;
+        $("btn-run").disabled = true;
+        $("btn-stop").style.display = "inline-flex";
+        $("live-card").style.display = "flex";
+        $("live-title").textContent = msg.title;
+        $("live-badge").className = "badge running";
+        $("live-badge").textContent = "Running";
+        $("live-say").style.display = "none";
+        $("live-steps").innerHTML = "";
+        $("live-log").textContent = "";
+        renderBrain("running", null);
+        break;
+      case "status_label":
+        $("status-text").textContent = msg.label;
+        break;
+      case "say":
+        $("live-say").textContent = msg.text;
+        $("live-say").style.display = "block";
+        break;
+      case "steps_updated":
+        renderSteps(msg.steps);
+        break;
+      case "log_line":
+        $("live-log").textContent += (msg.line + "\n");
+        break;
+      case "disclosure_needed":
+        $("disclosure-prompt").textContent = msg.prompt;
+        $("modal-disclosure").classList.add("open");
+        break;
+      case "confirm_needed":
+        state.pendingConfirmId = msg.confirm_id;
+        $("confirm-summary").textContent = msg.summary;
+        $("modal-confirm").classList.add("open");
+        break;
+      case "task_finished":
+        state.running = false;
+        state.pendingConfirmId = null;
+        $("modal-disclosure").classList.remove("open");
+        $("modal-confirm").classList.remove("open");
+        $("btn-run").disabled = false;
+        $("btn-stop").style.display = "none";
+        $("live-badge").className = "badge " + (msg.landed ? "done" : "failed");
+        $("live-badge").textContent = msg.landed ? "Done" : "Stopped";
+        if (msg.summary && $("live-say").style.display === "none") {
+          $("live-say").textContent = msg.summary;
+          $("live-say").style.display = "block";
+        }
+        renderBrain("connected", null);
+        renderHistory(msg.history);
+        break;
+      case "error_toast":
+        showToast(msg.message);
+        break;
+    }
+  });
+
+  post({ type: "init" });
+})();
+</script>
+</body>
+</html>

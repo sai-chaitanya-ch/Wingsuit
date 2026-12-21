@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from freefall.decide.base import Question
-from freefall.decide.structured import StructuredDecider, answers
+from wingsuit.decide.base import Question
+from wingsuit.decide.structured import StructuredDecider, answers
 
 Q = Question("done", "predicate", "Is it done?")
 

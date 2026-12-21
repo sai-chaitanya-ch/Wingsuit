@@ -1,7 +1,7 @@
 //! The command line both client binaries share.
 //!
 //! ```text
-//! freefall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+//! wingsuit-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
 //!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
 //! ```
 //!
@@ -19,7 +19,7 @@ use crate::fakes;
 use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
-use crate::session::{ANOTHER_FREEFALL, Client, ClientConfig, UserMonitor};
+use crate::session::{ANOTHER_WINGSUIT, Client, ClientConfig, UserMonitor};
 use crate::transport::{Transport, WsTransport};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,7 +100,7 @@ pub const NO_SCREEN_SENT: &str = "connected, no screen sent (no --text: connecti
 pub const NOT_VERIFIED: &str = "brain not verified: this launch did not start the brain";
 
 /// The binaries' exit code for a run: 0 when the task finished (or there was
-/// no task, only a connection check), 3 when another Freefall's brain refused
+/// no task, only a connection check), 3 when another Wingsuit's brain refused
 /// the run, 1 with the reason on stderr otherwise.
 /// Lines already went to stdout, so a failed task still shows its results.
 pub fn exit_code(result: Result<(), String>) -> i32 {
@@ -108,8 +108,8 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("error: {e}");
-            if e.starts_with(ANOTHER_FREEFALL) {
-                ANOTHER_FREEFALL_EXIT
+            if e.starts_with(ANOTHER_WINGSUIT) {
+                ANOTHER_WINGSUIT_EXIT
             } else {
                 1
             }
@@ -117,10 +117,10 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
     }
 }
 
-/// The exit code when another Freefall's brain refused this run: the Start
-/// menu entry tells the user to close that Freefall instead of starting a
+/// The exit code when another Wingsuit's brain refused this run: the Start
+/// menu entry tells the user to close that Wingsuit instead of starting a
 /// second brain that cannot get the port.
-pub const ANOTHER_FREEFALL_EXIT: i32 = 3;
+pub const ANOTHER_WINGSUIT_EXIT: i32 = 3;
 
 pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -499,9 +499,9 @@ mod tests {
     }
 
     #[test]
-    fn a_brain_that_serves_another_freefall_is_named_plainly() {
-        use crate::session::ANOTHER_FREEFALL;
-        assert_eq!(exit_code(Err(ANOTHER_FREEFALL.into())), ANOTHER_FREEFALL_EXIT);
+    fn a_brain_that_serves_another_wingsuit_is_named_plainly() {
+        use crate::session::ANOTHER_WINGSUIT;
+        assert_eq!(exit_code(Err(ANOTHER_WINGSUIT.into())), ANOTHER_WINGSUIT_EXIT);
         assert_eq!(exit_code(Err("cannot reach the brain: refused".into())), 1);
     }
 
@@ -561,7 +561,7 @@ mod tests {
 
     fn anthropic_brain() -> serde_json::Value {
         serde_json::json!({
-            "session": "s_1", "brain": "freefall/0.2",
+            "session": "s_1", "brain": "wingsuit/0.2",
             "provider": "anthropic:claude-sonnet-5", "decider": "local", "stt": "off", "voice_local": false
         })
     }
@@ -591,14 +591,14 @@ mod tests {
     }
 
     fn consent_file(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("freefall-runner-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wingsuit-runner-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(consent::FILE)
     }
 
     #[test]
     fn a_bare_launch_connects_and_sends_no_frame() {
-        // The Linux menu entry runs `freefall` with no arguments: it used to
+        // The Linux menu entry runs `wingsuit` with no arguments: it used to
         // send one full-screen frame before looking at --text.
         let (url, brain) = stub_brain(anthropic_brain());
         let a = parse_args(&s(&["--brain", &url])).unwrap();
@@ -674,17 +674,17 @@ mod tests {
 
         let cases = [
             (
-                "freefall-windows/0.2",
+                "wingsuit-windows/0.2",
                 "missing_key",
-                "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Freefall again.",
+                "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Wingsuit again.",
             ),
             (
-                "freefall-linux/0.2",
+                "wingsuit-linux/0.2",
                 "missing_key",
-                "No key for OpenRouter. Run export OPENROUTER_API_KEY=<your key>, then start Freefall from that terminal.",
+                "No key for OpenRouter. Run export OPENROUTER_API_KEY=<your key>, then start Wingsuit from that terminal.",
             ),
             (
-                "freefall-linux/0.2",
+                "wingsuit-linux/0.2",
                 "dry_run_only",
                 "The demo model only runs in dry run.",
             ),

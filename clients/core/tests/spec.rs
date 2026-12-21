@@ -1,23 +1,23 @@
-//! The Rust protocol against protocol/freefall-protocol.v1.json: the same
+//! The Rust protocol against protocol/wingsuit-protocol.v1.json: the same
 //! events in each direction, client payloads with only spec keys and every
 //! required key, and every brain example parses.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use freefall_client_core::media::HEADER_BYTES;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding, element_table};
-use freefall_client_core::protocol::*;
 use serde_json::{Value, json};
+use wingsuit_client_core::media::HEADER_BYTES;
+use wingsuit_client_core::privacy::{AxNode, CaptureScope, TargetBinding, element_table};
+use wingsuit_client_core::protocol::*;
 
 fn spec() -> Value {
     let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     loop {
-        let p = dir.join("protocol/freefall-protocol.v1.json");
+        let p = dir.join("protocol/wingsuit-protocol.v1.json");
         if p.is_file() {
             return serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         }
-        assert!(dir.pop(), "protocol/freefall-protocol.v1.json not found");
+        assert!(dir.pop(), "protocol/wingsuit-protocol.v1.json not found");
     }
 }
 
@@ -88,7 +88,7 @@ fn client_payloads_fit_the_spec() {
         &s,
         "SessionCreate",
         &SessionCreate {
-            client: "freefall-windows/0.1".into(),
+            client: "wingsuit-windows/0.1".into(),
             displays: vec![display],
             modes: vec![Mode::DryRun, Mode::Background],
             mode: Mode::Background,
@@ -98,7 +98,7 @@ fn client_payloads_fit_the_spec() {
             drive_consent: None,
             platform: Some("windows".into()),
             owner_nonce: Some("0123456789abcdef".repeat(4)),
-            owner_proof: Some("414478ee5e3b3849c5c20943ae231d5df63f434a806eda17eb925f534425b349".into()),
+            owner_proof: Some("8e36b5098002fa0a397b2b6fbf2096b6ab5f1d30ccc3262214cb598abb96f321".into()),
         },
     );
     let platforms: Vec<&str> = s["$defs"]["SessionCreate"]["properties"]["platform"]["enum"]

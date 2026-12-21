@@ -18,10 +18,10 @@ from io import BytesIO
 
 from PIL import Image
 
-from freefall.commands import parse_line
-from freefall.providers.fake import FakeProvider
-from freefall.server.dispatch import stale
-from freefall.types import Frame
+from wingsuit.commands import parse_line
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.server.dispatch import stale
+from wingsuit.types import Frame
 
 from test_server import ack, client, send, until
 
@@ -43,7 +43,7 @@ def test_a_changed_screen_does_not_make_inspect_stale():
 
 def test_a_failed_inspect_is_feedback_and_the_turn_goes_on(monkeypatch):
     planner = FakeProvider(script=['inspect 2 3 40 30\ndone "it shows 5,332,114"\n', 'done "second turn"'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client() as (ws, s):

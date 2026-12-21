@@ -23,7 +23,7 @@ if not shutil.which("sh"):
 DEV = '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Development: Ada Lovelace (TEAM123456)"'
 DEV2 = '  2) 89ABCDEF0123456789ABCDEF0123456789ABCDEF "Apple Development: Grace Hopper (TEAM654321)"'
 DEVID = '  1) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "Developer ID Application: Ada Lovelace (TEAM123456)"'
-LOCAL = '  1) 1111111111111111111111111111111111111111 "Freefall Local Signing"'
+LOCAL = '  1) 1111111111111111111111111111111111111111 "Wingsuit Local Signing"'
 FOOTER = "     {n} valid identities found"
 
 
@@ -53,7 +53,7 @@ def listing(*lines: str) -> str:
         ((), False, "local"),
         ((DEV,), False, "dev 0123456789ABCDEF0123456789ABCDEF01234567 Apple Development: Ada Lovelace (TEAM123456)"),
         ((DEV, DEV2), False, "local"),  # two: no guessing which one is the user's
-        ((DEVID,), False, "local"),  # a Developer ID is for releases (FREEFALL_SIGN_ID), never picked by itself
+        ((DEVID,), False, "local"),  # a Developer ID is for releases (WINGSUIT_SIGN_ID), never picked by itself
         (
             (DEVID, DEV),
             False,
@@ -80,11 +80,11 @@ def test_a_bad_signing_mode_is_refused_before_anything_runs(tmp_path):
     fake.chmod(0o755)
     done = subprocess.run(
         ["sh", str(BUNDLE)],
-        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "FREEFALL_SIGNING": "bogus"},
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "WINGSUIT_SIGNING": "bogus"},
         capture_output=True,
         text=True,
     )
-    assert done.returncode == 2 and "FREEFALL_SIGNING must be adhoc or stable" in done.stderr
+    assert done.returncode == 2 and "WINGSUIT_SIGNING must be adhoc or stable" in done.stderr
     assert not (tmp_path / "security.ran").exists()
 
 
@@ -95,22 +95,22 @@ def make_dry(target: str) -> str:
 
 
 def test_make_app_is_stable_and_make_app_adhoc_undoes_it():
-    assert "FREEFALL_SIGNING=stable scripts/install.sh" in make_dry("app")
-    assert "FREEFALL_SIGNING=stable scripts/install.sh --debug" in make_dry("app-debug")
-    assert "FREEFALL_SIGNING=stable scripts/install.sh" in make_dry("app-stable")  # the old name still works
-    assert "FREEFALL_SIGNING=adhoc scripts/install.sh" in make_dry("app-adhoc")
+    assert "WINGSUIT_SIGNING=stable scripts/install.sh" in make_dry("app")
+    assert "WINGSUIT_SIGNING=stable scripts/install.sh --debug" in make_dry("app-debug")
+    assert "WINGSUIT_SIGNING=stable scripts/install.sh" in make_dry("app-stable")  # the old name still works
+    assert "WINGSUIT_SIGNING=adhoc scripts/install.sh" in make_dry("app-adhoc")
     forget = make_dry("forget-signing")
-    assert "security delete-keychain" in forget and "freefall-signing.keychain-db" in forget
+    assert "security delete-keychain" in forget and "wingsuit-signing.keychain-db" in forget
     assert "signing-keychain.pass" in forget
 
 
 def test_a_source_install_defaults_to_stable_and_the_dmg_never_does():
     install = (ROOT / "scripts" / "install.sh").read_text(encoding="utf-8")
-    assert 'FREEFALL_SIGNING="${FREEFALL_SIGNING:-stable}" "$ROOT/app/scripts/bundle.sh"' in install
+    assert 'WINGSUIT_SIGNING="${WINGSUIT_SIGNING:-stable}" "$ROOT/app/scripts/bundle.sh"' in install
     dmg = (ROOT / "scripts" / "build_dmg.sh").read_text(encoding="utf-8")
-    assert 'FREEFALL_SIGNING=adhoc FREEFALL_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"' in dmg
+    assert 'WINGSUIT_SIGNING=adhoc WINGSUIT_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"' in dmg
     # A bare bundle.sh stays ad hoc: only make app and install.sh ask for stable.
-    assert 'SIGNING="${FREEFALL_SIGNING:-adhoc}"' in BUNDLE.read_text(encoding="utf-8")
+    assert 'SIGNING="${WINGSUIT_SIGNING:-adhoc}"' in BUNDLE.read_text(encoding="utf-8")
 
 
 def test_the_build_output_says_what_it_did_and_how_to_undo_it():

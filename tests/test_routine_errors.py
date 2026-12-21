@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from freefall.server.routines import catalog, match
+from wingsuit.server.routines import catalog, match
 
 PLAN = {"request": "search for Jev", "target": "FixtureApp", "steps": [{"action": "plan"}]}
 

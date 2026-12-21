@@ -10,10 +10,10 @@ import asyncio
 
 import pytest
 
-from freefall.act.executor import ExecResult
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.point.dexter import PointResult
+from wingsuit.act.executor import ExecResult
+from wingsuit.config import Config
+from wingsuit.decide import get_decider
+from wingsuit.point.dexter import PointResult
 
 from test_brain import make
 

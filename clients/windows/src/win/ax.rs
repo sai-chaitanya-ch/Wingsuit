@@ -13,9 +13,6 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
-use freefall_client_core::backend::{Accessibility, AxAction};
-use freefall_client_core::privacy::{AxNode, TargetBinding};
-use freefall_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
@@ -28,6 +25,9 @@ use windows::Win32::UI::Accessibility::{
     UIA_WindowIsModalPropertyId,
 };
 use windows::core::BSTR;
+use wingsuit_client_core::backend::{Accessibility, AxAction};
+use wingsuit_client_core::privacy::{AxNode, TargetBinding};
+use wingsuit_client_core::protocol::AxElement;
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -236,6 +236,18 @@ impl Accessibility for WinAx {
             .ok_or("stale_target")?
             .clone();
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
+        // Live check immediately before reading CurrentValue() or acting: closes
+        // focus/attribute/PID-reuse TOCTOU since the last UIA tree snapshot.
+        // SAFETY: live read-only UIA queries on the handle bound to this run.
+        unsafe {
+            if live.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
+                return Err("bad_command: secure text fields are never read or typed by element".into());
+            }
+            let live_pid = live.CurrentProcessId().unwrap_or(0) as u32;
+            if live_pid != target.pid || probe::start_time(live_pid) != Some(target.start_time) {
+                return Err("stale_target".into());
+            }
+        }
         let mut e = found;
         e.patterns = Self::patterns(&live);
         // The current text, to append to (never read for a password field:

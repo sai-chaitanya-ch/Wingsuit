@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::process::Command;
 
 fn run(url: &str) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+    let output = Command::new(env!("CARGO_BIN_EXE_wingsuit-windows"))
         .args(["--fake", "--brain", url])
         .output()
         .unwrap();
@@ -21,7 +21,7 @@ fn a_refused_brain_says_how_to_start_one() {
     let (code, error) = run(&url);
     assert_eq!(code, Some(1));
     assert!(error.contains("cannot reach the brain:"), "{error}");
-    assert!(error.contains("freefall-brain.cmd"), "{error}");
+    assert!(error.contains("wingsuit-brain.cmd"), "{error}");
 }
 
 #[test]
@@ -36,5 +36,5 @@ fn a_failed_handshake_keeps_its_own_error() {
     peer.join().unwrap();
     assert_eq!(code, Some(1));
     assert!(error.contains("handshake failed:"), "{error}");
-    assert!(!error.contains("freefall-brain.cmd"), "{error}");
+    assert!(!error.contains("wingsuit-brain.cmd"), "{error}");
 }

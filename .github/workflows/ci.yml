@@ -115,21 +115,21 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
-          FREEFALL_PYTHON="$(python -c 'import sys; print(sys.executable)')"
-          export FREEFALL_PYTHON
+          WINGSUIT_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          export WINGSUIT_PYTHON
           # The end to end step below needs it too.
-          echo "FREEFALL_PYTHON=$FREEFALL_PYTHON" >> "$GITHUB_ENV"
+          echo "WINGSUIT_PYTHON=$WINGSUIT_PYTHON" >> "$GITHUB_ENV"
           rustup run "$RUST_TOOLCHAIN" cargo clippy --locked --manifest-path clients/Cargo.toml --workspace --all-targets -- -D warnings
           rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
         if: runner.os == 'Windows'
         env:
-          FREEFALL_WINDOWS_E2E: "1"
+          WINGSUIT_WINDOWS_E2E: "1"
         # One process per test, as the client runs: win::init and win::backends
         # once per process (src/lib.rs). Building them a second time in one
         # process is not supported yet.
         run: |
-          e2e() { rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --test e2e_windows -- "$@"; }
+          e2e() { rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p wingsuit-windows --test e2e_windows -- "$@"; }
           tests=$(e2e --list --format terse | sed -n 's/: test$//p')
           [ -n "$tests" ] || { echo "no e2e tests listed"; exit 1; }
           for t in $tests; do
@@ -161,7 +161,7 @@ jobs:
       - name: Install the brain for the client run
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
-          echo "FREEFALL_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+          echo "WINGSUIT_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Rust toolchain (pinned)
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
@@ -169,7 +169,7 @@ jobs:
       - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
         run: clients/linux/scripts/e2e.sh
       - name: Wayland capture build (PipeWire)
-        run: cargo build --locked --manifest-path clients/Cargo.toml -p freefall-linux --features pipewire
+        run: cargo build --locked --manifest-path clients/Cargo.toml -p wingsuit-linux --features pipewire
       - name: AppImage with the bundled brain (built, never uploaded)
         run: clients/linux/packaging/build-appimage.sh
 
@@ -201,7 +201,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: One-command install (brain and Freefall.app, debug build)
+      - name: One-command install (brain and Wingsuit.app, debug build)
         run: scripts/install.sh --debug
       - name: Doctor runs
         run: make doctor
@@ -306,7 +306,7 @@ jobs:
       - name: Install, check and remove the MSI
         shell: pwsh
         run: |
-          $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Freefall-*-x64.msi")
+          $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Wingsuit-*-x64.msi")
           if ($msi.Count -ne 1) { throw "expected one built MSI, found $($msi.Count)" }
           # What the package ships: launchers, Start menu entry, PATH, setup pages.
           python -I scripts/ci/check_msi.py tables $msi[0].FullName

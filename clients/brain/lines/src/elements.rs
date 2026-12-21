@@ -1,5 +1,5 @@
 //! Accessibility element tables from the client (`ax.elements`). Port of
-//! `freefall/elements.py`: validating a table, the prompt lines and the
+//! `wingsuit/elements.py`: validating a table, the prompt lines and the
 //! state text the planner and the gate read, and the store's newest table.
 //! `tests/parity.rs` checks every table the suite parsed and every store it
 //! fed against Python.
@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use std::collections::HashSet;
 
-use freefall_pycompat::text::{is_format_char, is_printable, is_printable_char, len, lower, prefix, round, squash};
+use wingsuit_pycompat::text::{is_format_char, is_printable, is_printable_char, len, lower, prefix, round, squash};
 
 use crate::commands::{element_name, quote};
 

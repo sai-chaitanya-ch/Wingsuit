@@ -18,12 +18,12 @@ import json
 
 import pytest
 
-from freefall.brain.loop import Brain, BrainConfig, keeps_app
-from freefall.server.dispatch import SessionBrain
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import EDITOR_APPS, SafetyGate, return_may_send
+from wingsuit.brain.loop import Brain, BrainConfig, keeps_app
+from wingsuit.server.dispatch import SessionBrain
+from wingsuit.commands import parse_line
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.safety.gate import EDITOR_APPS, SafetyGate, return_may_send
 
 from brain_host import as_brain_host
 from test_elements import client, payload
@@ -51,9 +51,9 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
     for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     if risk is not None:
-        monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", json.dumps({"risk": risk, "step_done": step_done}))
+        monkeypatch.setenv("WINGSUIT_FAKE_ANSWERS", json.dumps({"risk": risk, "step_done": step_done}))
     planner = FakeProvider(script=script)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     as_brain_host(monkeypatch, "macos")
     async with client(decider=decider, platform="macos") as (ws, s):

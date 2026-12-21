@@ -5,10 +5,17 @@ __pycache__/
 .env.*
 !.env.example
 *.log
+*.bak
+*.bak-*
 runs/
 .scratch/
 .tools/
+.ruff_cache/
+.mypy_cache/
+app/build/
+clients/target/
 clients/windows/packaging/out/
+*.msi
 .DS_Store
 *.egg-info/
 build/

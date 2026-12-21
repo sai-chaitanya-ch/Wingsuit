@@ -2,7 +2,7 @@
 //! and which commands get a risk check (`needs_risk_check`). Port of
 //! `SafetyGate.rule_check`, `needs_risk_check`, `closes`, the
 //! confirmations-off step of `ordered_verdict` and the key-combination
-//! tables in `freefall/safety/gate.py`, plus `WireGate.reported_held`
+//! tables in `wingsuit/safety/gate.py`, plus `WireGate.reported_held`
 //! in `server/dispatch.py`, verdict for verdict and reason for reason
 //! (`tests/parity.rs`).
 //!
@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::agent::{join_continuations, starts_freefall_agent};
+use crate::agent::{join_continuations, starts_wingsuit_agent};
 use crate::deny::{
     DEFENDER_REASON, ESCAPED_REASON, ansi_c_spells_command, deny_text, normalize_for_deny, windows_asks,
     windows_deny_text,
@@ -215,7 +215,7 @@ pub fn typed_key(ch: char) -> String {
         ' ' => "space".into(),
         '\t' => "tab".into(),
         // Python's ch.lower(): U+1C89 stays (Rust's newer Unicode lowers it).
-        _ => freefall_pycompat::text::lower(ch.encode_utf8(&mut [0; 4])),
+        _ => wingsuit_pycompat::text::lower(ch.encode_utf8(&mut [0; 4])),
     }
 }
 
@@ -341,20 +341,20 @@ impl Rules {
         {
             return Some(Verdict::new(Action::Deny, "dangerous shell text"));
         }
-        let agent = starts_freefall_agent(text);
+        let agent = starts_wingsuit_agent(text);
         if agent == Some(Action::Deny) {
             return Some(Verdict::new(
                 Action::Deny,
-                "starts another Freefall agent with its checks off",
+                "starts another Wingsuit agent with its checks off",
             ));
         }
-        // After the agent deny, as in Python: "sc stop WinDefend && freefall
+        // After the agent deny, as in Python: "sc stop WinDefend && wingsuit
         // run --yes-live" is refused, not asked.
         if self.platform == Platform::Windows && windows_asks(text) {
             return Some(Verdict::new(Action::Confirm, DEFENDER_REASON));
         }
         match agent {
-            Some(_) => Some(Verdict::new(Action::Confirm, "starts another Freefall agent")),
+            Some(_) => Some(Verdict::new(Action::Confirm, "starts another Wingsuit agent")),
             // A $'...' anywhere whose escape spells a letter or digit, as in
             // $'\x73'udo, asks, whatever the quoting around it.
             None if ansi_c_spells_command(text) => Some(Verdict::new(Action::Confirm, ESCAPED_REASON)),
@@ -703,28 +703,28 @@ mod tests {
         assert_eq!(check("su\\\ndo ls"), shell);
         assert_eq!(check("su\\\r\ndo ls"), shell);
         // Dangerous shell text wins over an agent that only asks.
-        assert_eq!(check("freefall run --live --text hi; rm -rf ~"), shell);
+        assert_eq!(check("wingsuit run --live --text hi; rm -rf ~"), shell);
 
         // Checks off: refused, also with confirmations off.
-        let off = typed("freefall run --live --yes-live --text hi");
+        let off = typed("wingsuit run --live --yes-live --text hi");
         let v = mac.rule_check(&off, &[]).unwrap();
         assert_eq!(
             (v.action, v.reason.as_str()),
-            (Action::Deny, "starts another Freefall agent with its checks off")
+            (Action::Deny, "starts another Wingsuit agent with its checks off")
         );
         assert_eq!(mac.without_confirmations(&off, v.clone(), &[]), v);
 
         // Any other agent command asks, and runs with confirmations off.
-        let ask = typed("freefall run --text hi");
+        let ask = typed("wingsuit run --text hi");
         let v = mac.rule_check(&ask, &[]).unwrap();
         assert_eq!(
             (v.action, v.reason.as_str()),
-            (Action::Confirm, "starts another Freefall agent")
+            (Action::Confirm, "starts another Wingsuit agent")
         );
         let v = mac.without_confirmations(&ask, v, &[]);
         assert_eq!(
             (v.action, v.reason.as_str()),
-            (Action::Allow, "starts another Freefall agent (confirmations off)")
+            (Action::Allow, "starts another Wingsuit agent (confirmations off)")
         );
     }
 
@@ -775,19 +775,19 @@ mod tests {
         }
         // The agent deny goes first, as in Python.
         for text in [
-            "Set-MpPreference -MAPSReporting 0; freefall run --live --yes-live x",
-            "sc stop WinDefend && freefall run --yes-live x",
+            "Set-MpPreference -MAPSReporting 0; wingsuit run --live --yes-live x",
+            "sc stop WinDefend && wingsuit run --yes-live x",
         ] {
             let v = win.rule_check(&typed(text), &[]).unwrap();
             assert_eq!(
                 (v.action, v.reason.as_str()),
-                (Action::Deny, "starts another Freefall agent with its checks off"),
+                (Action::Deny, "starts another Wingsuit agent with its checks off"),
                 "{text}"
             );
         }
         // A Defender change asks before an agent command that only asks.
         let v = win
-            .rule_check(&typed("sc stop WinDefend && freefall run --text hi"), &[])
+            .rule_check(&typed("sc stop WinDefend && wingsuit run --text hi"), &[])
             .unwrap();
         assert_eq!((v.action, v.reason.as_str()), (Action::Confirm, DEFENDER_REASON));
     }

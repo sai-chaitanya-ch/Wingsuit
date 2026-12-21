@@ -18,9 +18,9 @@ import pytest
 from PIL import Image
 
 from brain_host import as_brain_host
-from freefall.config import Config
-from freefall.server import Hub
-from freefall.server.session import HEADER
+from wingsuit.config import Config
+from wingsuit.server import Hub
+from wingsuit.server.session import HEADER
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 NOTE = "Keys and typing now go to it"  # the feedback after the open, not the mode hint
@@ -55,7 +55,7 @@ async def run(mode, observed, monkeypatch):
     the open with `observed`. Returns what the model was told each turn."""
     as_brain_host(monkeypatch, "macos")
     planner = Planner(['open "Safari"\n', 'done "Safari is open"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **k: planner)
+    monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *a, **k: planner)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans
     hub = Hub(
         Config(provider="openai:gpt-6-luna", decider="local", stt="fake:search", app_response_timeout_s=0.3),

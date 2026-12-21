@@ -12,9 +12,9 @@ import asyncio
 import httpx
 import pytest
 
-from freefall.decide.fake import FakeDecider
-from freefall.providers import _http
-from freefall.providers.base import ProviderError, blip_delay, next_step, parse_retry_after
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.providers import _http
+from wingsuit.providers.base import ProviderError, blip_delay, next_step, parse_retry_after
 from test_brain import _clicks, _live
 from test_unreadable_reply_retry import Planner, turn_of
 

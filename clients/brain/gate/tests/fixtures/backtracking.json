@@ -1,5 +1,5 @@
 {
- "about": "Adversarial repeats for the deny patterns (review of #321): every prefix with every unit repeated n times and to the 2,000-character cap. tests/test_gate_backtracking.py and clients/brain/gate/tests/backtracking.rs fail when a search grows faster than linear or is slow at the cap. backtracking.rs also checks that none of them reaches the backtrack limit in the agent patterns (typed Freefall agent commands).",
+ "about": "Adversarial repeats for the deny patterns (review of #321): every prefix with every unit repeated n times and to the 2,000-character cap. tests/test_gate_backtracking.py and clients/brain/gate/tests/backtracking.rs fail when a search grows faster than linear or is slow at the cap. backtracking.rs also checks that none of them reaches the backtrack limit in the agent patterns (typed Wingsuit agent commands).",
  "prefixes": [
   "",
   "curl x | ",
@@ -181,22 +181,22 @@
   "-w::",
   " -w:a:",
   "pwsh -w:a:b ",
-  "'a/freefall' run ",
-  "freefall run ",
-  "'freefall' run ",
-  " freefall run x ",
-  "\"a/freefall\" run ",
-  "python -m freefall run ",
-  "py -m freefall.cli run ",
-  "freefall run --y ",
-  "uvx freefall run ",
-  "freefall run 'x",
-  "freefall run \"; ",
+  "'a/wingsuit' run ",
+  "wingsuit run ",
+  "'wingsuit' run ",
+  " wingsuit run x ",
+  "\"a/wingsuit\" run ",
+  "python -m wingsuit run ",
+  "py -m wingsuit.cli run ",
+  "wingsuit run --y ",
+  "uvx wingsuit run ",
+  "wingsuit run 'x",
+  "wingsuit run \"; ",
   "a/b/",
   "\\\n",
   "su\\\r\n",
   " ",
-  " 'a/freefall' run ",
+  " 'a/wingsuit' run ",
   "start /b ",
   "start-process -verb x ",
   "start \"x\" ",

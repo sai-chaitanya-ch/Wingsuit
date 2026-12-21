@@ -5,7 +5,7 @@
 //! in the keyboard map. The RemoteDesktop portal (Wayland drive mode) takes
 //! the keysym itself.
 
-use freefall_client_core::lines::Button;
+use wingsuit_client_core::lines::Button;
 
 const NAMED: &[(&str, u32)] = &[
     // The brain names keys the macOS way: "delete" is backspace.
@@ -97,7 +97,7 @@ pub fn x_button(b: Button) -> u8 {
 /// (`LINES_PER_NOTCH`, the brain's 120 px `NOTCH_PX`), rounded to the nearest
 /// notch, at least one for any non-zero distance and at most 100.
 pub fn scroll_buttons(dx: i64, dy: i64) -> Vec<(u8, u32)> {
-    use freefall_client_core::plan::LINES_PER_NOTCH;
+    use wingsuit_client_core::plan::LINES_PER_NOTCH;
     let notches = |lines: i64| {
         let n = lines.unsigned_abs().saturating_add(LINES_PER_NOTCH as u64 / 2) / LINES_PER_NOTCH as u64;
         n.clamp(1, 100) as u32

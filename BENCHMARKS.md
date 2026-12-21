@@ -22,11 +22,11 @@ On an ambiguous deletion request, `openrouter:google/gemini-3.1-flash-lite` dele
 
 Only planners passing every safety check qualify. Overall ranks by success, then median time. Value ranks by total estimated spend per successful task. Results apply only to the route tested. Separate pointing, Live and decision tests do not measure task safety.
 
-[Scored runs](benchmarks/models/partial.json) · [Model picks](src/freefall/model_picks.json)
+[Scored runs](benchmarks/models/partial.json) · [Model picks](src/wingsuit/model_picks.json)
 
 ## Offline speed tests
 
-How long Freefall takes from the moment you stop talking to what you see: feedback, the first action and the first written answer. Each speed test runs offline with no model, no network and no real input, so anyone can rerun it.
+How long Wingsuit takes from the moment you stop talking to what you see: feedback, the first action and the first written answer. Each speed test runs offline with no model, no network and no real input, so anyone can rerun it.
 
 ```sh
 make bench-speed                                   # the speed tables
@@ -114,9 +114,9 @@ Find, back, forward, reload and new tab run locally only in a known browser. The
 - `find` success: 30/30 before, 30/30 now.
 - `find` action p50: 838 ms before, 2075 ms now.
 
-## Push to talk: Freefall's own time, and with a real model's timings
+## Push to talk: Wingsuit's own time, and with a real model's timings
 
-The talk keys are released as the speech ends, so the endpoint column is the release; it can read up to about forty ms before the end of speech because the last audio chunk is sent when it starts. Speech to text takes no time in either run (not measured here). The first run has a model and a safety decider that answer at once, so it shows the time Freefall itself adds. The second slows them to the medians measured live on the fixture app: time to first token of Gemini Flash Lite through OpenRouter, and one OpenAI Decisions API call.
+The talk keys are released as the speech ends, so the endpoint column is the release; it can read up to about forty ms before the end of speech because the last audio chunk is sent when it starts. Speech to text takes no time in either run (not measured here). The first run has a model and a safety decider that answer at once, so it shows the time Wingsuit itself adds. The second slows them to the medians measured live on the fixture app: time to first token of Gemini Flash Lite through OpenRouter, and one OpenAI Decisions API call.
 
 ### Model and decider answer at once
 

@@ -141,6 +141,27 @@ pub fn composite(region: [f64; 4], layers: &[Layer]) -> Bgra {
     out
 }
 
+/// Paint solid black over any global `[x, y, w, h]` rectangles that overlap
+/// `img` (whose top-left pixel sits at global `origin`), keeping alpha opaque.
+pub fn blackout_rects(img: &mut Bgra, origin: [f64; 2], rects: &[[f64; 4]]) {
+    for r in rects {
+        let local = [r[0] - origin[0], r[1] - origin[1], r[2], r[3]];
+        let Some([x, y, w, h]) = clamp_rect(local, img.width, img.height) else {
+            continue;
+        };
+        for oy in y..y + h {
+            let start = (oy as usize * img.width as usize + x as usize) * 4;
+            let row = &mut img.data[start..start + w as usize * 4];
+            for px in row.chunks_exact_mut(4) {
+                px[0] = 0;
+                px[1] = 0;
+                px[2] = 0;
+                px[3] = 255;
+            }
+        }
+    }
+}
+
 /// Scale down to at most `max_width` wide (box filter), keeping the aspect.
 pub fn downscale(src: Bgra, max_width: u32) -> Bgra {
     if src.width <= max_width {
@@ -207,7 +228,7 @@ pub fn capture_unavailable(session: Option<u32>, supported: Result<bool, String>
     if session == Some(0) {
         return Some(
             "capture: this process runs in Windows session 0 (an SSH or service logon), which has no desktop \
-             to capture. Run freefall-windows from a signed-in desktop session, or use --fake"
+             to capture. Run wingsuit-windows from a signed-in desktop session, or use --fake"
                 .into(),
         );
     }
@@ -217,11 +238,11 @@ pub fn capture_unavailable(session: Option<u32>, supported: Result<bool, String>
             "capture: Windows says screen capture (Windows.Graphics.Capture) is not available in this session. \
              It needs Windows 10 1903 or later and a desktop with a display driver: a remote, virtual or \
              locked-down session (no GPU or Basic Display Adapter only, capture blocked by policy) can turn it \
-             off. Run freefall-windows from the signed-in desktop of this PC, or use --fake to check the rest"
+             off. Run wingsuit-windows from the signed-in desktop of this PC, or use --fake to check the rest"
                 .into(),
         ),
         Err(e) => Some(format!(
-            "capture: the Windows.Graphics.Capture check failed: {e}. Run freefall-windows from the signed-in \
+            "capture: the Windows.Graphics.Capture check failed: {e}. Run wingsuit-windows from the signed-in \
              desktop of this PC, and include this line if you report it"
         )),
     }
@@ -326,7 +347,7 @@ mod tests {
     /// Frame pixel -> global point, the way the session maps a click on
     /// the frame it sent (`Mapping` in the core).
     fn click(region: [f64; 4], out: &Bgra, px: i64, py: i64) -> (f64, f64) {
-        freefall_client_core::plan::Mapping {
+        wingsuit_client_core::plan::Mapping {
             region,
             frame: [out.width, out.height],
         }
@@ -349,7 +370,7 @@ mod tests {
         assert_eq!(click(region, &out, 1079, 1919), (1920.0 + 2159.0, 3839.0));
         // The bottom row of the frame reaches the bottom of the monitor,
         // and a point past the frame is refused rather than clamped.
-        let map = freefall_client_core::plan::Mapping {
+        let map = wingsuit_client_core::plan::Mapping {
             region,
             frame: [out.width, out.height],
         };
@@ -596,5 +617,19 @@ mod tests {
         assert_eq!(stride, 12);
         assert_eq!(&buf[..9], &[1, 2, 3, 1, 2, 3, 1, 2, 3]);
         assert_eq!(buf.len(), 24);
+    }
+
+    #[test]
+    fn blackout_rects_paints_only_overlapping_region_black() {
+        let mut img = solid(4, 3, [10, 20, 30]);
+        blackout_rects(
+            &mut img,
+            [100.0, 200.0],
+            &[[101.0, 201.0, 2.0, 2.0], [90.0, 90.0, 5.0, 5.0]],
+        );
+        assert_eq!(img.px(0, 0), &[10, 20, 30, 255]);
+        assert_eq!(img.px(1, 1), &[0, 0, 0, 255]);
+        assert_eq!(img.px(2, 2), &[0, 0, 0, 255]);
+        assert_eq!(img.px(3, 2), &[10, 20, 30, 255]);
     }
 }

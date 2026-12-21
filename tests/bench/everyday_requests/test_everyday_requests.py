@@ -22,9 +22,9 @@ import pytest
 from everyday_cases import CASES, STILL_PAGE, Case, Outcome
 from everyday_mac import FakeMac
 from brain_host import as_brain_host
-from freefall.config import Config
-from freefall.server import Hub
-from freefall.server.session import HEADER
+from wingsuit.config import Config
+from wingsuit.server import Hub
+from wingsuit.server.session import HEADER
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 # True: correct on the first try. Measured with this stub model and FakeMac.
@@ -69,7 +69,7 @@ async def _send(ws, kind, **data):
 async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[FakeMac, Outcome]:
     as_brain_host(monkeypatch, "macos")
     model = StubModel(case.model)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **k: model)
+    monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *a, **k: model)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans
     mac = FakeMac(front=case.front, running=set(case.running), page_scrolls=case.page_scrolls)
     config = Config(provider="openai:gpt-6-luna", decider="local", stt="fake:search", app_response_timeout_s=0.4)

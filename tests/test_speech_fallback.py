@@ -3,7 +3,7 @@
 The brain's order: the configured speech-to-text, then a speech model
 downloaded on this computer. When neither can transcribe, the error carries
 `speech_fallback`, and the Mac app transcribes its own copy with Apple's
-on-device speech (app/Sources/FreefallClient/OnDeviceSpeech.swift). Nothing is
+on-device speech (app/Sources/WingsuitClient/OnDeviceSpeech.swift). Nothing is
 sent anywhere on the fallback path, and a failure after the speech was
 recognized never asks for it.
 """
@@ -13,12 +13,12 @@ import asyncio
 import pytest
 from test_ptt_overlay_fits import VOICED, _listen, _Raises, _Says
 
-from freefall.audio import local_speech
-from freefall.audio.local_speech import LocalSpeechError
-from freefall.audio.stt import AudioTooLong, MissingSTTKey, SpeechOff
-from freefall.config import Config
-from freefall.server import session as session_mod
-from freefall.server.session import Session
+from wingsuit.audio import local_speech
+from wingsuit.audio.local_speech import LocalSpeechError
+from wingsuit.audio.stt import AudioTooLong, MissingSTTKey, SpeechOff
+from wingsuit.config import Config
+from wingsuit.server import session as session_mod
+from wingsuit.server.session import Session
 
 
 def _route(monkeypatch, configured, local=None, downloaded="parakeet:v3"):

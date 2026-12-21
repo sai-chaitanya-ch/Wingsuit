@@ -19,20 +19,20 @@ import time
 
 import pytest
 
-from freefall.act.executor import Executor, ExecResult
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
+from wingsuit.act.executor import Executor, ExecResult
+from wingsuit.act.quartz import DryRunBackend
+from wingsuit.brain import Brain, BrainConfig
+from wingsuit.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
+from wingsuit.capture.ring import FrameRing
+from wingsuit.clock import SessionClock
+from wingsuit.commands import parse_line
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.elements import parse_table
 from coarse_clock import as_windows_clock
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import AX_FOCUS_FAILED, SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.safety.gate import AX_FOCUS_FAILED, SafetyGate
+from wingsuit.safety.killswitch import KillSwitch
+from wingsuit.types import Frame
 
 from brain_host import as_brain_host
 from test_brain import DISPLAY
@@ -497,7 +497,7 @@ class LabelSession:
 
 @pytest.mark.parametrize("how", [None, "stop", "interrupt"])
 def test_a_stop_while_the_label_goes_out_posts_nothing(how):
-    from freefall.server.dispatch import WireSink
+    from wingsuit.server.dispatch import WireSink
 
     holder = {}
     brain, gate, _, ks = build()
@@ -517,8 +517,8 @@ def test_a_stop_while_the_label_goes_out_posts_nothing(how):
 
 
 def test_the_session_brain_gives_its_sink_the_stop_check():
-    from freefall.config import Config
-    from freefall.server.session import Session
+    from wingsuit.config import Config
+    from wingsuit.server.session import Session
 
     b = Session(Config(provider="fake", decider="fake")).brain()
     assert b.executor.stopping == b._stopping

@@ -11,8 +11,8 @@ import json
 
 import pytest
 
-from freefall.providers.fake import FakeProvider
-from freefall.tasks.routines import Routine
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.tasks.routines import Routine
 from test_routine_steps import BUTTON, FIELD
 from test_routines import app
 
@@ -48,7 +48,7 @@ def test_a_yes_given_while_recording_is_not_saved_and_replay_asks_again(tmp_path
     async def run():
         async with app(tmp_path, monkeypatch, mode="background") as first:
             planner = FakeProvider(script=['press #3\ndone "sent"\n'])
-            monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+            monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_: planner)
             first.approve = True
             done = await first.ask("Send the weekly report")
             assert len(first.data("confirm.request")) == 1
@@ -86,7 +86,7 @@ def test_a_search_field_that_became_secure_is_not_typed_into(tmp_path, monkeypat
     async def run():
         async with app(tmp_path, monkeypatch) as client:
             planner = FakeProvider(script=['done "checked"'])
-            monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+            monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_: planner)
             await client.register()
             client.frame(dict(FIELD, role="AXSecureTextField"), BUTTON)
             await client.ask()
@@ -115,9 +115,9 @@ def test_esc_twice_during_a_replay_stops_before_the_next_step(tmp_path, monkeypa
 def test_a_step_stopped_before_it_was_sent_ends_the_replay(tmp_path, monkeypatch):
     """A stop that lands between the gate and the send leaves the line unsent:
     the replay must not move on to the next step or report done (public #1219)."""
-    from freefall.act.executor import ExecResult
-    from freefall.brain.loop import STOPPED_BEFORE_SEND
-    from freefall.server.dispatch import WireSink
+    from wingsuit.act.executor import ExecResult
+    from wingsuit.brain.loop import STOPPED_BEFORE_SEND
+    from wingsuit.server.dispatch import WireSink
 
     real = WireSink.execute
     stopped = []

@@ -10,14 +10,14 @@ import pytest
 from brain_host import as_brain_host
 from ws_test_server import socket_dir, ws_connection
 
-from freefall import instant, platforms
-from freefall.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.safety.gate import SafetyGate
-from freefall.server import Hub
-from freefall.server.dispatch import WireGate
-from freefall.server.session import PLATFORMS, Session
+from wingsuit import instant, platforms
+from wingsuit.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
+from wingsuit.commands import parse_line
+from wingsuit.config import Config
+from wingsuit.safety.gate import SafetyGate
+from wingsuit.server import Hub
+from wingsuit.server.dispatch import WireGate
+from wingsuit.server.session import PLATFORMS, Session
 from test_server import frame, send, until
 
 
@@ -128,7 +128,7 @@ def test_a_windows_session_plans_ctrl_end_to_end(monkeypatch):
         with socket_dir() as tmp:
             async with ws_connection(hub.websocket, tmp + "/ws") as ws:
                 await send(ws, "session.create", mode="dry-run", modes=["dry-run"], platform="windows")
-                await until(ws, "session.created", brain="freefall/0.2")
+                await until(ws, "session.created", brain="wingsuit/0.2")
                 await ws.send(frame())
                 await send(ws, "media.frame.meta", seq=17, display=1)
                 s = next(iter(hub.sessions))

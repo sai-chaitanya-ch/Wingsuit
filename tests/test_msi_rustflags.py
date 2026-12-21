@@ -24,9 +24,12 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
     shutil.copyfile(REPO / SCRIPT, script)
     (tmp_path / CHECK_MSI).parent.mkdir(parents=True)
     shutil.copyfile(REPO / CHECK_MSI, tmp_path / CHECK_MSI)
-    client = tmp_path / "clients/target/release/freefall-windows.exe"
+    client = tmp_path / "clients/target/release/wingsuit-windows.exe"
+    app_client = tmp_path / "clients/target/release/wingsuit-app.exe"
     client.parent.mkdir(parents=True)
-    client.write_bytes(pe(["KERNEL32.dll"]))  # a client the import check passes
+    pe_bytes = pe(["KERNEL32.dll"])  # a client the import check passes
+    client.write_bytes(pe_bytes)
+    app_client.write_bytes(pe_bytes)
     env = dict(os.environ, CARGO_OUTCOME=outcome)
     if original is None:
         env.pop("RUSTFLAGS", None)
@@ -40,8 +43,11 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
         $global:observed = $env:RUSTFLAGS
         if ($env:CARGO_OUTCOME -eq 'throw') { throw 'cannot start cargo' }
         $global:LASTEXITCODE = if ($env:CARGO_OUTCOME -eq 'failure') { 1 } else { 0 }
-        $exe = Join-Path (Get-Location) 'clients\target\release\freefall-windows.exe'
-        @{ reason = 'compiler-artifact'; target = @{ name = 'freefall-windows' }; executable = $exe } |
+        $exe = Join-Path (Get-Location) 'clients\target\release\wingsuit-windows.exe'
+        $appExe = Join-Path (Get-Location) 'clients\target\release\wingsuit-app.exe'
+        @{ reason = 'compiler-artifact'; target = @{ name = 'wingsuit-windows' }; executable = $exe } |
+            ConvertTo-Json -Compress
+        @{ reason = 'compiler-artifact'; target = @{ name = 'wingsuit-app' }; executable = $appExe } |
             ConvertTo-Json -Compress
     }
     function Invoke-WebRequest { throw 'stopped before download' }
@@ -50,7 +56,7 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
         & .\clients\windows\packaging\build-msi.ps1 -PythonUrl offline -PythonSha256 ('0' * 64)
     } catch {
         if ($_.Exception.Message -ne $expected[$env:CARGO_OUTCOME]) { throw }
-        if ($observed -notlike '*--remap-path-prefix=*=freefall*--remap-path-prefix=*=cargo*') {
+        if ($observed -notlike '*--remap-path-prefix=*=wingsuit*--remap-path-prefix=*=cargo*') {
             throw 'missing remapping flags'
         }
         if ($before -cne $env:RUSTFLAGS) { throw 'RUSTFLAGS changed' }

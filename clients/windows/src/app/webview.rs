@@ -1,0 +1,184 @@
+//! Edge WebView2 host locked to the embedded Wingsuit UI and typed JSON IPC.
+
+use std::path::PathBuf;
+use std::ptr;
+use std::sync::mpsc;
+
+use serde_json::Value;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{
+    CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, pwstr_from_str,
+};
+use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
+
+const UI_HTML: &str = include_str!("ui.html");
+
+pub struct WebViewHost {
+    controller: ICoreWebView2Controller,
+    webview: ICoreWebView2,
+}
+
+impl WebViewHost {
+    pub fn create(parent: HWND, dark_mode: bool, on_message: impl Fn(String) + 'static) -> Result<Self, String> {
+        let user_data = webview_data_dir()?;
+        let _ = std::fs::create_dir_all(&user_data);
+        let user_data_w = HSTRING::from(user_data.as_os_str());
+
+        let env = {
+            let (tx, rx) = mpsc::channel();
+            CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+                Box::new(move |handler| unsafe {
+                    CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &user_data_w, None, &handler)
+                        .map_err(webview2_com::Error::WindowsError)
+                }),
+                Box::new(move |error_code, env| {
+                    error_code?;
+                    tx.send(env.ok_or_else(|| windows::core::Error::from(E_POINTER)))
+                        .map_err(|_| windows::core::Error::from(E_POINTER))?;
+                    Ok(())
+                }),
+            )
+            .map_err(|e| format!("WebView2 environment failed (is Edge WebView2 Runtime installed?): {e}"))?;
+            rx.recv()
+                .map_err(|_| "WebView2 environment channel closed".to_string())?
+                .map_err(|e| format!("WebView2 environment error: {e}"))?
+        };
+
+        let controller = {
+            let (tx, rx) = mpsc::channel();
+            CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
+                Box::new(move |handler| unsafe {
+                    env.CreateCoreWebView2Controller(parent, &handler)
+                        .map_err(webview2_com::Error::WindowsError)
+                }),
+                Box::new(move |error_code, ctrl| {
+                    error_code?;
+                    tx.send(ctrl.ok_or_else(|| windows::core::Error::from(E_POINTER)))
+                        .map_err(|_| windows::core::Error::from(E_POINTER))?;
+                    Ok(())
+                }),
+            )
+            .map_err(|e| format!("WebView2 controller failed: {e}"))?;
+            rx.recv()
+                .map_err(|_| "WebView2 controller channel closed".to_string())?
+                .map_err(|e| format!("WebView2 controller error: {e}"))?
+        };
+
+        // SAFETY: valid controller created on this STA thread for `parent`.
+        unsafe {
+            let mut rect = RECT::default();
+            let _ = GetClientRect(parent, &mut rect);
+            let _ = controller.SetBounds(rect);
+            let _ = controller.SetIsVisible(true);
+
+            let webview = controller.CoreWebView2().map_err(|e| format!("CoreWebView2: {e}"))?;
+            if let Ok(settings) = webview.Settings() {
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                let _ = settings.SetAreDevToolsEnabled(false);
+                let _ = settings.SetIsStatusBarEnabled(false);
+                let _ = settings.SetIsZoomControlEnabled(false);
+                if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+                }
+            }
+            if let Ok(wv13) = webview.cast::<ICoreWebView2_13>()
+                && let Ok(profile) = wv13.Profile()
+                && let Ok(p2) = profile.cast::<ICoreWebView2Profile2>()
+            {
+                let scheme = if dark_mode {
+                    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                } else {
+                    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+                };
+                let _ = p2.SetPreferredColorScheme(scheme);
+            }
+
+            // Block any external navigation or popup windows outside the embedded document.
+            let mut nav_token = 0i64;
+            let _ = webview.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(|_sender, args| {
+                    if let Some(args) = args {
+                        let mut uri = PWSTR(ptr::null_mut());
+                        if args.Uri(&mut uri).is_ok() {
+                            let s = CoTaskMemPWSTR::from(uri).to_string();
+                            let allow = s == "about:blank" || s.starts_with("data:text/html");
+                            if !allow {
+                                let _ = args.SetCancel(true);
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut nav_token,
+            );
+
+            let mut win_token = 0i64;
+            let _ = webview.add_NewWindowRequested(
+                &NewWindowRequestedEventHandler::create(Box::new(|_sender, args| {
+                    if let Some(args) = args {
+                        let _ = args.SetHandled(true);
+                    }
+                    Ok(())
+                })),
+                &mut win_token,
+            );
+
+            let mut msg_token = 0i64;
+            webview
+                .add_WebMessageReceived(
+                    &WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+                        if let Some(args) = args {
+                            let mut msg = PWSTR(ptr::null_mut());
+                            if args.WebMessageAsJson(&mut msg).is_ok() {
+                                let text = CoTaskMemPWSTR::from(msg).to_string();
+                                on_message(text);
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut msg_token,
+                )
+                .map_err(|e| format!("WebMessageReceived: {e}"))?;
+
+            let html_w = HSTRING::from(UI_HTML);
+            webview
+                .NavigateToString(&html_w)
+                .map_err(|e| format!("NavigateToString: {e}"))?;
+
+            Ok(Self { controller, webview })
+        }
+    }
+
+    pub fn resize(&self, width: i32, height: i32) {
+        // SAFETY: updating controller bounds inside the parent client rect.
+        unsafe {
+            let _ = self.controller.SetBounds(RECT {
+                left: 0,
+                top: 0,
+                right: width.max(1),
+                bottom: height.max(1),
+            });
+        }
+    }
+
+    pub fn post_json(&self, value: &Value) {
+        if let Ok(json) = serde_json::to_string(value) {
+            let msg = pwstr_from_str(&json);
+            // SAFETY: PostWebMessageAsJson copies `msg` synchronously on the UI STA thread.
+            unsafe {
+                let _ = self.webview.PostWebMessageAsJson(PCWSTR(msg.as_ptr()));
+                windows::Win32::System::Com::CoTaskMemFree(Some(msg.as_ptr() as *const _));
+            }
+        }
+    }
+}
+
+fn webview_data_dir() -> Result<PathBuf, String> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(local).join("Wingsuit").join("WebView2"));
+    }
+    Ok(std::env::temp_dir().join("Wingsuit").join("WebView2"))
+}

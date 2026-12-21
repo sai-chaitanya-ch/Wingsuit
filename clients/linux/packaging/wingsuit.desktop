@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wingsuit
+Comment=Open-source computer-use agent: full screen by default, Private mode for one app
+Exec=wingsuit
+Icon=wingsuit
+Terminal=true
+Categories=Utility;

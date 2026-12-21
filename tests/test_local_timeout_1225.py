@@ -18,11 +18,11 @@ from brain_host import as_brain_host
 from test_background_recovery import planner
 from test_server import client, send, until
 
-from freefall.config import Config
-from freefall.providers import _http
-from freefall.providers._http import DEFAULT_TIMEOUT, LOCAL_TIMEOUT, timeout_for
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import slow_local_hint, timed_out, with_hint
+from wingsuit.config import Config
+from wingsuit.providers import _http
+from wingsuit.providers._http import DEFAULT_TIMEOUT, LOCAL_TIMEOUT, timeout_for
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.server.session import slow_local_hint, timed_out, with_hint
 
 
 @pytest.mark.parametrize(
@@ -77,7 +77,7 @@ def test_a_local_model_read_timeout_tells_the_linux_client_what_helps(monkeypatc
             yield ""  # an async generator
 
     planner(monkeypatch, [["done"]], [])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Slow())
+    monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_: Slow())
 
     async def run():
         async with client("dry-run", platform="linux") as (ws, s):

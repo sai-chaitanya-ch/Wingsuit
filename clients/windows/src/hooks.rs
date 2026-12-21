@@ -9,7 +9,7 @@
 //! and counts as the user's, which is the safe side. Background mode posts
 //! window messages that never pass through these hooks.
 
-use freefall_client_core::safety::{UserEvent, UserEventKind};
+use wingsuit_client_core::safety::{UserEvent, UserEventKind};
 
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
@@ -61,7 +61,7 @@ pub fn hooks_lost(t: f64) -> [UserEvent; 2] {
 /// scroll by the user, not the agent's own tagged input. Releases and plain
 /// pointer moves do not count.
 pub fn counts_as_user_input(e: &UserEvent) -> bool {
-    e.tag != freefall_client_core::safety::EVENT_TAG
+    e.tag != wingsuit_client_core::safety::EVENT_TAG
         && matches!(
             e.kind,
             UserEventKind::KeyDown { .. } | UserEventKind::MouseDown | UserEventKind::Scroll
@@ -104,7 +104,7 @@ pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
 mod tests {
     use super::*;
     use crate::keys::EXTRA_INFO;
-    use freefall_client_core::safety::{Decision, InputArbiter};
+    use wingsuit_client_core::safety::{Decision, InputArbiter};
 
     #[test]
     fn user_escape_twice_kills_and_agent_input_is_ignored() {

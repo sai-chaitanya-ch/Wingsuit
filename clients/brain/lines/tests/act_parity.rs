@@ -11,12 +11,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use freefall_lines::draw::DrawBudget;
-use freefall_lines::elements::{ElementStore, ElementTable, clean_text, element_role, parse_table};
-use freefall_lines::events::{HeldState, OsEvent, PlanError, plan_events, release_all};
-use freefall_lines::keys::{KEY_NAMES, MODIFIER_FLAGS, key_code};
-use freefall_lines::mapping::Mapping;
 use serde_json::{Map, Value, json};
+use wingsuit_lines::draw::DrawBudget;
+use wingsuit_lines::elements::{ElementStore, ElementTable, clean_text, element_role, parse_table};
+use wingsuit_lines::events::{HeldState, OsEvent, PlanError, plan_events, release_all};
+use wingsuit_lines::keys::{KEY_NAMES, MODIFIER_FLAGS, key_code};
+use wingsuit_lines::mapping::Mapping;
 
 fn act() -> Value {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lines_cases.json");

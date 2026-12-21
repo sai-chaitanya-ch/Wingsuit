@@ -13,13 +13,13 @@ import subprocess
 
 import pytest
 
-from freefall.act import focus
-from freefall.act.focus import MacFrontApp, bring_to_front, make_front_app
-from freefall.brain import loop
-from freefall.brain.loop import TARGET_NOT_IN_FRONT, sends_keys
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
+from wingsuit.act import focus
+from wingsuit.act.focus import MacFrontApp, bring_to_front, make_front_app
+from wingsuit.brain import loop
+from wingsuit.brain.loop import TARGET_NOT_IN_FRONT, sends_keys
+from wingsuit.commands import parse_line
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.elements import parse_table
 
 from brain_host import as_brain_host
 from test_elements import FIELD, payload

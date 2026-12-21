@@ -1,8 +1,8 @@
 //! Key names: the canonical names the brain plans with, their aliases, and
 //! `cmd+shift+t` combos, and the macOS key codes and modifier flags
-//! `act.events` plans with. Port of `freefall/act/keys.py`.
+//! `act.events` plans with. Port of `wingsuit/act/keys.py`.
 
-use freefall_pycompat::text::{len, lower, strip};
+use wingsuit_pycompat::text::{len, lower, strip};
 
 /// Every canonical key name (the keys of `KEY_CODES` in keys.py).
 pub const KEY_NAMES: &[&str] = &[

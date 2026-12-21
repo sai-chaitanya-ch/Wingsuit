@@ -23,7 +23,7 @@ use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    /// `client` in session.create, e.g. "freefall-windows/0.2".
+    /// `client` in session.create, e.g. "wingsuit-windows/0.2".
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
@@ -54,16 +54,16 @@ impl ClientConfig {
 
 /// `start` with an owner token, when the brain did not prove it holds it.
 pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
-     this launch started, so nothing was sent. Another program may hold the port; close Freefall and start it again";
+     this launch started, so nothing was sent. Another program may hold the port; close Wingsuit and start it again";
 
 /// The brain's close reason when it serves only the app that started it
 /// (in the brain's server/__init__.py).
 const OWNER_ONLY_REASON: &str = "serves only the app that started it";
 
-/// Said instead of a bare close when another Freefall's brain holds the port.
-pub const ANOTHER_FREEFALL: &str = "another Freefall is running, and its brain serves only the Freefall that started it, \
-     so this run sent nothing. Close that Freefall first (on Windows, the \"Freefall brain\" window on the taskbar), \
-     then start Freefall again";
+/// Said instead of a bare close when another Wingsuit's brain holds the port.
+pub const ANOTHER_WINGSUIT: &str = "another Wingsuit is running, and its brain serves only the Wingsuit that started it, \
+     so this run sent nothing. Close that Wingsuit first (on Windows, the \"Wingsuit brain\" window on the taskbar), \
+     then start Wingsuit again";
 
 fn closed(reason: Option<String>) -> String {
     match reason {
@@ -72,11 +72,11 @@ fn closed(reason: Option<String>) -> String {
     }
 }
 
-/// A session refused because another Freefall started the brain gets the
+/// A session refused because another Wingsuit started the brain gets the
 /// plain words; any other error stays as it is.
-fn another_freefall(error: String) -> String {
+fn another_wingsuit(error: String) -> String {
     if error.contains(OWNER_ONLY_REASON) {
-        ANOTHER_FREEFALL.into()
+        ANOTHER_WINGSUIT.into()
     } else {
         error
     }
@@ -84,6 +84,9 @@ fn another_freefall(error: String) -> String {
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+
+/// Interactive confirmation handler used by GUI clients (`ConfirmRequest`).
+pub type ConfirmHandler = Box<dyn FnMut(&ConfirmRequest) -> bool + Send>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
@@ -144,6 +147,7 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    confirm_handler: Option<ConfirmHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -175,6 +179,7 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            confirm_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -189,6 +194,38 @@ impl<T: Transport> Client<T> {
 
     pub fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    pub fn set_confirm_handler(&mut self, handler: ConfirmHandler) {
+        self.confirm_handler = Some(handler);
+    }
+
+    /// Stop an active run explicitly from UI Stop / Tray without needing Esc twice.
+    pub fn stop_by_user(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        self.stopped = true;
+        let released = self.release_input();
+        self.wake = None;
+        let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
+        let at = self.now();
+        self.finished.extend(cmd_ids.iter().map(|id| CommandResult {
+            cmd_id: id.clone(),
+            ok: false,
+            at,
+            error: Some("bad_command: stopped by the user".into()),
+            observed: None,
+        }));
+        self.send(
+            ev::INPUT_NACK,
+            &InputNack {
+                scope: NackScope::Escape,
+                cmd_ids,
+                released,
+            },
+        )?;
+        self.send_results()
     }
 
     fn send(&mut self, kind: &str, data: &impl Serialize) -> Result<(), String> {
@@ -251,7 +288,7 @@ impl<T: Transport> Client<T> {
         let deadline = Instant::now() + timeout;
         let Some(expected) = expected else {
             while Instant::now() < deadline {
-                let event = self.pump(deadline - Instant::now()).map_err(another_freefall)?;
+                let event = self.pump(deadline - Instant::now()).map_err(another_wingsuit)?;
                 if let Some(BrainEvent::SessionCreated(c)) = event {
                     return Ok(c);
                 }
@@ -269,7 +306,7 @@ impl<T: Transport> Client<T> {
                 Ok(Some(Incoming::Text(t))) => t,
                 Ok(Some(Incoming::Closed)) => {
                     let why = closed(self.t.close_reason());
-                    return Err(another_freefall(format!("{NOT_OURS} ({why})")));
+                    return Err(another_wingsuit(format!("{NOT_OURS} ({why})")));
                 }
                 Err(e) => return Err(format!("{NOT_OURS} ({e})")),
             };
@@ -427,7 +464,13 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = if self.stopped {
+                    false
+                } else if let Some(handler) = self.confirm_handler.as_mut() {
+                    handler(r) && !self.stopped
+                } else {
+                    self.cfg.confirm == ConfirmPolicy::Approve
+                };
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -806,5 +849,57 @@ mod tests {
         assert_eq!(refusal_hint(&[]), None, "nothing to post");
         let mixed = [planned("click 1 1"), planned("press a")].concat();
         assert_eq!(refusal_hint(&mixed), None, "both families: no guess");
+    }
+
+    #[test]
+    fn confirm_handler_gates_approval_and_fails_closed_when_stopped() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+
+        let (transport, mut brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("test"), transport, fakes::backends(None).0);
+        c.set_confirm_handler(Box::new(|req| req.summary.contains("allow-me")));
+
+        brain
+            .send_text(encode(
+                ev::CONFIRM_REQUEST,
+                None,
+                0.0,
+                1,
+                &ConfirmRequest {
+                    confirm_id: "c1".into(),
+                    cmd_id: None,
+                    summary: "please allow-me".into(),
+                    countdown_s: 30.0,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let Some(Incoming::Text(reply1)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected reply1");
+        };
+        assert!(reply1.contains("\"approved\":true"), "{reply1}");
+
+        c.stop_by_user().unwrap();
+        while let Ok(Some(_)) = brain.recv(Duration::from_millis(10)) {}
+        brain
+            .send_text(encode(
+                ev::CONFIRM_REQUEST,
+                None,
+                0.1,
+                2,
+                &ConfirmRequest {
+                    confirm_id: "c2".into(),
+                    cmd_id: None,
+                    summary: "please allow-me".into(),
+                    countdown_s: 30.0,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let Some(Incoming::Text(reply2)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected reply2");
+        };
+        assert!(reply2.contains("\"approved\":false"), "{reply2}");
     }
 }

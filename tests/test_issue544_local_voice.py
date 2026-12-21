@@ -6,8 +6,8 @@ import socket
 
 from test_voice_local import CONNECT_FAILS
 
-from freefall.config import Config
-from freefall.server.session import Session
+from wingsuit.config import Config
+from wingsuit.server.session import Session
 
 VOICED = b"\x00\x10\x00\xf0" * 80  # 1.3 s of speech-like PCM16 at 24 kHz, not silence
 
@@ -16,7 +16,7 @@ def test_push_to_talk_without_local_whisper_names_the_missing_server(monkeypatch
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]  # closed again: no Whisper server listens
-    monkeypatch.setenv("FREEFALL_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setenv("WINGSUIT_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
 
     async def run():
         session = Session(Config(stt="whisper-local", provider="fake:scripted", decider="local"))

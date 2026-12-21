@@ -1,6 +1,6 @@
 """A reply the model server cannot read is planned once more (public #1060).
 
-Ollama runs its Qwen tool-call parser over every reply, even when Freefall
+Ollama runs its Qwen tool-call parser over every reply, even when Wingsuit
 sends no tools. When the model starts a line that looks like `<tool_call>`
 XML, Ollama ends the stream with an error event such as "XML syntax error on
 line 3: unexpected EOF", and the task used to stop there. Nothing of that
@@ -12,9 +12,9 @@ fake provider, a recording input backend, no model or real input.
 
 import asyncio
 
-from freefall.decide.fake import FakeDecider
-from freefall.providers.base import ProviderError, unreadable_reply
-from freefall.providers.fake import FakeProvider
+from wingsuit.decide.fake import FakeDecider
+from wingsuit.providers.base import ProviderError, unreadable_reply
+from wingsuit.providers.fake import FakeProvider
 from test_brain import _clicks, _live
 
 # What providers/openai_compatible.py raises on Ollama's error event.

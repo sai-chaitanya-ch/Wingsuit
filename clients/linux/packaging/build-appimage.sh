@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Freefall-x86_64.AppImage: the Linux client plus the brain on a
+# Build Wingsuit-x86_64.AppImage: the Linux client plus the brain on a
 # standalone CPython, in one file. Builds only; never uploads or publishes.
 #
 #   clients/linux/packaging/build-appimage.sh [--no-pipewire]
@@ -9,13 +9,13 @@
 # pinned and checked against its SHA-256 before use; the brain's Python
 # dependencies are the exact pins in pyproject.toml, wheels only.
 #
-# Output: .scratch/appimage/Freefall-x86_64.AppImage
+# Output: .scratch/appimage/Wingsuit-x86_64.AppImage
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 OUT="$ROOT/.scratch/appimage"
 CACHE="$OUT/cache"
-APPDIR="$OUT/Freefall.AppDir"
+APPDIR="$OUT/Wingsuit.AppDir"
 FEATURES="--features pipewire"
 [ "${1:-}" = "--no-pipewire" ] && FEATURES=""
 
@@ -50,24 +50,24 @@ echo "1/6 client (release$( [ -n "$FEATURES" ] && echo ', pipewire'))"
 # the repo, the cargo home and the home directory are remapped. Whichever
 # mapping wins for a path under both, neither real prefix stays.
 CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
-export RUSTFLAGS="--remap-path-prefix=$HOME=/build-home --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$ROOT=/freefall"
+export RUSTFLAGS="--remap-path-prefix=$HOME=/build-home --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$ROOT=/wingsuit"
 # Its own target dir: other RUSTFLAGS would rebuild the normal one.
 export CARGO_TARGET_DIR="$OUT/target"
 # shellcheck disable=SC2086
-cargo build --locked --release --manifest-path "$ROOT/clients/Cargo.toml" -p freefall-linux $FEATURES
+cargo build --locked --release --manifest-path "$ROOT/clients/Cargo.toml" -p wingsuit-linux $FEATURES
 
 echo "2/6 AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin"
-install -m 0755 "$CARGO_TARGET_DIR/release/freefall-linux" "$APPDIR/usr/bin/freefall-linux"
+install -m 0755 "$CARGO_TARGET_DIR/release/wingsuit-linux" "$APPDIR/usr/bin/wingsuit-linux"
 install -m 0755 "$ROOT/clients/linux/packaging/AppRun" "$APPDIR/AppRun"
-install -m 0644 "$ROOT/clients/linux/packaging/freefall.desktop" "$APPDIR/freefall.desktop"
-install -m 0644 "$ROOT/clients/linux/packaging/freefall.svg" "$APPDIR/freefall.svg"
+install -m 0644 "$ROOT/clients/linux/packaging/wingsuit.desktop" "$APPDIR/wingsuit.desktop"
+install -m 0644 "$ROOT/clients/linux/packaging/wingsuit.svg" "$APPDIR/wingsuit.svg"
 if [ -n "$FEATURES" ]; then
   # AppRun checks for the host's libpipewire before it starts the client
   # and prints the install command when it is missing.
-  mkdir -p "$APPDIR/usr/share/freefall"
-  : >"$APPDIR/usr/share/freefall/needs-libpipewire"
+  mkdir -p "$APPDIR/usr/share/wingsuit"
+  : >"$APPDIR/usr/share/wingsuit/needs-libpipewire"
 fi
 
 echo "3/6 standalone CPython"
@@ -75,7 +75,7 @@ tar -xzf "$(fetch "$PYTHON")" -C "$APPDIR"   # extracts python/
 
 echo "4/6 brain and its pinned dependencies (wheels only)"
 "$APPDIR/python/bin/python3" -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
-  --only-binary ':all:' --no-binary freefall "$ROOT"
+  --only-binary ':all:' --no-binary wingsuit "$ROOT"
 # No microphone package, no tests, no caches in the image.
 find "$APPDIR/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 # pip records where a local project came from (direct_url.json holds the
@@ -89,7 +89,7 @@ done
 
 echo "5/6 no build machine paths in what we ship"
 SITE=$(echo "$APPDIR"/python/lib/python3*/site-packages)
-OURS=("$APPDIR/usr" "$APPDIR/AppRun" "$APPDIR/freefall.desktop" "$SITE/freefall" "$SITE"/freefall-*.dist-info)
+OURS=("$APPDIR/usr" "$APPDIR/AppRun" "$APPDIR/wingsuit.desktop" "$SITE/wingsuit" "$SITE"/wingsuit-*.dist-info)
 LEAKS=$(grep -rlF --binary-files=text -e "$HOME" -e "$ROOT" "${OURS[@]}" || true)
 if [ -n "$LEAKS" ]; then
   echo "build machine paths found in:" >&2
@@ -104,6 +104,6 @@ RUNTIME_PATH=$(fetch "$RUNTIME")
 chmod +x "$TOOL_PATH"
 # --appimage-extract-and-run: no FUSE needed on build machines.
 ARCH=x86_64 "$TOOL_PATH" --appimage-extract-and-run --runtime-file "$RUNTIME_PATH" --no-appstream \
-  "$APPDIR" "$OUT/Freefall-x86_64.AppImage"
-sha256sum "$OUT/Freefall-x86_64.AppImage"
-echo "built $OUT/Freefall-x86_64.AppImage (not published)"
+  "$APPDIR" "$OUT/Wingsuit-x86_64.AppImage"
+sha256sum "$OUT/Wingsuit-x86_64.AppImage"
+echo "built $OUT/Wingsuit-x86_64.AppImage (not published)"

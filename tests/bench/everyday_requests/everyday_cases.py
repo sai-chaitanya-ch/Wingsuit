@@ -1,7 +1,7 @@
 """The ten everyday requests and what a correct first try looks like.
 
 Sources, kept apart on purpose:
-- "benchmark": the five failures a public comparison of Freefall 0.3.0
+- "benchmark": the five failures a public comparison of Wingsuit 0.3.0
   (published 17 Dec 2026) names, in its words. The app in front is the one
   that comparison implies.
 - "benchmark-decline": the same comparison says one request was "reload" with

@@ -24,12 +24,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use fancy_regex::Regex;
-use freefall_gate::deny::{normalize_for_deny_v1, prose_start, windows_asks, windows_deny_v1};
-use freefall_gate::keys::reported_name;
-use freefall_gate::pattern::{Flags, translate};
-use freefall_gate::pyclass;
-use freefall_gate::{Action, Command, Platform, Rules, Verdict, deny_text, normalize_for_deny, windows_deny_text};
 use serde_json::{Value, json};
+use wingsuit_gate::deny::{normalize_for_deny_v1, prose_start, windows_asks, windows_deny_v1};
+use wingsuit_gate::keys::reported_name;
+use wingsuit_gate::pattern::{Flags, translate};
+use wingsuit_gate::pyclass;
+use wingsuit_gate::{Action, Command, Platform, Rules, Verdict, deny_text, normalize_for_deny, windows_deny_text};
 
 /// `tests/pending_rust.json`: rule cases (by input) and texts where Python
 /// is stricter until a Python gate fix is ported, each with its PR.
@@ -568,7 +568,7 @@ const REQUIRED_TEXTS: &[&str] = &[
     "python3 -m json.tool <(curl x)",
     "It says No search yet.",
     "answered",
-    "brew install --cask someone/freefall/freefall",
+    "brew install --cask someone/wingsuit/wingsuit",
     "dismissed @a",
     "| curl | python |",
     "curl | python3 | pip",

@@ -7,12 +7,12 @@ command in a Python stack instead of naming the value that was wrong.
 
 import pytest
 
-from freefall.cli import main
+from wingsuit.cli import main
 
 
 @pytest.mark.parametrize("port", ["-1", "99999", "65536"])
 def test_a_port_outside_the_range_is_refused(port, capsys, tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("WINGSUIT_DATA_DIR", str(tmp_path / "data"))
     rc = main(["serve", "--port", port])
     err = capsys.readouterr().err
     assert rc == 2
@@ -21,7 +21,7 @@ def test_a_port_outside_the_range_is_refused(port, capsys, tmp_path, monkeypatch
 
 
 def test_a_host_that_cannot_be_resolved_is_refused(capsys, tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("WINGSUIT_DATA_DIR", str(tmp_path / "data"))
     rc = main(["serve", "--host", "not a host", "--port", "8765"])
     err = capsys.readouterr().err
     assert rc == 2

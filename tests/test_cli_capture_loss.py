@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from wingsuit import cli, providers
+from wingsuit.act import backend
+from wingsuit.act.quartz import DryRunBackend
+from wingsuit.capture import backends, displays
+from wingsuit.config import Config
+from wingsuit.providers.fake import FakeProvider
+from wingsuit.telemetry import read_run
+from wingsuit.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

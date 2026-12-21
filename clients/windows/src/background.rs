@@ -9,8 +9,8 @@
 //! path. Posted messages do not change the keyboard state, so shortcuts with
 //! modifiers (ctrl+s) are refused here: they need drive mode.
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::PlannedEvent;
+use wingsuit_client_core::lines::Button;
+use wingsuit_client_core::plan::PlannedEvent;
 
 use crate::keys::{self, Vk};
 

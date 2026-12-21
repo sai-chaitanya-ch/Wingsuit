@@ -9,9 +9,9 @@ counted in columns now, and a long command is cut by columns, not characters.
 
 from __future__ import annotations
 
-from freefall.brain import timing_table
-from freefall.clock import ActionTiming
-from freefall.console import display_width, pad, truncate
+from wingsuit.brain import timing_table
+from wingsuit.clock import ActionTiming
+from wingsuit.console import display_width, pad, truncate
 
 COMMAND_COLUMN = 34
 CELLS = 8 * 7  # eight timing columns, seven wide each
@@ -85,7 +85,7 @@ def test_an_ascii_command_that_fills_the_column_is_left_alone():
 
 
 def test_the_bench_progress_line_lines_up_with_a_wide_name():
-    from freefall.bench_live import RunResult, _progress
+    from wingsuit.bench_live import RunResult, _progress
 
     plain = _progress(RunResult("live", 1, "headless"), 1)
     wide = _progress(RunResult("live", 1, "无头"), 1)

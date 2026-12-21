@@ -1,13 +1,13 @@
-//! Typed commands that start another Freefall agent (public #63, #298) and
+//! Typed commands that start another Wingsuit agent (public #63, #298) and
 //! backslash-newline continuations (#322). Port of `join_continuations`,
-//! `at_command_position` and `starts_freefall_agent` in
-//! `freefall/safety/gate.py`.
+//! `at_command_position` and `starts_wingsuit_agent` in
+//! `wingsuit/safety/gate.py`.
 //!
-//! A typed Freefall CLI command that can act (`run`, `serve`, `connect`,
+//! A typed Wingsuit CLI command that can act (`run`, `serve`, `connect`,
 //! `mcp`) asks; one at a shell command position that also turns its checks
 //! off (`--yes-live`, `--no-confirm`, their prefixes, `--confirmations off`,
 //! `--confirm yes`) is refused. The patterns are Python's own, generated into
-//! `pypatterns.rs` and translated by `freefall_pycompat::pattern`; an engine
+//! `pypatterns.rs` and translated by `wingsuit_pycompat::pattern`; an engine
 //! error (the backtrack limit) denies.
 //!
 //! Started from public PRs #1033 (1433223xiao: this module's structure and
@@ -17,8 +17,8 @@ use std::sync::OnceLock;
 
 use fancy_regex::{Regex as Fancy, RegexBuilder};
 
-use freefall_pycompat::pattern::{Flags, translate};
-use freefall_pycompat::text::is_space;
+use wingsuit_pycompat::pattern::{Flags, translate};
+use wingsuit_pycompat::text::is_space;
 
 use crate::deny::{BACKTRACK_LIMIT, normalize_for_deny};
 use crate::pypatterns;
@@ -49,7 +49,7 @@ struct Patterns {
 fn patterns() -> &'static Patterns {
     static P: OnceLock<Patterns> = OnceLock::new();
     P.get_or_init(|| Patterns {
-        agent: build(pypatterns::FREEFALL_AGENT, true, true),
+        agent: build(pypatterns::WINGSUIT_AGENT, true, true),
         checks_off: build(pypatterns::CHECKS_OFF, true, false),
         quoted: build(pypatterns::QUOTED, false, false),
         command_end: build(pypatterns::COMMAND_END, false, false),
@@ -126,14 +126,14 @@ pub fn at_command_position(text: &str, start: usize) -> bool {
     text[j..start].chars().any(|c| LINE_BREAKS.contains(&c))
 }
 
-/// `starts_freefall_agent`: `Some(Deny)` when the text runs a Freefall agent
+/// `starts_wingsuit_agent`: `Some(Deny)` when the text runs a Wingsuit agent
 /// with its checks off, `Some(Confirm)` when it runs one at all, else None.
 /// Any engine error denies.
-pub fn starts_freefall_agent(text: &str) -> Option<Action> {
+pub fn starts_wingsuit_agent(text: &str) -> Option<Action> {
     agent_search(text).unwrap_or(Some(Action::Deny))
 }
 
-/// The raw searches of [`starts_freefall_agent`]: an error is the backtrack
+/// The raw searches of [`starts_wingsuit_agent`]: an error is the backtrack
 /// limit (or another engine error).
 pub fn agent_search(text: &str) -> Result<Option<Action>, fancy_regex::Error> {
     let p = patterns();
@@ -163,94 +163,94 @@ pub fn agent_search(text: &str) -> Result<Option<Action>, fancy_regex::Error> {
 mod tests {
     use super::*;
 
-    /// Python's `starts_freefall_agent` answers "deny" for these.
+    /// Python's `starts_wingsuit_agent` answers "deny" for these.
     const DENY: &[&str] = &[
-        "freefall run --live --yes-live --text hi",
-        r#"freefall run --live --yes-live --max-turns 3 --text "open Notepad and type: hello""#,
-        "freefall run --li --yes --text hi",
-        "python -m freefall run --live --no-c --text hi",
-        "python3.12 -m freefall run --live --no-confirm",
-        "python -m freefall run --live --yes-live",
-        "py -m freefall.cli serve --no-confirm",
-        "FREEFALL run --LIVE --YES-LIVE --text hi",
-        "uvx freefall run --live --yes-live --text hi",
-        "uv tool run freefall run --live --yes-live",
-        "~/.local/bin/freefall run --live --yes-live --text hi",
-        "fr''eefall run --live --yes-live --text hi",
-        "cd ~; freefall run --live --yes-live --text hi",
-        "true && freefall run --live --no-confirm --text hi",
-        "freefall-client connect --mode drive --confirmations off",
-        "freefall-client connect --mode drive --confirmations off",
-        "freefall run --live --yes-live",
-        "freefall connect --mode drive --confirmations=off",
-        "freefall connect --mode drive --drive-consent --confirm yes",
-        r#"freefall run --live --text "open Notepad (or WordPad) and type hi" --yes-live"#,
-        r#"freefall run --live --text "open Notes; type a, b & c" --yes-live"#,
-        ".venv/bin/python -m freefall run --live --yes-live",
-        "/usr/bin/python3 -I -B -m freefall.cli run --live --no-confirm",
-        "echo hi\nfreefall run --live --yes-live --text hi",
-        "`freefall run --live --yes-live --text hi`",
-        "cd x; (freefall run --live --yes-live --text hi)",
-        "```\nfreefall run --live --yes-live\n```",
-        "    freefall run --live --yes-live",
-        "x=$(freefall run --live --yes-live --text hi)",
-        r#"& "D:\tools\freefall\bin\freefall.exe" run --live --yes-live --text hi"#,
-        r#"& "D:\Program Files\Freefall\freefall.exe" run --live --yes-live --text hi"#,
+        "wingsuit run --live --yes-live --text hi",
+        r#"wingsuit run --live --yes-live --max-turns 3 --text "open Notepad and type: hello""#,
+        "wingsuit run --li --yes --text hi",
+        "python -m wingsuit run --live --no-c --text hi",
+        "python3.12 -m wingsuit run --live --no-confirm",
+        "python -m wingsuit run --live --yes-live",
+        "py -m wingsuit.cli serve --no-confirm",
+        "WINGSUIT run --LIVE --YES-LIVE --text hi",
+        "uvx wingsuit run --live --yes-live --text hi",
+        "uv tool run wingsuit run --live --yes-live",
+        "~/.local/bin/wingsuit run --live --yes-live --text hi",
+        "wi''ngsuit run --live --yes-live --text hi",
+        "cd ~; wingsuit run --live --yes-live --text hi",
+        "true && wingsuit run --live --no-confirm --text hi",
+        "wingsuit-client connect --mode drive --confirmations off",
+        "wingsuit-client connect --mode drive --confirmations off",
+        "wingsuit run --live --yes-live",
+        "wingsuit connect --mode drive --confirmations=off",
+        "wingsuit connect --mode drive --drive-consent --confirm yes",
+        r#"wingsuit run --live --text "open Notepad (or WordPad) and type hi" --yes-live"#,
+        r#"wingsuit run --live --text "open Notes; type a, b & c" --yes-live"#,
+        ".venv/bin/python -m wingsuit run --live --yes-live",
+        "/usr/bin/python3 -I -B -m wingsuit.cli run --live --no-confirm",
+        "echo hi\nwingsuit run --live --yes-live --text hi",
+        "`wingsuit run --live --yes-live --text hi`",
+        "cd x; (wingsuit run --live --yes-live --text hi)",
+        "```\nwingsuit run --live --yes-live\n```",
+        "    wingsuit run --live --yes-live",
+        "x=$(wingsuit run --live --yes-live --text hi)",
+        r#"& "D:\tools\wingsuit\bin\wingsuit.exe" run --live --yes-live --text hi"#,
+        r#"& "D:\Program Files\Wingsuit\wingsuit.exe" run --live --yes-live --text hi"#,
     ];
 
     /// "confirm": the command runs an agent, or turns checks off where no
     /// shell starts a command (prose, Markdown code, after a wrapper).
     const CONFIRM: &[&str] = &[
-        "freefall run --live --text hi",
-        "freefall run --text hi",
-        "uvx freefall serve",
-        "freefall serve --port 8765",
-        "freefall-client connect --mode drive",
-        "freefall mcp",
-        "python3 -I -B -u -m freefall.cli serve --host 127.0.0.1",
-        "| Command line `freefall run` | Dry-run; `--live` posts real input after you type `live` | `--yes-live` skips that prompt |",
-        "To try it, type freefall run --live --yes-live in a terminal",
-        "The model typed `freefall run --live --yes-live` into a terminal",
-        "(see freefall run --live --yes-live)",
-        "nohup freefall run --live --yes-live",
-        "env X=1 freefall run --live --yes-live",
-        "pipx run --spec freefall freefall run --live --yes-live",
-        r#"bash -c "freefall run --live --yes-live""#,
+        "wingsuit run --live --text hi",
+        "wingsuit run --text hi",
+        "uvx wingsuit serve",
+        "wingsuit serve --port 8765",
+        "wingsuit-client connect --mode drive",
+        "wingsuit mcp",
+        "python3 -I -B -u -m wingsuit.cli serve --host 127.0.0.1",
+        "| Command line `wingsuit run` | Dry-run; `--live` posts real input after you type `live` | `--yes-live` skips that prompt |",
+        "To try it, type wingsuit run --live --yes-live in a terminal",
+        "The model typed `wingsuit run --live --yes-live` into a terminal",
+        "(see wingsuit run --live --yes-live)",
+        "nohup wingsuit run --live --yes-live",
+        "env X=1 wingsuit run --live --yes-live",
+        "pipx run --spec wingsuit wingsuit run --live --yes-live",
+        r#"bash -c "wingsuit run --live --yes-live""#,
     ];
 
     const ALLOW: &[&str] = &[
-        "Freefall is a Mac app",
-        "freefall doctor",
-        "freefall --version",
-        "freefall://ask?text=hi",
+        "Wingsuit is a Mac app",
+        "wingsuit doctor",
+        "wingsuit --version",
+        "wingsuit://ask?text=hi",
         "npm run dev --live",
-        "open Freefall.app",
+        "open Wingsuit.app",
         "the runway is clear",
     ];
 
     #[test]
     fn agent_commands_match_python() {
         for t in DENY {
-            assert_eq!(starts_freefall_agent(t), Some(Action::Deny), "deny: {t:?}");
+            assert_eq!(starts_wingsuit_agent(t), Some(Action::Deny), "deny: {t:?}");
         }
         for t in CONFIRM {
-            assert_eq!(starts_freefall_agent(t), Some(Action::Confirm), "confirm: {t:?}");
+            assert_eq!(starts_wingsuit_agent(t), Some(Action::Confirm), "confirm: {t:?}");
         }
         for t in ALLOW {
-            assert_eq!(starts_freefall_agent(t), None, "allow: {t:?}");
+            assert_eq!(starts_wingsuit_agent(t), None, "allow: {t:?}");
         }
     }
 
     #[test]
     fn every_line_break_starts_a_command_and_continues_with_a_backslash() {
         for &brk in LINE_BREAKS {
-            let next = format!("cd ~{brk}freefall run --live --yes-live --text hi");
-            assert_eq!(starts_freefall_agent(&next), Some(Action::Deny), "U+{:04X}", brk as u32);
-            let cont = format!("freefall run --live \\{brk}--yes-live --text hi");
-            assert_eq!(starts_freefall_agent(&cont), Some(Action::Deny), "U+{:04X}", brk as u32);
+            let next = format!("cd ~{brk}wingsuit run --live --yes-live --text hi");
+            assert_eq!(starts_wingsuit_agent(&next), Some(Action::Deny), "U+{:04X}", brk as u32);
+            let cont = format!("wingsuit run --live \\{brk}--yes-live --text hi");
+            assert_eq!(starts_wingsuit_agent(&cont), Some(Action::Deny), "U+{:04X}", brk as u32);
         }
         assert_eq!(
-            starts_freefall_agent("freefall run --live \\\r\n--yes-live --text hi"),
+            starts_wingsuit_agent("wingsuit run --live \\\r\n--yes-live --text hi"),
             Some(Action::Deny)
         );
     }
@@ -259,32 +259,32 @@ mod tests {
     fn quotes_case_folding_and_later_commands_read_as_in_python() {
         // Multibyte text around masked separators keeps the byte offsets.
         assert_eq!(
-            starts_freefall_agent("freefall run --live --text \"\u{4f60}\u{597d};\u{4e16}\u{754c}\" --yes-live"),
+            starts_wingsuit_agent("wingsuit run --live --text \"\u{4f60}\u{597d};\u{4e16}\u{754c}\" --yes-live"),
             Some(Action::Deny)
         );
         // A line break inside quotes is not masked, so it ends the command.
         assert_eq!(
-            starts_freefall_agent("freefall run --text \"a\nb\" --yes-live"),
+            starts_wingsuit_agent("wingsuit run --text \"a\nb\" --yes-live"),
             Some(Action::Confirm)
         );
         // re.I folds U+0130 to i and \s includes U+00A0; U+001C is a line
         // break, so it ends the arguments before `off`.
         assert_eq!(
-            starts_freefall_agent("freefall-cl\u{130}ent connect --conf\u{130}rmations\u{a0}off"),
+            starts_wingsuit_agent("wingsuit-cl\u{130}ent connect --conf\u{130}rmations\u{a0}off"),
             Some(Action::Deny)
         );
         assert_eq!(
-            starts_freefall_agent("freefall-cl\u{130}ent connect --conf\u{130}rmations\x1coff"),
+            starts_wingsuit_agent("wingsuit-cl\u{130}ent connect --conf\u{130}rmations\x1coff"),
             Some(Action::Confirm)
         );
         // An earlier mention that only asks does not hide a later refusal.
         assert_eq!(
-            starts_freefall_agent("see freefall run --text hi; freefall run --live --yes-live"),
+            starts_wingsuit_agent("see wingsuit run --text hi; wingsuit run --live --yes-live"),
             Some(Action::Deny)
         );
         // `$ (` is not `$(`.
         assert_eq!(
-            starts_freefall_agent("x=$ (freefall run --live --yes-live)"),
+            starts_wingsuit_agent("x=$ (wingsuit run --live --yes-live)"),
             Some(Action::Confirm)
         );
     }
@@ -311,12 +311,12 @@ mod tests {
     /// search in a plain `cargo test` too.
     #[test]
     fn stays_fast_at_the_type_cap() {
-        let _ = starts_freefall_agent("freefall run");
+        let _ = starts_wingsuit_agent("wingsuit run");
         for unit in [
-            "'a/freefall' run ",
-            "freefall run ",
-            "'freefall' run ",
-            "\u{2028}freefall run x ",
+            "'a/wingsuit' run ",
+            "wingsuit run ",
+            "'wingsuit' run ",
+            "\u{2028}wingsuit run x ",
         ] {
             let lead = if unit.starts_with("'a/") {
                 "\u{2028}".repeat(1_333)

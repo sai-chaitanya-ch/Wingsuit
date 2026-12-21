@@ -38,7 +38,7 @@ def good() -> dict:
             d("TARGETDIR", "", "SourceDir"),
             d("ProgramFiles64Folder", "TARGETDIR", "PFiles64"),
             d("ProgramMenuFolder", "TARGETDIR", "."),
-            d("INSTALLFOLDER", "ProgramFiles64Folder", "Freefall"),
+            d("INSTALLFOLDER", "ProgramFiles64Folder", "Wingsuit"),
             d(BIN, "INSTALLFOLDER", "bin"),
             d(BRAIN, "INSTALLFOLDER", "brain"),
             d(PY, BRAIN, "pyth~1|python"),
@@ -46,24 +46,25 @@ def good() -> dict:
         "Component": [
             c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
         ]
-        + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY)],
+        + [c("cBinBrain", BIN), c("cExe", BIN), c("cApp", BIN), c("cPy", PY)],
         "File": [
-            f("fLaunch", "cLaunch", "abcd.cmd|freefall.cmd"),
-            f("fBrain", "cBrain", "efgh.cmd|freefall-brain.cmd"),
+            f("fLaunch", "cLaunch", "abcd.cmd|wingsuit.cmd"),
+            f("fBrain", "cBrain", "efgh.cmd|wingsuit-brain.cmd"),
             f("fLic", "cLic", "LICENSE.txt"),
-            f("fBinBrain", "cBinBrain", "ijkl.cmd|freefall-brain.cmd"),
-            f("fExe", "cExe", "mnop.exe|freefall-windows.exe"),
+            f("fBinBrain", "cBinBrain", "ijkl.cmd|wingsuit-brain.cmd"),
+            f("fExe", "cExe", "mnop.exe|wingsuit-windows.exe"),
+            f("fApp", "cApp", "qrst.exe|wingsuit-app.exe"),
             f("fPy", "cPy", "python.exe"),
         ],
         "Shortcut": [
             {
-                "Shortcut": "FreefallStart",
+                "Shortcut": "WingsuitStart",
                 "Directory_": "ProgramMenuFolder",
-                "Name": "Freefall",
-                "Target": "[INSTALLFOLDER]freefall.cmd",
+                "Name": "Wingsuit",
+                "Target": "[INSTALLFOLDER]bin\\wingsuit-app.exe",
             }
         ],
-        "Environment": [{"Environment": "FreefallPath", "Name": "=-*PATH", "Value": "[~];[INSTALLFOLDER]bin"}],
+        "Environment": [{"Environment": "WingsuitPath", "Name": "=-*PATH", "Value": "[~];[INSTALLFOLDER]bin"}],
         "Dialog": [{"Dialog": n} for n in ("WelcomeEulaDlg", "ProgressDlg", "ExitDialog", "FatalError")],
         "InstallUISequence": [{"Action": n} for n in ("CostFinalize", "WelcomeEulaDlg", "ProgressDlg", "ExitDialog")],
         "CustomAction": [
@@ -71,10 +72,10 @@ def good() -> dict:
                 "Action": "SetWIXUI_EXITDIALOGOPTIONALTEXT",
                 "Type": "51",
                 "Source": "WIXUI_EXITDIALOGOPTIONALTEXT",
-                "Target": "Freefall is installed in [INSTALLFOLDER]. Start it from the Start menu: Freefall.",
+                "Target": "Wingsuit is installed in [INSTALLFOLDER]. Start it from the Start menu: Wingsuit.",
             }
         ],
-        "Property": [{"Property": "UpgradeCode", "Value": "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"}],
+        "Property": [{"Property": "UpgradeCode", "Value": "{97CA4FCF-7CE4-48F6-86E9-69B67A897F85}"}],
     }
 
 
@@ -91,14 +92,14 @@ def v020() -> dict:
 def test_a_complete_package_passes():
     assert check_msi.problems(good()) == []
     paths = check_msi.install_paths(good())
-    assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "freefall.cmd"
+    assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "wingsuit.cmd"
 
 
 def test_the_v020_package_fails_on_every_missing_piece():
     found = "\n".join(check_msi.problems(v020()))
     for needle in (
-        "no freefall.cmd",
-        "no bin\\freefall-brain.cmd",
+        "no wingsuit.cmd",
+        "no bin\\wingsuit-brain.cmd",
         "no Shortcut table",
         "ExitDialog",
         "WelcomeEulaDlg",
@@ -111,12 +112,12 @@ def test_the_v020_package_fails_on_every_missing_piece():
 @pytest.mark.parametrize(
     ("change", "needle"),
     [
-        (lambda t: t["File"].pop(0), "no freefall.cmd"),
+        (lambda t: t["File"].pop(0), "no wingsuit.cmd"),
         # The brain launcher in the top folder only: not found by name on PATH.
-        (lambda t: t["File"].pop(3), "no bin\\freefall-brain.cmd"),
-        (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
-        (lambda t: t["Component"][0].update(Directory_=BIN), "no freefall.cmd"),
-        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]freefall-brain.cmd"), "no Start menu entry"),
+        (lambda t: t["File"].pop(3), "no bin\\wingsuit-brain.cmd"),
+        (lambda t: t["File"].pop(6), "brain\\python\\python.exe"),
+        (lambda t: t["Component"][0].update(Directory_=BIN), "no wingsuit.cmd"),
+        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]wingsuit-brain.cmd"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),
         (lambda t: t["Environment"][0].update(Value="[INSTALLFOLDER]"), "PATH"),
         (lambda t: t["InstallUISequence"].pop(), "ExitDialog"),
@@ -133,7 +134,7 @@ def test_each_missing_piece_fails(change, needle):
 
 def test_a_shortcut_to_the_file_key_and_a_dot_folder_pass():
     t = good()
-    t["Shortcut"][0]["Target"] = "[#fLaunch]"
+    t["Shortcut"][0]["Target"] = "[#fApp]"
     # "." adds no folder; "target:source" keeps the target.
     t["Directory"].append({"Directory": "dSame", "Directory_Parent": "INSTALLFOLDER", "DefaultDir": ".:src"})
     t["Component"][0]["Directory_"] = "dSame"
@@ -183,7 +184,7 @@ def test_the_client_must_not_need_the_visual_cpp_runtime():
 
 
 def test_the_command_line_exits_1_and_names_the_dll(tmp_path):
-    exe = tmp_path / "freefall-windows.exe"
+    exe = tmp_path / "wingsuit-windows.exe"
     exe.write_bytes(pe(["kernel32.dll", "VCRUNTIME140.dll"]))
     done = subprocess.run(
         [sys.executable, "-I", str(ROOT / "scripts/ci/check_msi.py"), "imports", str(exe)],
@@ -322,6 +323,7 @@ def test_the_build_links_the_c_runtime_in_and_checks_the_client():
     flags = re.search(r'\$env:RUSTFLAGS = "([^"]*)"', script).group(1)
     assert "-C target-feature=+crt-static" in flags
     copied = script.index('-Destination (Join-Path $Stage "bin")')
-    check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\freefall-windows.exe")')
+    assert 'foreach ($BinName in @("wingsuit-windows.exe", "wingsuit-app.exe"))' in script
+    check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\$BinName")')
     assert copied < check < script.index("4/4 MSI")
-    assert 'throw "the client needs a Visual C++ runtime DLL' in script[check:]
+    assert 'throw "$BinName needs a Visual C++ runtime DLL' in script[check:]

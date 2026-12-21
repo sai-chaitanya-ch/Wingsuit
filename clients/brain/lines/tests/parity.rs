@@ -12,11 +12,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use freefall_lines::commands::{Elements, LineParser, Parsed, parse_line};
-use freefall_lines::draw::{asks_for_secret, strip_links};
-use freefall_lines::keys::{normalize_key, parse_combo};
-use freefall_pycompat::text::repr;
 use serde_json::{Value, json};
+use wingsuit_lines::commands::{Elements, LineParser, Parsed, parse_line};
+use wingsuit_lines::draw::{asks_for_secret, strip_links};
+use wingsuit_lines::keys::{normalize_key, parse_combo};
+use wingsuit_pycompat::text::repr;
 
 const SENTINEL: &str = "\u{27e6}c\u{27e7}";
 const REPR_SENTINEL: &str = "\u{27e6}r\u{27e7}";
@@ -300,5 +300,5 @@ fn line_templates_match_python_on_every_swept_code_point() {
 #[test]
 fn tables_come_from_the_fixture_python() {
     let f = fixture();
-    assert_eq!(f["unidata"], freefall_pycompat::pyclass::UNIDATA);
+    assert_eq!(f["unidata"], wingsuit_pycompat::pyclass::UNIDATA);
 }

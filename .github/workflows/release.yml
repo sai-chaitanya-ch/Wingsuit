@@ -1,9 +1,9 @@
 # On a v* tag: build the downloads whose build scripts are in the tree, then
 # a DRAFT release with them, SHA256SUMS, an SBOM and build provenance
 # attestations. Never publishes: a maintainer reads the draft and publishes it.
-#   Freefall-macOS.dmg              scripts/build_dmg.sh, checked by scripts/check_dmg.sh
-#   Freefall-linux-x86_64.AppImage  clients/linux/packaging/build-appimage.sh
-#   Freefall-windows-x64.msi        clients/windows/packaging/build-msi.ps1 (bundles the
+#   Wingsuit-macOS.dmg              scripts/build_dmg.sh, checked by scripts/check_dmg.sh
+#   Wingsuit-linux-x86_64.AppImage  clients/linux/packaging/build-appimage.sh
+#   Wingsuit-windows-x64.msi        clients/windows/packaging/build-msi.ps1 (bundles the
 #                                   pinned python.org embeddable Python, signed by the PSF)
 # The DMG is ad-hoc signed and not notarized until five secrets exist in the
 # `release` environment: MACOS_CERT_P12 (base64 of the Developer ID
@@ -125,7 +125,7 @@ jobs:
             fi
           fi
           echo "signing as: $SIGN_ID"
-          echo "FREEFALL_SIGN_ID=$SIGN_ID" >> "$GITHUB_ENV"
+          echo "WINGSUIT_SIGN_ID=$SIGN_ID" >> "$GITHUB_ENV"
       - name: Notary key file
         if: steps.has.outputs.dmg == 'true' && env.HAS_SIGNING == 'true' && env.HAS_NOTARY == 'true'
         env:
@@ -133,14 +133,14 @@ jobs:
         run: |
           umask 077
           printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
-          echo "FREEFALL_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
-      - name: Build Freefall.dmg (ad-hoc unless signing secrets exist)
+          echo "WINGSUIT_NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+      - name: Build Wingsuit.dmg (ad-hoc unless signing secrets exist)
         if: steps.has.outputs.dmg == 'true'
-        # FREEFALL_SIGN_ID comes from the keychain step, which runs only with the
+        # WINGSUIT_SIGN_ID comes from the keychain step, which runs only with the
         # signing secrets; without it build_dmg.sh signs ad hoc.
         env:
-          FREEFALL_NOTARY_KEY_ID: ${{ env.HAS_NOTARY == 'true' && secrets.NOTARY_KEY_ID || '' }}
-          FREEFALL_NOTARY_ISSUER: ${{ env.HAS_NOTARY == 'true' && secrets.NOTARY_ISSUER || '' }}
+          WINGSUIT_NOTARY_KEY_ID: ${{ env.HAS_NOTARY == 'true' && secrets.NOTARY_KEY_ID || '' }}
+          WINGSUIT_NOTARY_ISSUER: ${{ env.HAS_NOTARY == 'true' && secrets.NOTARY_ISSUER || '' }}
         run: scripts/build_dmg.sh
       - name: Mount it and prove the app runs its bundled brain
         if: steps.has.outputs.dmg == 'true'
@@ -149,12 +149,12 @@ jobs:
         if: steps.has.outputs.dmg == 'true'
         run: |
           mkdir -p out
-          cp dist/Freefall.dmg out/Freefall-macOS.dmg
+          cp dist/Wingsuit.dmg out/Wingsuit-macOS.dmg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: steps.has.outputs.dmg == 'true'
         with:
           name: release-dmg
-          path: out/Freefall-macOS.dmg
+          path: out/Wingsuit-macOS.dmg
           if-no-files-found: error
           retention-days: 7
       - name: Remove the keychain and key
@@ -195,12 +195,12 @@ jobs:
         run: |
           clients/linux/packaging/build-appimage.sh
           mkdir -p out
-          cp .scratch/appimage/Freefall-x86_64.AppImage out/Freefall-linux-x86_64.AppImage
+          cp .scratch/appimage/Wingsuit-x86_64.AppImage out/Wingsuit-linux-x86_64.AppImage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: steps.has.outputs.appimage == 'true'
         with:
           name: release-appimage
-          path: out/Freefall-linux-x86_64.AppImage
+          path: out/Wingsuit-linux-x86_64.AppImage
           if-no-files-found: error
           retention-days: 7
 
@@ -231,16 +231,16 @@ jobs:
           clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
           # What the package ships: launchers, Start menu entry, PATH, setup
           # pages (the v0.2.0 MSI had none of the first or the last two).
-          python -I scripts/ci/check_msi.py tables "clients/windows/packaging/out/Freefall-$version-x64.msi"
+          python -I scripts/ci/check_msi.py tables "clients/windows/packaging/out/Wingsuit-$version-x64.msi"
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           # Install it on this runner, check what a user sees, and remove it.
-          clients/windows/packaging/check-msi.ps1 -Msi "clients/windows/packaging/out/Freefall-$version-x64.msi" -Version $version
+          clients/windows/packaging/check-msi.ps1 -Msi "clients/windows/packaging/out/Wingsuit-$version-x64.msi" -Version $version
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item "clients/windows/packaging/out/Freefall-$version-x64.msi" out/Freefall-windows-x64.msi
+          Copy-Item "clients/windows/packaging/out/Wingsuit-$version-x64.msi" out/Wingsuit-windows-x64.msi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-msi
-          path: out/Freefall-windows-x64.msi
+          path: out/Wingsuit-windows-x64.msi
           if-no-files-found: error
           retention-days: 7
 
@@ -270,17 +270,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          if [ -f packaging/homebrew/freefall.rb ] && [ -f dist/Freefall-macOS.dmg ]; then
-            sum="$(sha256sum dist/Freefall-macOS.dmg | cut -d' ' -f1)"
-            python3 scripts/ci/fill_cask.py packaging/homebrew/freefall.rb "${TAG#v}" "$sum" dist/freefall.rb
-            echo "Homebrew cask: freefall.rb, version ${TAG#v}, sha256 $sum (copy it to the tap)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f packaging/homebrew/wingsuit.rb ] && [ -f dist/Wingsuit-macOS.dmg ]; then
+            sum="$(sha256sum dist/Wingsuit-macOS.dmg | cut -d' ' -f1)"
+            python3 scripts/ci/fill_cask.py packaging/homebrew/wingsuit.rb "${TAG#v}" "$sum" dist/wingsuit.rb
+            echo "Homebrew cask: wingsuit.rb, version ${TAG#v}, sha256 $sum (copy it to the tap)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::notice::no packaging/homebrew/freefall.rb or no DMG: no cask in this release"
+            echo "::notice::no packaging/homebrew/wingsuit.rb or no DMG: no cask in this release"
           fi
       - name: SBOM (SPDX, from the dependency graph)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > dist/freefall-sbom.spdx.json
+        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > dist/wingsuit-sbom.spdx.json
       - name: SHA256SUMS
         working-directory: dist
         run: |
@@ -310,6 +310,6 @@ jobs:
               gh release upload "$TAG" dist/* --clobber
               if [ -f "$notes" ]; then gh release edit "$TAG" --notes-file "$notes"; fi
               ;;
-            none) gh release create "$TAG" dist/* --draft --verify-tag "${how[@]}" --title "Freefall $TAG" ;;
+            none) gh release create "$TAG" dist/* --draft --verify-tag "${how[@]}" --title "Wingsuit $TAG" ;;
             *) echo "::error::$TAG is already published; not uploading"; exit 1 ;;
           esac

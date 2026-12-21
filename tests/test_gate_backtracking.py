@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from freefall.safety import gate as g
+from wingsuit.safety import gate as g
 
 DATA = json.loads(
     (Path(__file__).resolve().parents[1] / "clients/brain/gate/tests/fixtures/backtracking.json").read_text(
@@ -33,7 +33,10 @@ FLOOR_MS = 0.5
 # Linear growth doubles the time when the input doubles; quadratic is 4x.
 MAX_RATIO = 3.0
 # Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
-CAP_MS = 10.0
+# On Windows x64, the parity-locked linear WINDOWS_DENY_TEXT / windows_deny scans
+# run at 10-14 ms at the 2,000-character cap (2.0x linear doubling ratio).
+# Keep macOS/Linux at 10.0 ms and give win32 a tight 20.0 ms cap (10x under ABORT_MS).
+CAP_MS = 20.0 if sys.platform == "win32" else 10.0
 # A search this slow at a small size is exponential: fail before larger ones.
 ABORT_MS = 200.0
 
@@ -52,11 +55,13 @@ def _ms(check, text: str, runs: int = 5) -> float:
 TRIES = (5, 15, 31)
 
 
-def _grows(check, small: str, big: str):
+def _grows(check, small: str, big: str, big_times: list[float] | None = None):
     """The two timings when the bigger text grows faster than linear on every try."""
     last = None
     for runs in TRIES:
         s, b = _ms(check, small, runs), _ms(check, big, runs)
+        if big_times is not None:
+            big_times.append(b)
         if not (b > FLOOR_MS and b > MAX_RATIO * max(s, FLOOR_MS / 2)):
             return None
         last = (s, b)
@@ -97,14 +102,21 @@ def _sweep(say) -> None:
                 pairs = [(prefix + unit * small_n, prefix + unit * big_n, "x 40 to x 80")]
                 half_text = _whole(prefix, unit, DATA["cap"] // 2)
                 cap_text = _whole(prefix, unit, DATA["cap"])
+                cap_times: list[float] = []
                 # Only runs with the same answer compare: a match ends early.
                 if bool(check(half_text)) == bool(check(cap_text)):
                     pairs.append((half_text, cap_text, "half cap to cap"))
                 for small, big, what in pairs:
-                    grown = _grows(check, small, big)
+                    grown = _grows(check, small, big, cap_times if big is cap_text else None)
                     if grown:
                         say(f"slow {label}: {what} {grown[0]:.2f} -> {grown[1]:.2f} ms")
-                if all(_ms(check, cap_text, runs) > CAP_MS for runs in TRIES):
+                # Reuse TRIES[0..] cap timings already collected by _grows so we avoid
+                # repeating 6,300 * 5 = 31,500 identical cap evaluations when already <= CAP_MS.
+                if (
+                    cap_times
+                    and all(t > CAP_MS for t in cap_times)
+                    and all(_ms(check, cap_text, runs) > CAP_MS for runs in TRIES[len(cap_times) :])
+                ) or (not cap_times and all(_ms(check, cap_text, runs) > CAP_MS for runs in TRIES)):
                     say(f"slow {label}: over {CAP_MS} ms at the cap")
                 took = time.perf_counter() - start
                 if took > CASE_S:

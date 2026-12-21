@@ -2,7 +2,7 @@
 
 from contextlib import closing
 
-from freefall.tasks import TaskStore
+from wingsuit.tasks import TaskStore
 
 
 def test_session_notes_skip_unrelated_tasks():
