@@ -27,6 +27,7 @@ pub struct KeyStatus {
     pub in_env: bool,
 }
 
+#[cfg(windows)]
 fn target_name(prefix: &str, account: &str) -> String {
     format!("{prefix}{account}")
 }
