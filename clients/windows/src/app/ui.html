@@ -805,7 +805,19 @@
     if (/^Key([A-Z])$/.test(code)) return code.slice(3);
     if (/^Digit([0-9])$/.test(code)) return code.slice(5);
     if (/^F([1-9]|1[0-2])$/.test(code)) return code;
-    return null;
+
+    // Fallback when synthetic/IME/layout events omit `e.code`.
+    const k = e.key || "";
+    if (k === " ") return "Space";
+    if (/^[a-zA-Z]$/.test(k)) return k.toUpperCase();
+    if (/^[0-9]$/.test(k)) return k;
+    if (/^F([1-9]|1[0-2])$/i.test(k)) return k.toUpperCase();
+    const keyMap = {
+      Enter: "Enter", Tab: "Tab", Backspace: "Backspace", Insert: "Insert",
+      Delete: "Delete", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+      ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right"
+    };
+    return keyMap[k] || null;
   }
 
   const BASE_PROVIDER_PRESETS = [
