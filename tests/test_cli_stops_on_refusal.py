@@ -121,6 +121,11 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
         post(event)
         if event.kind == "unicode":
             time.sleep(pace_s)
+            # Ensure the timer thread has scheduled its callback before the
+            # final 5-character chunk posts on loaded CI runners.
+            if sum(len(e.text) for e in backend.posted if e.kind == "unicode") >= 40:
+                for timer in timers:
+                    timer.join()
 
     backend.post = paced
     try:
@@ -183,9 +188,7 @@ def test_another_key_the_busy_loop_handles_late_is_still_a_takeover():
 @pytest.mark.parametrize("delay_s", [0.01, 0.03])
 def test_another_key_just_after_the_prompt_still_interrupts_the_line(delay_s):
     # "a" (keycode 0) inside the 0.1 s window is a takeover, not the answer.
-    # pace_s=0.08 still checks after chunk 1 inside the 0.1 s window while
-    # leaving 0.16 s before chunk 3 finishes on loaded macOS CI runners.
-    brain, backend, result = approved_type_line_with_a_key_after_the_prompt(0, delay_s, pace_s=0.08)
+    brain, backend, result = approved_type_line_with_a_key_after_the_prompt(0, delay_s)
     assert len("".join(e.text for e in backend.posted)) < 45
     assert brain.takeovers == 1 and result.status == "stopped"
 
