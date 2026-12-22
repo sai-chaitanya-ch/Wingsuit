@@ -121,6 +121,11 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
         post(event)
         if event.kind == "unicode":
             time.sleep(pace_s)
+            # Ensure the timer thread has scheduled its callback before the
+            # final 5-character chunk posts on loaded CI runners.
+            if sum(len(e.text) for e in backend.posted if e.kind == "unicode") >= 40:
+                for timer in timers:
+                    timer.join()
 
     backend.post = paced
     try:
