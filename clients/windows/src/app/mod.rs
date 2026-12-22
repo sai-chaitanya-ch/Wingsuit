@@ -2,6 +2,8 @@
 
 pub mod config;
 pub mod creds;
+pub mod hotkey;
+pub mod instance;
 
 #[cfg(windows)]
 pub mod tray;
