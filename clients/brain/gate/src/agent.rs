@@ -144,14 +144,26 @@ pub fn agent_search(text: &str) -> Result<Option<Action>, fancy_regex::Error> {
     let texts: &[&str] = if norm == raw { &[&raw] } else { &[&raw, &norm] };
     for &t in texts {
         let masked = mask_quoted(t)?;
+        let mut prev_end: Option<usize> = None;
         for m in p.agent.find_iter(t) {
             let m = m?;
-            let end = p
-                .command_end
-                .find_from_pos(&masked, m.end())?
-                .map_or(t.len(), |e| e.start());
-            if at_command_position(t, m.start()) && p.checks_off.is_match(&t[m.end()..end])? {
-                return Ok(Some(Action::Deny));
+            if at_command_position(t, m.start()) {
+                // COMMAND_END is a single-character class, so its first hit
+                // after an earlier match also bounds any later match before it.
+                let end = match prev_end {
+                    Some(e) if m.end() <= e => e,
+                    _ => {
+                        let e = p
+                            .command_end
+                            .find_from_pos(&masked, m.end())?
+                            .map_or(t.len(), |hit| hit.start());
+                        prev_end = Some(e);
+                        e
+                    }
+                };
+                if p.checks_off.is_match(&t[m.end()..end])? {
+                    return Ok(Some(Action::Deny));
+                }
             }
             found = Some(Action::Confirm);
         }
