@@ -564,16 +564,33 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
             await send(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             await asyncio.sleep(0.2)
             assert [r.getMessage() for r in records] == []
-            await send(b"NOT HTTP\r\n\r\n")  # a broken client, not a probe
-            for _ in range(50):
-                if records:
-                    break
-                await asyncio.sleep(0.02)
+            # A broken client never logs a probe-suppressed traceback; since
+            # websockets 16+, InvalidMessage logs at DEBUG only while unexpected
+            # "opening handshake failed" errors still reach ws_logger().
+            await send(b"NOT HTTP\r\n\r\n")
+            await asyncio.sleep(0.2)
+            assert [r.getMessage() for r in records] == [] or (
+                [r.getMessage() for r in records] == ["opening handshake failed"] and records[0].exc_info is not None
+            )
+            records.clear()
+
+            from websockets.exceptions import InvalidMessage, InvalidUpgrade
+
+            for exc in (InvalidUpgrade("Connection", None), _with_cause(InvalidMessage("eof"), EOFError())):
+                log.error("opening handshake failed", exc_info=(type(exc), exc, None))
+            assert records == []
+
+            malformed = _with_cause(InvalidMessage("bad request"), ValueError("NOT HTTP"))
+            log.error("opening handshake failed", exc_info=(type(malformed), malformed, None))
             assert [r.getMessage() for r in records] == ["opening handshake failed"]
             assert records[0].exc_info is not None
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    def _with_cause(exc: Exception, cause: Exception) -> Exception:
+        exc.__cause__ = cause
+        return exc
 
     try:
         with socket_dir() as directory:
