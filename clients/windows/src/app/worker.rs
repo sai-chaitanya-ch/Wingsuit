@@ -18,6 +18,7 @@ use wingsuit_client_core::transport::WsTransport;
 
 use super::config::{self, AppConfig, StepRecord, TaskHistoryItem};
 use super::creds::{self, KeyStatus};
+use super::hotkey::{self, HotkeyStatus};
 use crate::{CLIENT_NAME, brain, win};
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +47,11 @@ pub enum UiCommand {
         drive_allowed: bool,
         #[serde(default)]
         openai_compatible_base_url: String,
+        #[serde(default)]
+        hotkey: Option<String>,
+    },
+    SetHotkey {
+        hotkey: String,
     },
     FetchCompatModels {
         #[serde(default)]
@@ -72,6 +78,7 @@ pub enum UiEvent {
         brain_status: String,
         brain_note: Option<String>,
         drive_warning: String,
+        hotkey_status: HotkeyStatus,
     },
     AppsList {
         apps: Vec<String>,
@@ -84,6 +91,12 @@ pub enum UiEvent {
         config: AppConfig,
         keys: Vec<KeyStatus>,
         message: String,
+    },
+    ApplyHotkey {
+        preferred: String,
+    },
+    HotkeyStatusUpdated {
+        status: HotkeyStatus,
     },
     CompatModels {
         base_url: String,
@@ -130,6 +143,7 @@ pub struct SharedControls {
     pub stop_requested: AtomicBool,
     pending_disclosure: Mutex<Option<mpsc::Sender<bool>>>,
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
+    hotkey_status: Mutex<HotkeyStatus>,
 }
 
 impl Default for SharedControls {
@@ -138,11 +152,19 @@ impl Default for SharedControls {
             stop_requested: AtomicBool::new(false),
             pending_disclosure: Mutex::new(None),
             pending_confirm: Mutex::new(None),
+            hotkey_status: Mutex::new(HotkeyStatus::default()),
         }
     }
 }
 
 impl SharedControls {
+    pub fn set_hotkey_status(&self, status: HotkeyStatus) {
+        *self.hotkey_status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+    }
+
+    pub fn get_hotkey_status(&self) -> HotkeyStatus {
+        self.hotkey_status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
     pub fn resolve_disclosure(&self, accepted: bool) {
         if let Some(tx) = self.pending_disclosure.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = tx.send(accepted);
@@ -231,6 +253,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         brain_status: status,
                         brain_note: bnote,
                         drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
+                        hotkey_status: shared_w.get_hotkey_status(),
                     });
                 }
                 UiCommand::RefreshApps => {
@@ -242,7 +265,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     stt,
                     drive_allowed,
                     openai_compatible_base_url,
+                    hotkey: requested_hotkey,
                 } => {
+                    let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
                         Ok(u) => u,
                         Err(e) => {
@@ -250,18 +275,35 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             continue;
                         }
                     };
+                    let next_hotkey = match requested_hotkey.as_deref().map(str::trim) {
+                        Some(raw) if !raw.is_empty() => match hotkey::normalize_hotkey(raw) {
+                            Ok(norm) => norm,
+                            Err(e) => {
+                                notify(UiEvent::ErrorToast { message: e });
+                                continue;
+                            }
+                        },
+                        Some(_) => hotkey::DEFAULT_HOTKEY.to_string(),
+                        None => prev_cfg.hotkey.clone(),
+                    };
+                    let hotkey_changed =
+                        next_hotkey != prev_cfg.hotkey || shared_w.get_hotkey_status().state != "registered";
                     let cfg = AppConfig {
                         provider: provider.trim().to_string(),
                         decider: decider.trim().to_string(),
                         stt: stt.trim().to_string(),
                         drive_allowed,
                         openai_compatible_base_url: compat_url,
+                        hotkey: next_hotkey.clone(),
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
                             notify(UiEvent::ErrorToast { message: e });
                             continue;
                         }
+                    }
+                    if hotkey_changed {
+                        notify(UiEvent::ApplyHotkey { preferred: next_hotkey });
                     }
                     brain_hold = None;
                     let msg = match ensure_brain(&mut brain_hold, &notify) {
@@ -284,6 +326,33 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         config: cfg,
                         keys: creds::statuses(),
                         message: msg,
+                    });
+                }
+                UiCommand::SetHotkey { hotkey: requested } => {
+                    let next_hotkey = if requested.trim().is_empty() {
+                        hotkey::DEFAULT_HOTKEY.to_string()
+                    } else {
+                        match hotkey::normalize_hotkey(&requested) {
+                            Ok(norm) => norm,
+                            Err(e) => {
+                                notify(UiEvent::ErrorToast { message: e });
+                                continue;
+                            }
+                        }
+                    };
+                    let mut cfg = load_app_config();
+                    cfg.hotkey = next_hotkey.clone();
+                    if let Some(p) = config::config_path()
+                        && let Err(e) = config::save_config_to(&p, &cfg)
+                    {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    notify(UiEvent::ApplyHotkey { preferred: next_hotkey });
+                    notify(UiEvent::SettingsSaved {
+                        config: cfg,
+                        keys: creds::statuses(),
+                        message: "Global shortcut updated.".into(),
                     });
                 }
                 UiCommand::FetchCompatModels { base_url } => {
@@ -358,6 +427,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         },
                         brain_note: None,
                         drive_warning: String::new(),
+                        hotkey_status: shared_w.get_hotkey_status(),
                     });
                 }
                 UiCommand::StopTask => {

@@ -18,28 +18,30 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, RegisterHotKey, ReleaseCapture, UnregisterHotKey, VK_SPACE,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, HICON, HTCAPTION, ICONINFO, IDC_ARROW,
-    LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SPI_GETWORKAREA, SW_HIDE, SW_SHOW, SetForegroundWindow, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
+    IsIconic, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
     WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR};
 
+use super::config;
+use super::hotkey::{self, HotkeyStatus};
+use super::instance;
 use super::webview::WebViewHost;
 use super::worker::{self, UiCommand, UiEvent, WorkerHandle};
 
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_WORKER: u32 = WM_APP + 2;
+const WM_APP_ACTIVATE: u32 = WM_APP + 3;
 
 const HOTKEY_ID: i32 = 1;
 const TRAY_ID: u32 = 1;
@@ -63,6 +65,8 @@ enum HostAction {
     StartDrag,
     SetView { view: String },
     OpenUrl { url: String },
+    PauseHotkey,
+    ResumeHotkey,
 }
 
 struct AppState {
@@ -72,6 +76,8 @@ struct AppState {
     worker: WorkerHandle,
     events: Arc<Mutex<VecDeque<UiEvent>>>,
     expanded: bool,
+    hotkey: HotkeyStatus,
+    status_prefix: String,
 }
 
 thread_local! {
@@ -79,6 +85,12 @@ thread_local! {
 }
 
 pub fn run() -> Result<(), String> {
+    let names = instance::instance_names(None);
+    let _instance_guard = match instance::acquire_or_activate(&names, WM_APP_ACTIVATE)? {
+        instance::AcquireResult::Primary(guard) => guard,
+        instance::AcquireResult::AlreadyRunning { .. } => return Ok(()),
+    };
+
     // SAFETY: process-wide DPI awareness and STA COM apartment on the UI thread.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -91,6 +103,9 @@ pub fn run() -> Result<(), String> {
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
     }
 
+    let initial_cfg = config::config_path()
+        .map(|p| config::load_config_from(&p))
+        .unwrap_or_default();
     let dark_mode = is_windows_dark_mode();
     let icon = create_canopy_icon()?;
 
@@ -99,7 +114,7 @@ pub fn run() -> Result<(), String> {
         let hinst: HINSTANCE = GetModuleHandleW(None)
             .map_err(|e| format!("GetModuleHandleW: {e}"))?
             .into();
-        let class_name = HSTRING::from("WingsuitTrayWindow");
+        let class_name = HSTRING::from(&names.window_class);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst,
@@ -110,7 +125,7 @@ pub fn run() -> Result<(), String> {
         };
         let _ = RegisterClassW(&wc);
 
-        let title = HSTRING::from("Wingsuit");
+        let title = HSTRING::from(&names.window_title);
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             &class_name,
@@ -128,9 +143,10 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| format!("CreateWindowExW: {e}"))?;
 
         apply_window_chrome(hwnd, dark_mode);
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_SPACE.0 as u32);
         hwnd
     };
+
+    let initial_hotkey = hotkey::register_hwnd_hotkey(hwnd, HOTKEY_ID, &initial_cfg.hotkey);
 
     let events: Arc<Mutex<VecDeque<UiEvent>>> = Arc::new(Mutex::new(VecDeque::new()));
     let events_w = Arc::clone(&events);
@@ -142,8 +158,9 @@ pub fn run() -> Result<(), String> {
             let _ = PostMessageW(Some(HWND(hwnd_bits as *mut _)), WM_APP_WORKER, WPARAM(0), LPARAM(0));
         }
     });
+    worker.shared.set_hotkey_status(initial_hotkey.clone());
 
-    add_tray_icon(hwnd, icon, "Wingsuit — Ready (Ctrl+Alt+Space)")?;
+    add_tray_icon(hwnd, icon, &format_tray_tip("Ready", &initial_hotkey))?;
 
     // Set up WebView2 host and connect inbound JSON commands.
     let worker_msg = worker.clone();
@@ -174,6 +191,8 @@ pub fn run() -> Result<(), String> {
                             .spawn();
                     }
                 }
+                HostAction::PauseHotkey => pause_hotkey(hwnd),
+                HostAction::ResumeHotkey => resume_hotkey(hwnd),
             }
             return;
         }
@@ -190,6 +209,8 @@ pub fn run() -> Result<(), String> {
             worker,
             events,
             expanded: false,
+            hotkey: initial_hotkey,
+            status_prefix: "Ready".into(),
         }));
     });
 
@@ -246,6 +267,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             drain_worker_events();
             LRESULT(0)
         }
+        WM_APP_ACTIVATE => {
+            activate_window(hwnd);
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let id = wparam.0 & 0xffff;
             match id {
@@ -281,8 +306,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     st.worker.shared.cancel_prompts();
                     st.webview.take();
                     remove_tray_icon(st.hwnd);
+                    hotkey::unregister_hwnd_hotkey(st.hwnd, HOTKEY_ID);
                     unsafe {
-                        let _ = UnregisterHotKey(Some(st.hwnd), HOTKEY_ID);
                         let _ = DestroyIcon(st.icon);
                     }
                 }
@@ -305,6 +330,13 @@ fn drain_worker_events() {
     });
     for ev in batch {
         match &ev {
+            UiEvent::ApplyHotkey { preferred } => {
+                let target_hwnd = STATE.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd));
+                if let Some(hwnd) = target_hwnd {
+                    apply_hotkey(hwnd, preferred);
+                }
+                continue;
+            }
             UiEvent::DisclosureNeeded { .. } | UiEvent::ConfirmNeeded { .. } => {
                 let target_hwnd = STATE.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd));
                 if let Some(hwnd) = target_hwnd {
@@ -312,24 +344,89 @@ fn drain_worker_events() {
                 }
             }
             UiEvent::TaskStarted { title, .. } => {
-                update_tray_tooltip(&format!("Wingsuit — Running: {}", truncate(title, 60)));
+                set_status_prefix(&format!("Running: {}", truncate(title, 60)));
             }
             UiEvent::TaskFinished { landed, .. } => {
                 let label = if *landed { "Ready" } else { "Attention needed" };
-                update_tray_tooltip(&format!("Wingsuit — {label}"));
+                set_status_prefix(label);
             }
             _ => {}
         }
-        if let Ok(val) = serde_json::to_value(&ev) {
-            STATE.with(|slot| {
-                if let Some(st) = slot.borrow().as_ref()
-                    && let Some(wv) = &st.webview
-                {
-                    wv.post_json(&val);
-                }
-            });
-        }
+        post_event_to_webview(&ev);
     }
+}
+
+fn post_event_to_webview(ev: &UiEvent) {
+    if let Ok(val) = serde_json::to_value(ev) {
+        STATE.with(|slot| {
+            if let Some(st) = slot.borrow().as_ref()
+                && let Some(wv) = &st.webview
+            {
+                wv.post_json(&val);
+            }
+        });
+    }
+}
+
+fn format_tray_tip(prefix: &str, hk: &HotkeyStatus) -> String {
+    let shortcut = match (&hk.active, hk.paused) {
+        (_, true) => "Shortcut paused",
+        (Some(active), false) => active.as_str(),
+        (None, false) => "No shortcut",
+    };
+    format!("Wingsuit — {prefix} ({shortcut})")
+}
+
+fn set_status_prefix(prefix: &str) {
+    let tip = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.status_prefix = prefix.to_string();
+        Some(format_tray_tip(&st.status_prefix, &st.hotkey))
+    });
+    if let Some(t) = tip {
+        update_tray_tooltip(&t);
+    }
+}
+
+fn apply_hotkey(hwnd: HWND, preferred: &str) {
+    let status = hotkey::register_hwnd_hotkey(hwnd, HOTKEY_ID, preferred);
+    let tip = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.hotkey = status.clone();
+        st.worker.shared.set_hotkey_status(status.clone());
+        Some(format_tray_tip(&st.status_prefix, &st.hotkey))
+    });
+    if let Some(t) = tip {
+        update_tray_tooltip(&t);
+    }
+    post_event_to_webview(&UiEvent::HotkeyStatusUpdated { status });
+}
+
+fn pause_hotkey(hwnd: HWND) {
+    hotkey::unregister_hwnd_hotkey(hwnd, HOTKEY_ID);
+    let updated = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.hotkey.paused = true;
+        st.worker.shared.set_hotkey_status(st.hotkey.clone());
+        Some((st.hotkey.clone(), format_tray_tip(&st.status_prefix, &st.hotkey)))
+    });
+    if let Some((status, tip)) = updated {
+        update_tray_tooltip(&tip);
+        post_event_to_webview(&UiEvent::HotkeyStatusUpdated { status });
+    }
+}
+
+fn resume_hotkey(hwnd: HWND) {
+    let preferred = STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|st| st.hotkey.preferred.clone())
+            .unwrap_or_else(|| hotkey::DEFAULT_HOTKEY.to_string())
+    });
+    apply_hotkey(hwnd, &preferred);
 }
 
 fn send_ui_nav(view: &str) {
@@ -392,7 +489,21 @@ fn show_window(hwnd: HWND) {
     }
 }
 
+fn activate_window(hwnd: HWND) {
+    // SAFETY: restores a minimized popup if iconic before bringing it to the foreground.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+    }
+    show_window(hwnd);
+}
+
 fn hide_window(hwnd: HWND) {
+    let was_paused = STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.hotkey.paused));
+    if was_paused {
+        resume_hotkey(hwnd);
+    }
     // SAFETY: hides popup without closing or interrupting background worker.
     unsafe {
         let _ = ShowWindow(hwnd, SW_HIDE);

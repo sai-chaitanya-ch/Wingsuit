@@ -6,8 +6,14 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use wingsuit_client_core::consent;
 
+use super::hotkey::{self, DEFAULT_HOTKEY};
+
 const MAX_HISTORY: usize = 100;
 pub const DEFAULT_OPENAI_COMPATIBLE_BASE_URL: &str = "http://localhost:8000/v1";
+
+fn default_hotkey() -> String {
+    DEFAULT_HOTKEY.to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
@@ -17,6 +23,8 @@ pub struct AppConfig {
     pub drive_allowed: bool,
     #[serde(default)]
     pub openai_compatible_base_url: String,
+    #[serde(default = "default_hotkey")]
+    pub hotkey: String,
 }
 
 impl Default for AppConfig {
@@ -27,6 +35,7 @@ impl Default for AppConfig {
             stt: "openai:gpt-4o-mini-transcribe".into(),
             drive_allowed: false,
             openai_compatible_base_url: String::new(),
+            hotkey: default_hotkey(),
         }
     }
 }
@@ -201,15 +210,88 @@ pub fn load_config_from(path: &Path) -> AppConfig {
             if let Some(s) = parse_toml_string(val) {
                 cfg.openai_compatible_base_url = s;
             }
+        } else if section == "windows" && key == "hotkey" {
+            if let Some(s) = parse_toml_string(val) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    cfg.hotkey = hotkey::normalize_hotkey(trimmed).unwrap_or_else(|_| trimmed.to_string());
+                }
+            }
         }
     }
     cfg
 }
 
-/// Update `provider`, `decider`, `stt`, `drive_allowed`, and `[base_urls].openai-compatible`
-/// in `config.toml` without clobbering user comments or other `[section]` tables.
+fn upsert_section_key(
+    tail_lines: Vec<String>,
+    target_section: &str,
+    target_key: &str,
+    new_value: Option<&str>,
+) -> Vec<String> {
+    let mut updated: Vec<String> = Vec::new();
+    let mut current_sec = String::new();
+    let mut saw_section = false;
+    let mut wrote_key = false;
+
+    for line in &tail_lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if current_sec == target_section
+                && !wrote_key
+                && let Some(val) = new_value
+            {
+                updated.push(format!("{target_key} = {}", format_toml_string(val)));
+                wrote_key = true;
+            }
+            current_sec = trimmed[1..trimmed.len() - 1].trim().to_string();
+            if current_sec == target_section {
+                saw_section = true;
+            }
+            updated.push(line.clone());
+            continue;
+        }
+        if current_sec == target_section
+            && !trimmed.starts_with('#')
+            && let Some((k, _)) = trimmed.split_once('=')
+            && k.trim() == target_key
+        {
+            if let Some(val) = new_value
+                && !wrote_key
+            {
+                updated.push(format!("{target_key} = {}", format_toml_string(val)));
+                wrote_key = true;
+            }
+            continue;
+        }
+        updated.push(line.clone());
+    }
+
+    if current_sec == target_section
+        && !wrote_key
+        && let Some(val) = new_value
+    {
+        updated.push(format!("{target_key} = {}", format_toml_string(val)));
+    }
+    if !saw_section && let Some(val) = new_value {
+        if !updated.is_empty() && !updated.last().is_some_and(|l| l.trim().is_empty()) {
+            updated.push(String::new());
+        }
+        updated.push(format!("[{target_section}]"));
+        updated.push(format!("{target_key} = {}", format_toml_string(val)));
+    }
+
+    updated
+}
+
+/// Update `provider`, `decider`, `stt`, `drive_allowed`, `[base_urls].openai-compatible`,
+/// and `[windows].hotkey` in `config.toml` without clobbering user comments or other `[section]` tables.
 pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let normalized_base_url = validate_base_url(&cfg.openai_compatible_base_url)?;
+    let normalized_hotkey = if cfg.hotkey.trim().is_empty() {
+        DEFAULT_HOTKEY.to_string()
+    } else {
+        hotkey::normalize_hotkey(&cfg.hotkey)?
+    };
     if let Some(parent) = path.parent() {
         consent::create_private_dir(parent).map_err(|e| format!("cannot create config folder: {e}"))?;
     }
@@ -236,59 +318,10 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         }
     }
 
-    let mut updated_tail: Vec<String> = Vec::new();
-    let mut current_sec = String::new();
-    let mut saw_base_urls = false;
-    let mut wrote_compat = false;
-    for line in &tail_lines {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            if current_sec == "base_urls" && !wrote_compat && !normalized_base_url.is_empty() {
-                updated_tail.push(format!(
-                    "openai-compatible = {}",
-                    format_toml_string(&normalized_base_url)
-                ));
-                wrote_compat = true;
-            }
-            current_sec = trimmed[1..trimmed.len() - 1].trim().to_string();
-            if current_sec == "base_urls" {
-                saw_base_urls = true;
-            }
-            updated_tail.push(line.clone());
-            continue;
-        }
-        if current_sec == "base_urls"
-            && !trimmed.starts_with('#')
-            && let Some((k, _)) = trimmed.split_once('=')
-            && k.trim() == "openai-compatible"
-        {
-            if !normalized_base_url.is_empty() && !wrote_compat {
-                updated_tail.push(format!(
-                    "openai-compatible = {}",
-                    format_toml_string(&normalized_base_url)
-                ));
-                wrote_compat = true;
-            }
-            continue;
-        }
-        updated_tail.push(line.clone());
-    }
-    if current_sec == "base_urls" && !wrote_compat && !normalized_base_url.is_empty() {
-        updated_tail.push(format!(
-            "openai-compatible = {}",
-            format_toml_string(&normalized_base_url)
-        ));
-    }
-    if !saw_base_urls && !normalized_base_url.is_empty() {
-        if !updated_tail.is_empty() && !updated_tail.last().is_some_and(|l| l.trim().is_empty()) {
-            updated_tail.push(String::new());
-        }
-        updated_tail.push("[base_urls]".into());
-        updated_tail.push(format!(
-            "openai-compatible = {}",
-            format_toml_string(&normalized_base_url)
-        ));
-    }
+    let compat_opt = (!normalized_base_url.is_empty()).then_some(normalized_base_url.as_str());
+    let updated_tail = upsert_section_key(tail_lines, "base_urls", "openai-compatible", compat_opt);
+    let hotkey_opt = (normalized_hotkey != DEFAULT_HOTKEY).then_some(normalized_hotkey.as_str());
+    let updated_tail = upsert_section_key(updated_tail, "windows", "hotkey", hotkey_opt);
 
     let mut out = Vec::new();
     out.push(format!("provider = {}", format_toml_string(&cfg.provider)));
@@ -475,6 +508,36 @@ mod tests {
         let items = load_history_from(&path);
         assert_eq!(items.len(), MAX_HISTORY);
         assert_eq!(items[0].id, format!("t-{}", MAX_HISTORY + 4));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn hotkey_round_trip_and_default_reset() {
+        let dir = std::env::temp_dir().join(format!("wingsuit-hk-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut cfg = load_config_from(&path);
+        assert_eq!(cfg.hotkey, DEFAULT_HOTKEY);
+
+        cfg.hotkey = "ctrl + shift + space".into();
+        save_config_to(&path, &cfg).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("[windows]"), "{saved}");
+        assert!(saved.contains("hotkey = \"Ctrl+Shift+Space\""), "{saved}");
+
+        let reloaded = load_config_from(&path);
+        assert_eq!(reloaded.hotkey, "Ctrl+Shift+Space");
+
+        cfg.hotkey = DEFAULT_HOTKEY.into();
+        save_config_to(&path, &cfg).unwrap();
+        let reset = load_config_from(&path);
+        assert_eq!(reset.hotkey, DEFAULT_HOTKEY);
+
+        cfg.hotkey = "Space".into();
+        assert!(save_config_to(&path, &cfg).is_err());
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -177,6 +177,9 @@ impl WebViewHost {
 }
 
 fn webview_data_dir() -> Result<PathBuf, String> {
+    if let Some(custom) = std::env::var_os("WINGSUIT_WEBVIEW_DATA_DIR").filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(custom));
+    }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(local).join("Wingsuit").join("WebView2"));
     }
