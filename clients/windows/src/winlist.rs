@@ -178,6 +178,13 @@ pub fn first_window(candidates: &[isize], fallback: isize) -> isize {
     candidates.iter().copied().find(|h| *h != 0).unwrap_or(fallback)
 }
 
+/// For Background keyboard/character input, accept only an explicit focus or
+/// caret window belonging to the target; never blindly fall back to an outer
+/// top-level frame window when the app is unfocused.
+pub fn background_focus_target(focus: isize, caret: isize) -> Option<isize> {
+    [focus, caret].into_iter().find(|h| *h != 0)
+}
+
 /// `--private NAME`: the executable's file stem, case-insensitive
 /// (`notepad`, `Notepad.exe` and a full path all match notepad.exe).
 pub fn exe_matches(image_path: &str, name: &str) -> bool {
@@ -634,6 +641,13 @@ mod tests {
         );
         assert_eq!(first_window(&[0, 0, 9], 1), 9);
         assert_eq!(first_window(&[0, 0, 0], 1), 1, "the topmost window last");
+    }
+
+    #[test]
+    fn background_focus_target_requires_focus_or_caret() {
+        assert_eq!(background_focus_target(7, 8), Some(7));
+        assert_eq!(background_focus_target(0, 8), Some(8));
+        assert_eq!(background_focus_target(0, 0), None);
     }
 
     #[test]

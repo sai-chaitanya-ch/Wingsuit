@@ -6,574 +6,794 @@
 <title>Wingsuit</title>
 <style>
   :root {
+    color-scheme: dark;
     --canopy: #FF6233;
-    --canopy-hi: #FF8F61;
-    --canopy-deep: #E34A1C;
-    --canopy-soft: rgba(255, 98, 51, 0.13);
-    --sky: #5E9BFF;
-    --hold: #F2A600;
-    --cutaway: #E3365A;
-    --landed: #1FA971;
-    --ink: #15171C;
-    --ink2: #5A606C;
-    --ink3: #8C919C;
-    --hairline: rgba(21, 23, 28, 0.10);
-    --hairline-strong: rgba(21, 23, 28, 0.18);
-    --surface: #FFFFFF;
-    --surface-sunken: #F2F3F5;
-    --card: #FFFFFF;
-    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-    --mono: "Cascadia Mono", "Consolas", monospace;
-    --radius-card: 10px;
-    --radius-field: 8px;
-    --radius-btn: 7px;
+    --canopy-hover: #FF784F;
+    --canopy-soft: rgba(255, 98, 51, 0.14);
+    --bg: #14161A;
+    --surface: #1B1E24;
+    --surface-2: #232730;
+    --surface-3: #2C313C;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #F4F5F7;
+    --text-2: #A6AEBB;
+    --text-3: #6F7785;
+    --ok: #30D158;
+    --ok-soft: rgba(48, 209, 88, 0.16);
+    --warn: #FF9F0A;
+    --warn-soft: rgba(255, 159, 10, 0.16);
+    --danger: #FF453A;
+    --danger-soft: rgba(255, 69, 58, 0.18);
+    --radius-pill: 18px;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --ui: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   }
 
-  @media (prefers-color-scheme: dark) {
+  @media (prefers-color-scheme: light) {
     :root {
-      --canopy: #FF7246;
-      --canopy-hi: #FF9C73;
-      --canopy-deep: #F0582B;
-      --canopy-soft: rgba(255, 114, 70, 0.16);
-      --sky: #7EAFFF;
-      --hold: #FFBB2E;
-      --cutaway: #FF5577;
-      --landed: #38C98B;
-      --ink: #F3F4F7;
-      --ink2: #A4A9B5;
-      --ink3: #6D7380;
-      --hairline: rgba(255, 255, 255, 0.09);
-      --hairline-strong: rgba(255, 255, 255, 0.18);
-      --surface: #1D1F26;
-      --surface-sunken: #15171C;
-      --card: #23262F;
+      color-scheme: light;
+      --bg: #F6F7F9;
+      --surface: #FFFFFF;
+      --surface-2: #EFF1F5;
+      --surface-3: #E3E6EE;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #111418;
+      --text-2: #4A5362;
+      --text-3: #798292;
+      --canopy-soft: rgba(255, 98, 51, 0.12);
+      --ok-soft: rgba(22, 163, 74, 0.12);
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger-soft: rgba(220, 38, 38, 0.12);
     }
   }
 
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    margin: 0;
-    padding: 0;
+    width: 100%;
     height: 100%;
-    background: var(--surface);
-    color: var(--ink);
-    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--ui);
     font-size: 13px;
-    line-height: 1.45;
+    line-height: 1.4;
     overflow: hidden;
-    user-select: none;
+    -webkit-font-smoothing: antialiased;
   }
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+  }
+  button { cursor: pointer; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  [hidden] { display: none !important; }
 
-  .shell {
+  #app {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    border: 1px solid var(--hairline);
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
   }
 
-  /* Header / Drag Strip */
-  .header {
+  /* Compact Floating Pill Bar */
+  .pill-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--hairline);
+    gap: 8px;
+    min-height: 54px;
+    padding: 7px 10px;
     background: var(--surface);
-    cursor: grab;
-  }
-  .header:active { cursor: grabbing; }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-  }
-  .logo {
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, var(--canopy-hi), var(--canopy), var(--canopy-deep));
-    display: grid;
-    place-items: center;
-    box-shadow: 0 2px 6px rgba(255, 98, 51, 0.28);
+    border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
-  .logo svg { width: 14px; height: 14px; fill: #fff; }
-  .title-col { display: flex; flex-direction: column; }
-  .title-row { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
-  .status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--ink2);
+  .pill-bar.solo {
+    border-bottom: 0;
+    height: 100%;
   }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
-  .dot.connected { background: var(--landed); }
-  .dot.connecting, .dot.running { background: var(--hold); }
-  .dot.unreachable { background: var(--cutaway); }
 
-  .hdr-actions { display: flex; align-items: center; gap: 4px; cursor: default; }
-  .icon-btn {
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--ink2);
-    border-radius: var(--radius-btn);
-    padding: 5px 8px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    transition: background 0.14s, color 0.14s, border-color 0.14s;
-  }
-  .icon-btn:hover { background: var(--surface-sunken); color: var(--ink); }
-  .icon-btn.active { background: var(--canopy-soft); color: var(--canopy); border-color: rgba(255,98,51,0.25); }
-  .icon-btn.danger:hover { color: var(--cutaway); background: rgba(227,54,90,0.12); }
-
-  /* Body */
-  .main {
-    flex: 1;
-    overflow-y: auto;
-    padding: 12px 14px;
+  .brand-orb {
     display: flex;
-    flex-direction: column;
-    gap: 11px;
-    background: var(--surface);
+    align-items: center;
+    gap: 7px;
+    padding: 4px 8px 4px 5px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    cursor: grab;
+    user-select: none;
+    flex-shrink: 0;
   }
-  .view { display: none; flex-direction: column; gap: 11px; height: 100%; }
-  .view.active { display: flex; }
-
-  .banner {
-    background: var(--surface-sunken);
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-card);
-    padding: 9px 11px;
+  .brand-orb:active { cursor: grabbing; }
+  .canopy-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    background: linear-gradient(145deg, #FF8A65, var(--canopy));
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 700;
     font-size: 12px;
-    color: var(--ink2);
+    position: relative;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 2px var(--surface-2);
+  }
+  .status-dot.connecting, .status-dot.running { background: var(--canopy); animation: pulse 1.2s infinite; }
+  .status-dot.recording { background: var(--danger); animation: pulse 0.8s infinite; }
+  .status-dot.unreachable, .status-dot.attention { background: var(--warn); }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+
+  .pill-input-wrap {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 4px 8px;
+    transition: border-color 0.15s;
+  }
+  .pill-input-wrap:focus-within { border-color: var(--canopy); }
+  .pill-input-wrap.recording { border-color: var(--danger); background: var(--danger-soft); }
+
+  #task-input {
+    flex: 1 1 60px;
+    min-width: 50px;
+    resize: none;
+    outline: none;
+    max-height: 74px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    line-height: 1.35;
+    padding: 3px 0;
+    color: var(--text);
+  }
+  #task-input::-webkit-scrollbar { display: none; }
+  #task-input::placeholder { color: var(--text-3); }
+
+  #wave {
+    width: 60px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+
+  .rec-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--danger);
+    white-space: nowrap;
+  }
+  .rec-chip i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--danger);
+    display: inline-block;
+  }
+
+  .pill-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .icon-btn:hover { background: var(--surface-3); color: var(--text); }
+  .icon-btn.active { background: var(--canopy-soft); color: var(--canopy); border-color: rgba(255, 98, 51, 0.35); }
+  .icon-btn.mic-live { background: var(--danger); color: #fff; border-color: transparent; }
+  .icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 9px;
+    font-weight: 600;
+    font-size: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-3); }
+  .btn.primary { background: var(--canopy); border-color: transparent; color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: var(--canopy-hover); }
+  .btn.stop { background: var(--danger); border-color: transparent; color: #fff; }
+  .btn.sm { height: 25px; padding: 0 8px; font-size: 11.5px; border-radius: 7px; }
+
+  /* Mode & Scope Sub-strip */
+  .sub-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-  .banner.warn { border-color: rgba(242, 166, 0, 0.35); background: rgba(242, 166, 0, 0.08); color: var(--ink); }
-  .banner.error { border-color: rgba(227, 54, 90, 0.4); background: rgba(227, 54, 90, 0.10); color: var(--ink); }
-
-  .scope-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
     flex-wrap: wrap;
   }
   .seg {
     display: inline-flex;
-    background: var(--surface-sunken);
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-btn);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
     padding: 2px;
     gap: 2px;
   }
   .seg button {
-    border: none;
-    background: transparent;
-    color: var(--ink2);
-    font-family: var(--font);
+    padding: 3px 9px;
+    border-radius: 7px;
     font-size: 11.5px;
     font-weight: 500;
-    padding: 4px 9px;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    color: var(--text-2);
   }
   .seg button.selected {
-    background: var(--card);
-    color: var(--ink);
-    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-    font-weight: 600;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.18);
   }
-  .seg.modes { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
-  .seg.modes button { padding: 6px 4px; text-align: center; }
-  .seg.modes button.drive.selected { color: var(--canopy); }
+  .seg button.drive.selected { background: var(--canopy); color: #fff; }
 
-  select, input[type="text"], input[type="password"], textarea {
-    font-family: var(--font);
-    font-size: 12.5px;
-    color: var(--ink);
-    background: var(--surface-sunken);
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--radius-field);
-    padding: 7px 10px;
-    outline: none;
-    transition: border-color 0.15s;
+  .chip-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-2);
   }
-  select:focus, input:focus, textarea:focus { border-color: var(--canopy); }
+  .chip-toggle.on { color: var(--canopy); border-color: rgba(255,98,51,0.4); background: var(--canopy-soft); }
 
-  .composer {
+  /* Drawer & Views */
+  .drawer {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
-  textarea#task-input {
-    width: 100%;
-    min-height: 74px;
-    max-height: 130px;
-    resize: vertical;
-    font-size: 13px;
-    line-height: 1.4;
-    user-select: text;
-  }
-  .composer-bar {
+  .view { display: none; flex-direction: column; gap: 10px; }
+  .view.active { display: flex; }
+
+  .banner {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-  .hint { font-size: 11px; color: var(--ink3); }
-
-  .btn {
-    border: 1px solid var(--hairline-strong);
-    background: var(--card);
-    color: var(--ink);
-    border-radius: var(--radius-btn);
-    padding: 6px 12px;
-    font-family: var(--font);
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-soft);
+    border: 1px solid rgba(255, 159, 10, 0.35);
     font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: opacity 0.12s, background 0.12s;
   }
-  .btn:hover { background: var(--surface-sunken); }
-  .btn:disabled { opacity: 0.48; cursor: not-allowed; }
-  .btn.primary {
-    border-color: transparent;
-    background: linear-gradient(180deg, var(--canopy), var(--canopy-deep));
-    color: #fff;
-  }
-  .btn.primary:hover { opacity: 0.93; background: linear-gradient(180deg, var(--canopy), var(--canopy-deep)); }
-  .btn.stop {
-    border-color: rgba(227, 54, 90, 0.35);
-    background: rgba(227, 54, 90, 0.12);
-    color: var(--cutaway);
-  }
+  .banner.error { background: var(--danger-soft); border-color: rgba(255, 69, 58, 0.4); }
+  .banner.ok { background: var(--ok-soft); border-color: rgba(48, 209, 88, 0.35); }
 
   .card {
-    background: var(--surface-sunken);
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-card);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
     padding: 11px 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
-  .card-title {
+  .card-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--ink2);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-  }
-  .say-bubble {
-    background: var(--card);
-    border: 1px solid var(--hairline);
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 12.5px;
-    color: var(--ink);
-    user-select: text;
-  }
-  .steps { display: flex; flex-direction: column; gap: 5px; max-height: 170px; overflow-y: auto; }
-  .step-row {
-    display: flex;
-    align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    font-size: 12px;
-    padding: 5px 7px;
-    background: var(--card);
-    border: 1px solid var(--hairline);
-    border-radius: 6px;
-  }
-  .step-cmd { font-family: var(--mono); font-size: 11px; color: var(--ink); word-break: break-word; user-select: text; }
-  .badge {
-    font-size: 10.5px;
     font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 99px;
-    flex-shrink: 0;
+    font-size: 12.5px;
   }
-  .badge.done { background: rgba(31, 169, 113, 0.14); color: var(--landed); }
-  .badge.running { background: rgba(242, 166, 0, 0.16); color: var(--hold); }
-  .badge.failed { background: rgba(227, 54, 90, 0.14); color: var(--cutaway); }
+  .hint { color: var(--text-2); font-size: 11.5px; }
+  .say-bubble {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border-left: 3px solid var(--canopy);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 
-  /* Settings & History layout */
-  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .field { display: flex; flex-direction: column; gap: 4px; }
-  .field label { font-size: 11.5px; font-weight: 600; color: var(--ink2); }
-  .split-history { display: grid; grid-template-columns: 230px 1fr; gap: 12px; flex: 1; min-height: 0; }
-  .hist-list {
-    border-right: 1px solid var(--hairline);
-    padding-right: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    overflow-y: auto;
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--text-2);
   }
-  .hist-item {
-    text-align: left;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--ink);
-    border-radius: 7px;
-    padding: 7px 9px;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .hist-item:hover { background: var(--surface-sunken); }
-  .hist-item.selected { background: var(--canopy-soft); border-color: rgba(255,98,51,0.3); }
-  .hist-detail { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+  .badge.done { background: var(--ok-soft); color: var(--ok); }
+  .badge.running { background: var(--canopy-soft); color: var(--canopy); }
+  .badge.failed { background: var(--danger-soft); color: var(--danger); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
 
-  /* Footer */
-  .footer {
-    border-top: 1px solid var(--hairline);
-    padding: 8px 14px;
+  .step-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 11px;
-    color: var(--ink3);
-    background: var(--surface);
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: 12px;
   }
-  .mono { font-family: var(--mono); }
+  .step-row .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Settings Layout */
+  .settings-tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }
+  .settings-tabs button {
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .settings-tabs button.active { background: var(--canopy-soft); color: var(--canopy); }
+
+  .provider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 6px;
+  }
+  .provider-card {
+    text-align: left;
+    padding: 8px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .provider-card:hover { border-color: var(--border-strong); }
+  .provider-card.selected { border-color: var(--canopy); background: var(--canopy-soft); }
+  .provider-card .ptitle { font-weight: 600; font-size: 12px; }
+  .provider-card .pmeta { font-size: 10.5px; color: var(--text-2); }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; font-weight: 600; color: var(--text-2); }
+  input[type="text"], input[type="password"], select {
+    height: 31px;
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    outline: none;
+    width: 100%;
+    font-size: 12px;
+  }
+  input:focus, select:focus { border-color: var(--canopy); }
+
+  .caps-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+  .hist-item {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
 
   /* Modals */
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(14, 18, 34, 0.56);
+    background: rgba(0, 0, 0, 0.58);
     display: none;
     align-items: center;
     justify-content: center;
-    padding: 18px;
+    padding: 14px;
     z-index: 50;
   }
   .modal-backdrop.open { display: flex; }
   .modal {
     width: 100%;
-    max-width: 390px;
-    background: var(--card);
-    border: 1px solid var(--hairline-strong);
-    border-radius: 12px;
-    padding: 16px;
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    max-width: 440px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 15px;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
   }
-  .modal h3 { margin: 0; font-size: 14.5px; }
-  .modal p { margin: 0; font-size: 12.5px; color: var(--ink2); white-space: pre-wrap; user-select: text; }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .modal h3 { font-size: 14px; font-weight: 700; }
+  .countdown-bar {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .countdown-bar > i {
+    display: block;
+    height: 100%;
+    width: 100%;
+    background: var(--canopy);
+    transition: width 0.25s linear;
+  }
+
+  .footer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 11px;
+    color: var(--text-3);
+    flex-shrink: 0;
+  }
 </style>
 </head>
 <body>
-<div class="shell">
-  <div class="header" id="drag-strip">
-    <div class="brand">
-      <div class="logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M12 4L3 10.5l3.2 2.2L12 9.4l5.8 3.3L21 10.5 12 4zm0 7.6L8.2 14l2.3 5.8h3L15.8 14 12 11.6z"/></svg>
-      </div>
-      <div class="title-col">
-        <div class="title-row"><span>Wingsuit</span></div>
-        <div class="status-pill"><span class="dot" id="brain-dot"></span><span id="status-text">Connecting...</span></div>
-      </div>
+<div id="app">
+  <!-- COMPACT VOICE-FIRST FLOATING PILL BAR -->
+  <header class="pill-bar solo" id="pill-bar">
+    <div class="brand-orb" id="drag-orb" title="Drag to move Wingsuit">
+      <div class="canopy-mark">W</div>
+      <span class="status-dot connecting" id="brain-dot"></span>
+      <span id="status-text" style="font-size:11.5px; font-weight:600;">Starting...</span>
     </div>
-    <div class="hdr-actions" id="hdr-buttons">
-      <button class="icon-btn active" id="nav-home" title="Launcher">Home</button>
-      <button class="icon-btn" id="nav-history" title="Task History">History</button>
-      <button class="icon-btn" id="nav-settings" title="Settings &amp; API Keys">Settings</button>
-      <button class="icon-btn" id="btn-minimize" title="Minimize to tray">&#8212;</button>
+
+    <div class="pill-input-wrap" id="composer-wrap">
+      <textarea id="task-input" rows="1" placeholder="Speak or type what Wingsuit should do..."></textarea>
+      <canvas id="wave" hidden></canvas>
+      <span class="rec-chip" id="rec-badge" hidden><i></i><span id="rec-time">0:00</span></span>
+    </div>
+
+    <div class="pill-actions">
+      <button class="icon-btn" id="btn-mic" title="Hold to speak or click to toggle voice">&#127908;</button>
+      <button class="btn primary" id="btn-run" title="Run task (Enter)">Run</button>
+      <button class="btn stop" id="btn-stop" hidden title="Stop immediately (Esc twice)">Stop</button>
+      <button class="icon-btn" id="btn-expand-home" title="Toggle options &amp; live drawer">&#9662;</button>
+      <button class="icon-btn" id="nav-history" title="Task History">&#128339;</button>
+      <button class="icon-btn" id="nav-settings" title="Settings">&#9881;</button>
+      <button class="icon-btn" id="btn-hide" title="Hide to tray">&#8212;</button>
       <button class="icon-btn danger" id="btn-quit" title="Quit Wingsuit">&#10005;</button>
     </div>
-  </div>
+  </header>
 
-  <div class="main">
-    <!-- LAUNCHER VIEW -->
-    <div class="view active" id="view-home">
-      <div class="banner error" id="toast-box" style="display:none;">
-        <span id="toast-text"></span>
-        <button class="btn" id="toast-dismiss" style="padding:2px 8px;">OK</button>
-      </div>
-
-      <div class="banner" id="key-warning" style="display:none;">
-        <span>No API key or local server active. Open <strong>Settings</strong> to add a key, or select <span class="mono">fake:demo</span>.</span>
-        <button class="btn" id="open-settings-quick" style="padding:3px 9px;">Settings</button>
-      </div>
-
-      <div class="scope-row">
-        <div class="seg" role="group" aria-label="Capture Scope">
-          <button id="scope-screen" class="selected">Whole screen</button>
-          <button id="scope-private">Private app</button>
-        </div>
-        <div id="private-picker" style="display:none; flex:1; min-width:150px; gap:4px; align-items:center;">
-          <select id="app-select" style="flex:1;"><option value="">Pick an app...</option></select>
-          <button class="btn" id="btn-refresh-apps" title="Refresh windows" style="padding:6px 8px;">&#8635;</button>
-        </div>
-      </div>
-
-      <div class="seg modes" role="group" aria-label="Execution Mode">
+  <!-- MODE + TARGET + VOICE OPTIONS SUB-STRIP (visible when drawer expanded) -->
+  <div class="sub-strip" id="sub-strip" hidden>
+    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+      <div class="seg" role="group" aria-label="Execution Mode">
         <button data-mode="dry-run" class="selected">Dry-run</button>
         <button data-mode="guide">Guide</button>
         <button data-mode="background">Background</button>
         <button data-mode="drive" class="drive">Drive</button>
       </div>
-      <div class="hint" id="mode-desc">Dry-run plans every action safely without clicking or typing.</div>
-
-      <div class="composer">
-        <textarea id="task-input" placeholder="What should Wingsuit help you with? (Press Enter to run, Shift+Enter for newline)"></textarea>
-        <div class="composer-bar">
-          <span class="hint">Esc twice stops immediately</span>
-          <div style="display:flex; gap:6px;">
-            <button class="btn stop" id="btn-stop" style="display:none;">Stop (Esc x2)</button>
-            <button class="btn primary" id="btn-run">Run Task</button>
-          </div>
-        </div>
+      <div class="seg" role="group" aria-label="Capture Scope">
+        <button id="scope-screen" class="selected">Whole screen</button>
+        <button id="scope-private">Private app</button>
       </div>
+      <div id="private-picker" style="display:none; gap:4px; align-items:center;">
+        <select id="app-select" style="width:140px; height:26px;"><option value="">Pick an app...</option></select>
+        <button class="btn sm" id="btn-refresh-apps" title="Refresh running apps">&#8635;</button>
+      </div>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px;">
+      <button class="chip-toggle" id="chip-voice-autorun" title="Edit transcript in pill before running, or run automatically after speaking">
+        <span id="chip-voice-autorun-label">Voice: Edit first</span>
+      </button>
+      <button class="chip-toggle" id="chip-speech-out" title="Speak replies aloud when supported">
+        <span id="chip-speech-out-label">Speech Out: Off</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- EXPANDABLE DRAWER CONTENT -->
+  <main class="drawer" id="drawer" hidden>
+    <div class="banner error" id="toast-box" style="display:none;">
+      <span id="toast-text"></span>
+      <button class="btn sm" id="toast-dismiss">OK</button>
+    </div>
+
+    <div class="banner" id="key-warning" style="display:none;">
+      <span>No API key or local server active. Open <strong>Settings</strong> to connect a provider or select <span class="mono">fake:demo</span>.</span>
+      <button class="btn sm" id="open-settings-quick">Settings</button>
+    </div>
+
+    <!-- HOME / LIVE EXECUTION VIEW -->
+    <section class="view active" id="view-home">
+      <div class="hint" id="mode-desc">Dry-run plans actions safely without clicking or typing.</div>
 
       <div class="card" id="live-card" style="display:none;">
-        <div class="card-title">
+        <div class="card-head">
           <span id="live-title">Active Task</span>
           <span class="badge running" id="live-badge">Running</span>
         </div>
         <div class="say-bubble" id="live-say" style="display:none;"></div>
-        <div class="steps" id="live-steps"></div>
-        <div class="hint mono" id="live-log" style="max-height:54px; overflow-y:auto;"></div>
+        <div id="live-steps" style="display:flex; flex-direction:column; gap:4px;"></div>
+        <div class="hint mono" id="live-log" style="max-height:76px; overflow-y:auto; white-space:pre-wrap;"></div>
       </div>
 
       <div class="card" id="recent-card" style="display:none;">
-        <div class="card-title">
-          <span>Recent</span>
-          <button class="icon-btn" id="btn-see-all-history" style="padding:1px 6px;">All</button>
+        <div class="card-head">
+          <span>Recent Tasks</span>
+          <button class="btn sm" id="btn-see-all-history">All History</button>
         </div>
-        <div id="recent-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+        <div id="recent-list" style="display:flex; flex-direction:column; gap:5px;"></div>
       </div>
-    </div>
+    </section>
 
-    <!-- SETTINGS VIEW -->
-    <div class="view" id="view-settings">
+    <!-- GUIDED SETTINGS VIEW -->
+    <section class="view" id="view-settings">
+      <div class="row-between">
+        <div class="settings-tabs">
+          <button class="active" data-stab="providers">AI Providers</button>
+          <button data-stab="voice">Voice &amp; Shortcuts</button>
+          <button data-stab="safety">Safety &amp; Keys</button>
+        </div>
+        <button class="btn sm" id="btn-back-home">Collapse</button>
+      </div>
+
       <div class="banner" id="settings-msg" style="display:none;"></div>
-      <div class="card">
-        <div class="card-title"><span>Model &amp; Safety</span></div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="cfg-provider">Model Provider (`vendor:model`)</label>
-            <input type="text" id="cfg-provider" list="provider-presets" />
-            <datalist id="provider-presets">
-              <option value="openrouter:anthropic/claude-haiku-5.5"></option>
-              <option value="openai:gpt-5"></option>
-              <option value="anthropic:claude-sonnet-4-5"></option>
-              <option value="gemini:gemini-2.5-flash"></option>
-              <option value="openai-compatible:claude-opus"></option>
-              <option value="openai-compatible:gemini-3.1-flash-lite"></option>
-              <option value="ollama:qwen3-vl:8b"></option>
-              <option value="fake:demo"></option>
-            </datalist>
+
+      <!-- TAB: PROVIDERS -->
+      <div id="stab-providers" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="card">
+          <div class="card-head">
+            <span>Select Provider</span>
+            <span class="hint" id="selected-provider-key-badge">Not configured</span>
           </div>
-          <div class="field">
-            <label for="cfg-decider">Safety Checker (`decider`)</label>
-            <input type="text" id="cfg-decider" list="decider-presets" />
-            <datalist id="decider-presets">
-              <option value="local"></option>
-              <option value="openai:gpt-6-luna"></option>
-            </datalist>
+          <div class="provider-grid" id="provider-cards"></div>
+          <div class="caps-row" id="provider-caps"></div>
+          <div class="hint" id="provider-note"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span>Connection, Endpoint &amp; Model Discovery</span>
+            <button class="btn sm primary" id="btn-test-provider">Test &amp; Discover</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfg-provider">Planner (<span class="mono">vendor:model</span>)</label>
+              <input type="text" id="cfg-provider" />
+            </div>
+            <div class="field">
+              <label for="selected-provider-url">Endpoint Base URL (optional for local/custom)</label>
+              <input type="text" id="selected-provider-url" placeholder="e.g. http://localhost:20128/v1" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="quick-key-val">Save Key for <span class="mono" id="quick-key-label">OPENROUTER_API_KEY</span></label>
+              <div style="display:flex; gap:5px;">
+                <input type="password" id="quick-key-val" placeholder="Paste key (stored in Credential Manager)" />
+                <button class="btn sm" id="btn-quick-save-key">Save Key</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="discovered-models">Discovered Models (<span id="discovered-count">0</span>)</label>
+              <div style="display:flex; gap:5px;">
+                <input type="text" id="model-filter" placeholder="Filter..." style="width:95px;" />
+                <select id="discovered-models"><option value="">Run Test &amp; Discover...</option></select>
+              </div>
+            </div>
+          </div>
+          <label style="display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--text-2);">
+            <input type="checkbox" id="chk-test-vision" checked />
+            Run 2-color vision capability probe on selected model
+          </label>
+          <div class="hint" id="test-provider-msg"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span>Independent Verification &amp; Speech Pipeline</span></div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfg-decider">Safety Verification (<span class="mono">decider</span>)</label>
+              <input type="text" id="cfg-decider" list="decider-presets" />
+              <datalist id="decider-presets">
+                <option value="local"></option>
+                <option value="openai:gpt-6-luna"></option>
+                <option value="gemini:gemini-decision-2"></option>
+                <option value="structured:openrouter:google/gemini-2.5-flash"></option>
+                <option value="structured:openai-compatible:claude-opus"></option>
+              </datalist>
+            </div>
+            <div class="field">
+              <label for="cfg-stt">Speech-to-Text (<span class="mono">stt</span>)</label>
+              <input type="text" id="cfg-stt" list="stt-presets" />
+              <datalist id="stt-presets">
+                <option value="openai:gpt-4o-mini-transcribe"></option>
+                <option value="whisper-local:whisper-1"></option>
+                <option value="whisper:small"></option>
+                <option value="parakeet:v3"></option>
+                <option value="gemini:gemini-2.5-flash"></option>
+                <option value="deepseek:asr"></option>
+                <option value="openai-compatible:whisper-1"></option>
+                <option value="off"></option>
+              </datalist>
+            </div>
+          </div>
+          <div class="row-between">
+            <span class="hint">Keys remain strictly in Windows Credential Manager; brain restarts cleanly on save.</span>
+            <button class="btn primary" id="btn-save-settings">Save &amp; Apply</button>
           </div>
         </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="cfg-stt">Speech-to-Text (`stt`)</label>
-            <input type="text" id="cfg-stt" />
+      </div>
+
+      <!-- TAB: VOICE & SHORTCUTS -->
+      <div id="stab-voice" style="display:none; flex-direction:column; gap:10px;">
+        <div class="card">
+          <div class="card-head"><span>Global Shortcuts</span><span class="badge" id="hk-launch-badge">Active</span></div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfg-hotkey">Launcher Toggle Shortcut</label>
+              <div style="display:flex; gap:5px;">
+                <input type="text" id="cfg-hotkey" />
+                <button class="btn sm" id="btn-record-launch">Record</button>
+              </div>
+              <span class="hint" id="hk-launch-msg">Ctrl+Alt+Space</span>
+            </div>
+            <div class="field">
+              <label for="cfg-voice-hotkey">Voice Push-to-Talk / Toggle Shortcut</label>
+              <div style="display:flex; gap:5px;">
+                <input type="text" id="cfg-voice-hotkey" />
+                <button class="btn sm" id="btn-record-voice">Record</button>
+              </div>
+              <span class="hint" id="hk-voice-msg">Ctrl+Alt+V</span>
+            </div>
           </div>
-          <div class="field" style="justify-content:flex-end;">
-            <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:500;">
-              <input type="checkbox" id="cfg-drive-allowed" />
-              Allow Drive mouse/keyboard control in settings
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span>Voice &amp; Audio Endpoints</span></div>
+          <div class="grid-2">
+            <label style="display:flex; align-items:center; gap:7px; font-size:12px;">
+              <input type="checkbox" id="cfg-voice-autorun" />
+              Auto-run task right after speech finishes
+            </label>
+            <label style="display:flex; align-items:center; gap:7px; font-size:12px;">
+              <input type="checkbox" id="cfg-speech-out" />
+              Play optional speech replies when available
             </label>
           </div>
-        </div>
-        <div class="grid-2">
           <div class="field">
-            <label for="cfg-compat-url">OpenAI-Compatible Base URL</label>
-            <input type="text" id="cfg-compat-url" list="compat-url-presets" placeholder="http://localhost:20128/v1" />
-            <datalist id="compat-url-presets">
-              <option value="http://localhost:20128/v1"></option>
-              <option value="http://127.0.0.1:20128/v1"></option>
-              <option value="http://localhost:8000/v1"></option>
-            </datalist>
+            <label for="cfg-whisper-url">Loopback Whisper Server URL (<span class="mono">whisper-local</span>)</label>
+            <input type="text" id="cfg-whisper-url" placeholder="http://127.0.0.1:8178/v1" />
           </div>
-          <div class="field">
-            <label for="compat-model-select">Endpoint Models (`openai-compatible:&lt;id&gt;`)</label>
-            <div style="display:flex; gap:6px;">
-              <select id="compat-model-select" style="flex:1;">
-                <option value="">Click Load to query /v1/models...</option>
-              </select>
-              <button class="btn" id="btn-load-models">Load Models</button>
-            </div>
-            <span class="hint" id="compat-models-msg"></span>
+          <div class="row-between">
+            <span class="hint">Hold the Mic button (&gt;250ms) for Push-to-Talk or click once for hands-free toggle.</span>
+            <button class="btn primary" id="btn-save-voice">Save &amp; Apply</button>
           </div>
-        </div>
-        <div style="display:flex; justify-content:flex-end;">
-          <button class="btn primary" id="btn-save-settings">Save &amp; Restart Brain</button>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-title"><span>API Keys (Windows Credential Manager)</span></div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <select id="key-account" style="min-width:210px;" class="mono"></select>
-          <span class="hint" id="key-status-badge" style="flex:1;"></span>
-          <button class="btn" id="btn-delete-key" style="display:none;">Remove</button>
+      <!-- TAB: SAFETY & CREDENTIAL MANAGER -->
+      <div id="stab-safety" style="display:none; flex-direction:column; gap:10px;">
+        <div class="card">
+          <div class="card-head"><span>Safety &amp; Drive Mode</span></div>
+          <label style="display:flex; align-items:center; gap:7px; font-size:12px;">
+            <input type="checkbox" id="cfg-drive-allowed" />
+            Allow Drive mouse &amp; keyboard control when approved by user prompt
+          </label>
+          <span class="hint">Emergency kill switch: press <strong>Esc twice</strong> anywhere to abort instantly.</span>
         </div>
-        <div style="display:flex; gap:8px;">
-          <input type="password" id="key-value" placeholder="Paste API key (stored securely in Credential Manager, never in files)" style="flex:1;" />
-          <button class="btn primary" id="btn-save-key">Save Key</button>
+
+        <div class="card">
+          <div class="card-head">
+            <span>Windows Credential Manager Vault</span>
+            <span class="badge" id="key-status-badge">Not saved</span>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="key-account">Credential Account</label>
+              <select id="key-account"></select>
+            </div>
+            <div class="field">
+              <label for="key-value">Secret Value</label>
+              <input type="password" id="key-value" placeholder="Paste secret..." />
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; justify-content:flex-end;">
+            <button class="btn sm" id="btn-delete-key" style="display:none;">Remove Key</button>
+            <button class="btn sm primary" id="btn-save-key">Save Key</button>
+          </div>
+          <div class="grid-2" style="margin-top:4px;">
+            <div class="field">
+              <label for="cfg-compat-url">OmniRoute / OpenAI-Compatible URL</label>
+              <input type="text" id="cfg-compat-url" placeholder="http://localhost:20128/v1" />
+            </div>
+            <div class="field">
+              <label for="cfg-ollama-url">Ollama Base URL</label>
+              <input type="text" id="cfg-ollama-url" placeholder="http://localhost:11434/v1" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="cfg-lmstudio-url">LM Studio Base URL</label>
+              <input type="text" id="cfg-lmstudio-url" placeholder="http://localhost:1234/v1" />
+            </div>
+            <div class="field" style="justify-content:flex-end; align-items:flex-end;">
+              <button class="btn primary" id="btn-save-safety">Save &amp; Apply</button>
+            </div>
+          </div>
         </div>
-        <div class="hint">Keys are stored exclusively in Windows Credential Manager and handed only to the local brain process environment.</div>
       </div>
-    </div>
+    </section>
 
     <!-- HISTORY VIEW -->
-    <div class="view" id="view-history">
-      <div style="display:flex; gap:8px; align-items:center;">
+    <section class="view" id="view-history">
+      <div class="row-between">
         <input type="text" id="hist-search" placeholder="Search task history..." style="flex:1;" />
-        <button class="btn" id="btn-clear-history">Clear History</button>
+        <button class="btn sm" id="btn-clear-history">Clear</button>
+        <button class="btn sm" id="btn-history-back">Collapse</button>
       </div>
-      <div class="split-history">
-        <div class="hist-list" id="hist-list"></div>
-        <div class="hist-detail" id="hist-detail">
-          <div class="hint">Select a task on the left to inspect its steps and status.</div>
-        </div>
-      </div>
-    </div>
-  </div>
+      <div id="history-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+    </section>
+  </main>
 
-  <div class="footer">
-    <span class="mono" id="footer-model">openrouter:anthropic/claude-haiku-5.5</span>
-    <span>Tray shortcut: <span class="mono">Ctrl+Alt+Space</span></span>
-  </div>
+  <footer class="footer-bar" id="footer-bar" hidden>
+    <span class="mono" id="footer-model"></span>
+    <span id="footer-hotkeys">Ctrl+Alt+Space · Mic Ctrl+Alt+V</span>
+  </footer>
 </div>
 
 <!-- DISCLOSURE MODAL -->
 <div class="modal-backdrop" id="modal-disclosure">
   <div class="modal">
-    <h3>Before Wingsuit Starts</h3>
-    <p id="disclosure-prompt"></p>
-    <div class="modal-actions">
-      <button class="btn" id="disclosure-decline">Cancel</button>
-      <button class="btn primary" id="disclosure-accept">I Understand</button>
+    <h3>External Sharing Disclosure</h3>
+    <p id="disclosure-prompt" style="font-size:12.5px; color:var(--text-2); white-space:pre-wrap;"></p>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
+      <button class="btn" id="disclosure-decline">Decline &amp; Stop</button>
+      <button class="btn primary" id="disclosure-accept">Accept &amp; Continue</button>
     </div>
   </div>
 </div>
@@ -582,116 +802,232 @@
 <div class="modal-backdrop" id="modal-drive">
   <div class="modal">
     <h3>Enable Drive Control?</h3>
-    <p>Drive mode allows Wingsuit to move your mouse pointer and type keys directly on your Windows desktop.
-
-- Moving your mouse or typing pauses the agent.
-- Pressing Esc twice within 1 second stops immediately.
-- Risky actions still ask for your confirmation first.</p>
-    <div class="modal-actions">
+    <p style="font-size:12.5px; color:var(--text-2);">Drive mode moves your mouse cursor and types real keystrokes. Move your mouse or press any key to pause, or press <strong>Esc twice</strong> to stop immediately.</p>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
       <button class="btn" id="drive-cancel">Stay in Dry-run</button>
       <button class="btn primary" id="drive-enable">Enable Drive Mode</button>
     </div>
   </div>
 </div>
 
-<!-- CONFIRM ACTION MODAL -->
+<!-- CONFIRMATION MODAL -->
 <div class="modal-backdrop" id="modal-confirm">
   <div class="modal">
-    <h3>Confirm Action</h3>
-    <p id="confirm-summary"></p>
-    <div class="modal-actions">
-      <button class="btn" id="confirm-deny">Deny</button>
-      <button class="btn primary" id="confirm-allow">Allow</button>
+    <div class="row-between">
+      <h3>Confirm Sensitive Action</h3>
+      <span class="badge warn" id="confirm-timer">60s</span>
+    </div>
+    <p id="confirm-summary" class="mono" style="padding:8px 10px; background:var(--surface-2); border-radius:8px; word-break:break-word;"></p>
+    <div class="countdown-bar"><i id="confirm-bar"></i></div>
+    <div class="row-between">
+      <span class="hint">Esc twice aborts immediately</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="confirm-deny">Deny</button>
+        <button class="btn primary" id="confirm-allow">Allow Action</button>
+      </div>
     </div>
   </div>
 </div>
 
 <script>
 (() => {
-  const post = (obj) => window.chrome.webview.postMessage(obj);
   const $ = (id) => document.getElementById(id);
+  const post = (obj) => window.chrome.webview.postMessage(obj);
 
-  const MODE_DESC = {
+  const PROVIDERS = [
+    { id: "openrouter", name: "OpenRouter", key: "OPENROUTER_API_KEY", defaultModel: "openrouter:anthropic/claude-haiku-5.5", meta: "Multi-model cloud", urlField: null },
+    { id: "openai-compatible", name: "OmniRoute / Custom", key: "OPENAI_COMPATIBLE_API_KEY", defaultModel: "openai-compatible:claude-opus", meta: "localhost:20128/v1", urlField: "compat" },
+    { id: "openai", name: "OpenAI", key: "OPENAI_API_KEY", defaultModel: "openai:gpt-5", meta: "Planner · Decider · STT", urlField: null },
+    { id: "anthropic", name: "Anthropic", key: "ANTHROPIC_API_KEY", defaultModel: "anthropic:claude-sonnet-4-5", meta: "Claude vision", urlField: null },
+    { id: "gemini", name: "Gemini", key: "GEMINI_API_KEY", defaultModel: "gemini:gemini-2.5-flash", meta: "Planner · Decider · STT", urlField: null },
+    { id: "deepseek", name: "DeepSeek", key: "DEEPSEEK_API_KEY", defaultModel: "deepseek:deepseek-chat", meta: "Chat + ASR", urlField: null },
+    { id: "ollama", name: "Ollama", key: "OLLAMA_API_KEY", defaultModel: "ollama:qwen3-vl:8b", meta: "Local loopback", urlField: "ollama" },
+    { id: "lmstudio", name: "LM Studio", key: "OPENAI_COMPATIBLE_API_KEY", defaultModel: "lmstudio:local-model", meta: "Local loopback", urlField: "lmstudio" },
+    { id: "fake", name: "Demo (Offline)", key: null, defaultModel: "fake:demo", meta: "Dry-run only", urlField: null }
+  ];
+
+  const MODE_DESCS = {
     "dry-run": "Dry-run plans every action safely without clicking or typing.",
-    "guide": "Guide explains answers and next steps without touching your apps.",
-    "background": "Background acts inside the chosen Private app window using UI Automation.",
-    "drive": "Drive controls real mouse & keyboard input (move pointer or Esc x2 to stop)."
+    "guide": "Guide mode answers questions and explains steps without sending OS input.",
+    "background": "Background mode acts inside the selected target app without stealing focus (requires Private app).",
+    "drive": "Drive mode controls your cursor and keyboard directly. Press Esc twice anytime to abort."
   };
 
-  let state = {
+  const state = {
     view: "home",
+    drawerOpen: false,
     mode: "dry-run",
     scope: "screen",
-    running: false,
     driveConsented: false,
+    running: false,
     config: null,
     keys: [],
     history: [],
-    selectedHistId: null,
-    pendingConfirmId: null
+    hotkeys: null,
+    selectedVendor: "openrouter",
+    pendingConfirmId: null,
+    confirmTimerHandle: null,
+    recordingTarget: null,
+    // Audio capture state
+    recordingAudio: false,
+    micDownAt: 0,
+    micStream: null,
+    audioCtx: null,
+    audioProc: null,
+    audioChunks: [],
+    partialTimer: null,
+    lastPartialBytes: 0,
+    audioTimer: null,
+    audioSecs: 0,
+    waveLevel: 0,
+    waveAnim: null,
+    playCtx: null,
+    playNextAt: 0
   };
 
-  function setView(view) {
-    state.view = view;
-    for (const v of ["home", "settings", "history"]) {
-      $(`view-${v}`).classList.toggle("active", v === view);
-      $(`nav-${v}`).classList.toggle("active", v === view);
-    }
-    post({ type: "set_view", view });
-  }
-
-  function setMode(mode) {
-    if (mode === "drive" && !state.driveConsented) {
-      $("modal-drive").classList.add("open");
+  function syncWindowSize() {
+    if (state.view === "settings" || state.view === "history") {
+      post({ type: "resize_window", width: 760, height: 590 });
       return;
     }
-    state.mode = mode;
-    document.querySelectorAll(".seg.modes button").forEach((b) => {
-      b.classList.toggle("selected", b.dataset.mode === mode);
-    });
-    $("mode-desc").textContent = MODE_DESC[mode] || "";
-    if (mode === "background" && state.scope !== "private") {
-      setScope("private");
+    const pillSolo = !state.drawerOpen;
+    $("pill-bar").classList.toggle("solo", pillSolo);
+    $("sub-strip").hidden = pillSolo;
+    $("drawer").hidden = pillSolo;
+    $("footer-bar").hidden = pillSolo;
+    if (pillSolo) {
+      const len = $("task-input").value.length;
+      const w = state.recordingAudio ? 600 : (len > 36 ? 620 : 560);
+      const h = Math.min(96, Math.max(58, $("pill-bar").scrollHeight));
+      post({ type: "resize_window", width: w, height: h });
+    } else {
+      const h = Math.min(620, Math.max(250, $("app").scrollHeight));
+      post({ type: "resize_window", width: 640, height: Math.max(380, h) });
     }
   }
 
-  function setScope(scope) {
-    state.scope = scope;
-    $("scope-screen").classList.toggle("selected", scope === "screen");
-    $("scope-private").classList.toggle("selected", scope === "private");
-    $("private-picker").style.display = scope === "private" ? "flex" : "none";
-    if (scope === "private") post({ type: "refresh_apps" });
+  function setDrawerOpen(open) {
+    state.drawerOpen = open;
+    if (open && state.view !== "home") {
+      setView("home");
+    }
+    $("btn-expand-home").innerHTML = open ? "&#9652;" : "&#9662;";
+    syncWindowSize();
+  }
+
+  function setView(name) {
+    state.view = name;
+    if (name !== "home") {
+      state.drawerOpen = true;
+      $("pill-bar").classList.remove("solo");
+      $("sub-strip").hidden = false;
+      $("drawer").hidden = false;
+      $("footer-bar").hidden = false;
+    }
+    for (const id of ["view-home", "view-settings", "view-history"]) {
+      $(id).classList.toggle("active", id === "view-" + name);
+    }
+    $("nav-settings").classList.toggle("active", name === "settings");
+    $("nav-history").classList.toggle("active", name === "history");
+    syncWindowSize();
+  }
+
+  function setMode(m) {
+    if (m === "drive" && !state.driveConsented) {
+      $("modal-drive").classList.add("open");
+      setDrawerOpen(true);
+      return;
+    }
+    state.mode = m;
+    document.querySelectorAll(".seg button[data-mode]").forEach((b) => {
+      b.classList.toggle("selected", b.dataset.mode === m);
+    });
+    if (m === "background" && state.scope !== "private") {
+      setScope("private");
+    }
+    $("mode-desc").textContent = MODE_DESCS[m] || "";
+  }
+
+  function setScope(s) {
+    state.scope = s;
+    $("scope-screen").classList.toggle("selected", s === "screen");
+    $("scope-private").classList.toggle("selected", s === "private");
+    $("private-picker").style.display = s === "private" ? "flex" : "none";
+    if (s === "private") post({ type: "refresh_apps" });
+  }
+
+  function showToast(msg) {
+    if (!state.drawerOpen) setDrawerOpen(true);
+    $("toast-text").textContent = msg;
+    $("toast-box").style.display = "flex";
+    if (state.view === "settings") {
+      $("settings-msg").className = "banner error";
+      $("settings-msg").textContent = msg;
+      $("settings-msg").style.display = "flex";
+    }
   }
 
   function renderBrain(status, note) {
     const dot = $("brain-dot");
-    dot.className = "dot " + (status || "");
-    const labels = {
-      connected: "Ready",
-      connecting: "Connecting...",
-      unreachable: "Brain offline",
-      running: "Running..."
-    };
-    $("status-text").textContent = labels[status] || status || "Ready";
-    if (status === "unreachable" && note) {
-      showToast(note);
+    dot.className = "status-dot " + (status || "");
+    const map = { connected: "Ready", connecting: "Starting...", unreachable: "Offline", running: "Working", recording: "Listening" };
+    $("status-text").textContent = map[status] || status || "Ready";
+    if (status === "unreachable" && note) showToast(note);
+  }
+
+  function renderProviderCards() {
+    const root = $("provider-cards");
+    root.innerHTML = "";
+    for (const p of PROVIDERS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "provider-card-" + p.id;
+      btn.className = "provider-card" + (state.selectedVendor === p.id ? " selected" : "");
+      const hasKey = !p.key || state.keys.some((k) => k.account === p.key && (k.in_credential_manager || k.in_env));
+      btn.innerHTML = `<span class="ptitle">${p.name}</span><span class="pmeta">${p.meta}${p.key ? (hasKey ? " · Key OK" : " · No key") : ""}</span>`;
+      btn.onclick = () => selectProviderCard(p.id, true);
+      root.appendChild(btn);
     }
+    updateProviderCardDetails();
   }
 
-  function showToast(msg) {
-    $("toast-text").textContent = msg;
-    $("toast-box").style.display = "flex";
+  function selectProviderCard(vendorId, updateInput) {
+    state.selectedVendor = vendorId;
+    const p = PROVIDERS.find((x) => x.id === vendorId) || PROVIDERS[0];
+    if (updateInput) {
+      const cur = $("cfg-provider").value.trim();
+      if (!cur.startsWith(vendorId + ":")) {
+        $("cfg-provider").value = p.defaultModel;
+      }
+    }
+    renderProviderCards();
   }
 
-  function updateKeyBadge() {
-    const acc = $("key-account").value;
-    const item = state.keys.find((k) => k.account === acc);
-    if (!item) return;
-    const parts = [];
-    if (item.in_credential_manager) parts.push("Saved in Credential Manager");
-    if (item.in_env) parts.push("Set in environment");
-    $("key-status-badge").textContent = parts.length ? parts.join(" · ") : "Not saved";
-    $("btn-delete-key").style.display = item.in_credential_manager ? "inline-flex" : "none";
+  function updateProviderCardDetails() {
+    const p = PROVIDERS.find((x) => x.id === state.selectedVendor) || PROVIDERS[0];
+    $("quick-key-label").textContent = p.key || "None required";
+    $("quick-key-val").disabled = !p.key;
+    $("btn-quick-save-key").disabled = !p.key;
+    const keyInfo = p.key ? state.keys.find((k) => k.account === p.key) : null;
+    $("selected-provider-key-badge").textContent = !p.key
+      ? "Keyless"
+      : keyInfo && (keyInfo.in_credential_manager || keyInfo.in_env)
+        ? "Key saved"
+        : "Key missing";
+    const urlInput = $("selected-provider-url");
+    if (p.urlField === "compat") {
+      urlInput.disabled = false;
+      urlInput.value = $("cfg-compat-url").value || "http://localhost:20128/v1";
+    } else if (p.urlField === "ollama") {
+      urlInput.disabled = false;
+      urlInput.value = $("cfg-ollama-url").value || "http://localhost:11434/v1";
+    } else if (p.urlField === "lmstudio") {
+      urlInput.disabled = false;
+      urlInput.value = $("cfg-lmstudio-url").value || "http://localhost:1234/v1";
+    } else {
+      urlInput.disabled = true;
+      urlInput.value = "";
+    }
   }
 
   function renderKeys(keys) {
@@ -707,10 +1043,23 @@
     }
     if (prev && state.keys.some((k) => k.account === prev)) sel.value = prev;
     updateKeyBadge();
+    renderProviderCards();
 
     const anyKey = state.keys.some((k) => k.in_credential_manager || k.in_env);
-    const isLocal = state.config && (state.config.provider.startsWith("ollama:") || state.config.provider.startsWith("lmstudio:") || state.config.provider.startsWith("fake:"));
+    const prov = state.config?.provider || "";
+    const isLocal = prov.startsWith("ollama:") || prov.startsWith("lmstudio:") || prov.startsWith("fake:") || prov.startsWith("openai-compatible:");
     $("key-warning").style.display = (!anyKey && !isLocal) ? "flex" : "none";
+  }
+
+  function updateKeyBadge() {
+    const acc = $("key-account").value;
+    const item = state.keys.find((k) => k.account === acc);
+    if (!item) return;
+    const parts = [];
+    if (item.in_credential_manager) parts.push("Saved in Credential Manager");
+    if (item.in_env) parts.push("Set in env");
+    $("key-status-badge").textContent = parts.length ? parts.join(" · ") : "Not saved";
+    $("btn-delete-key").style.display = item.in_credential_manager ? "inline-flex" : "none";
   }
 
   function renderConfig(cfg) {
@@ -720,255 +1069,518 @@
     $("cfg-decider").value = cfg.decider || "";
     $("cfg-stt").value = cfg.stt || "";
     $("cfg-compat-url").value = cfg.openai_compatible_base_url || "";
+    $("cfg-ollama-url").value = cfg.ollama_base_url || "";
+    $("cfg-lmstudio-url").value = cfg.lmstudio_base_url || "";
+    $("cfg-whisper-url").value = cfg.whisper_local_base_url || "";
     $("cfg-drive-allowed").checked = !!cfg.drive_allowed;
+    $("cfg-hotkey").value = cfg.hotkey || "Ctrl+Alt+Space";
+    $("cfg-voice-hotkey").value = cfg.voice_hotkey || "Ctrl+Alt+V";
+    $("cfg-voice-autorun").checked = !!cfg.voice_auto_run;
+    $("cfg-speech-out").checked = !!cfg.speech_output;
+
+    $("chip-voice-autorun").classList.toggle("on", !!cfg.voice_auto_run);
+    $("chip-voice-autorun-label").textContent = cfg.voice_auto_run ? "Voice: Auto-run" : "Voice: Edit first";
+    $("chip-speech-out").classList.toggle("on", !!cfg.speech_output);
+    $("chip-speech-out-label").textContent = cfg.speech_output ? "Speech Out: On" : "Speech Out: Off";
+
+    const vendor = (cfg.provider || "openrouter").split(":")[0];
+    if (PROVIDERS.some((p) => p.id === vendor)) state.selectedVendor = vendor;
     $("footer-model").textContent = cfg.provider || "";
+    renderProviderCards();
   }
 
-  const BASE_PROVIDER_PRESETS = [
-    "openrouter:anthropic/claude-haiku-5.5",
-    "openai:gpt-5",
-    "anthropic:claude-sonnet-4-5",
-    "gemini:gemini-2.5-flash",
-    "openai-compatible:claude-opus",
-    "openai-compatible:gemini-3.1-flash-lite",
-    "ollama:qwen3-vl:8b",
-    "fake:demo",
-  ];
-
-  function renderCompatModels(models, err) {
-    $("btn-load-models").disabled = false;
-    const sel = $("compat-model-select");
-    const dl = $("provider-presets");
-    if (err) {
-      $("compat-models-msg").textContent = err;
-      return;
-    }
-    const list = models || [];
-    $("compat-models-msg").textContent = `Loaded ${list.length} model(s) from endpoint.`;
-    sel.innerHTML = '<option value="">Pick an endpoint model...</option>';
-    for (const m of list) {
-      const opt = document.createElement("option");
-      opt.value = m;
-      opt.textContent = m;
-      sel.appendChild(opt);
-    }
-    const seen = new Set(BASE_PROVIDER_PRESETS);
-    dl.innerHTML = "";
-    for (const p of BASE_PROVIDER_PRESETS) {
-      const opt = document.createElement("option");
-      opt.value = p;
-      dl.appendChild(opt);
-    }
-    for (const m of list) {
-      const spec = `openai-compatible:${m}`;
-      if (seen.has(spec)) continue;
-      seen.add(spec);
-      const opt = document.createElement("option");
-      opt.value = spec;
-      dl.appendChild(opt);
-    }
+  function renderHotkeys(hk) {
+    if (!hk) return;
+    state.hotkeys = hk;
+    const l = hk.launcher || {};
+    const v = hk.voice || {};
+    $("hk-launch-msg").textContent = l.paused ? "Recording..." : (l.message || l.active || "");
+    $("hk-voice-msg").textContent = v.paused ? "Recording..." : (v.message || v.active || "");
+    const worst = (l.state === "unavailable" || v.state === "unavailable") ? "failed"
+      : (l.state === "fallback" || v.state === "fallback") ? "warn" : "done";
+    $("hk-launch-badge").className = "badge " + worst;
+    $("hk-launch-badge").textContent = (l.paused || v.paused) ? "Recording" : (worst === "done" ? "Active" : worst === "warn" ? "Fallback" : "Conflict");
+    $("footer-hotkeys").textContent = `${l.active || "Off"} · Mic ${v.active || "Off"}`;
   }
 
   function renderApps(apps) {
     const sel = $("app-select");
     const prev = sel.value;
     sel.innerHTML = '<option value="">Pick an app...</option>';
-    for (const name of (apps || [])) {
+    for (const a of (apps || [])) {
       const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
+      opt.value = a;
+      opt.textContent = a;
       sel.appendChild(opt);
     }
-    if (prev && (apps || []).includes(prev)) sel.value = prev;
+    if (prev) sel.value = prev;
   }
 
   function renderSteps(steps) {
-    const box = $("live-steps");
-    box.innerHTML = "";
+    const root = $("live-steps");
+    root.innerHTML = "";
     for (const s of (steps || [])) {
       const row = document.createElement("div");
       row.className = "step-row";
-      const left = document.createElement("div");
-      left.style.flex = "1";
-      const cmd = document.createElement("div");
-      cmd.className = "step-cmd";
-      cmd.textContent = s.line;
-      left.appendChild(cmd);
-      if (s.detail) {
-        const sub = document.createElement("div");
-        sub.className = "hint";
-        sub.textContent = s.detail;
-        left.appendChild(sub);
-      }
-      const badge = document.createElement("span");
-      badge.className = "badge " + (s.status === "done" ? "done" : s.status === "failed" ? "failed" : "running");
-      badge.textContent = s.status;
-      row.appendChild(left);
-      row.appendChild(badge);
-      box.appendChild(row);
+      const badgeCls = s.status === "done" ? "done" : s.status === "failed" ? "failed" : "running";
+      row.innerHTML = `<span class="line mono">${escapeHtml(s.line)}</span><span class="badge ${badgeCls}">${escapeHtml(s.status)}${s.detail ? " · " + escapeHtml(s.detail) : ""}</span>`;
+      root.appendChild(row);
     }
   }
 
-  function renderHistory(history) {
-    state.history = history || [];
+  function renderHistory(items) {
+    state.history = items || [];
     const recent = $("recent-list");
     recent.innerHTML = "";
-    $("recent-card").style.display = state.history.length ? "flex" : "none";
-    for (const item of state.history.slice(0, 3)) {
-      const b = document.createElement("button");
-      b.className = "hist-item";
-      b.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;">${esc(item.title)}</span><span class="badge ${item.landed ? 'done' : 'failed'}">${item.landed ? 'done' : 'stopped'}</span></div>`;
-      b.onclick = () => { state.selectedHistId = item.id; setView("history"); renderHistoryPane(); };
-      recent.appendChild(b);
-    }
+    const top = state.history.slice(0, 3);
+    $("recent-card").style.display = top.length ? "flex" : "none";
+    for (const item of top) recent.appendChild(makeHistoryRow(item));
     renderHistoryPane();
   }
 
   function renderHistoryPane() {
     const q = ($("hist-search").value || "").trim().toLowerCase();
-    const list = $("hist-list");
+    const list = $("history-list");
     list.innerHTML = "";
-    const filtered = state.history.filter((t) => !q || t.title.toLowerCase().includes(q));
+    const filtered = state.history.filter((i) => !q || i.title.toLowerCase().includes(q) || (i.summary || "").toLowerCase().includes(q));
     if (!filtered.length) {
-      list.innerHTML = '<div class="hint" style="padding:8px;">No matching tasks.</div>';
-      $("hist-detail").innerHTML = '<div class="hint">No tasks recorded yet.</div>';
+      list.innerHTML = '<div class="hint">No matching task history.</div>';
       return;
     }
-    if (!state.selectedHistId || !filtered.some((t) => t.id === state.selectedHistId)) {
-      state.selectedHistId = filtered[0].id;
-    }
-    for (const t of filtered) {
-      const btn = document.createElement("button");
-      btn.className = "hist-item" + (t.id === state.selectedHistId ? " selected" : "");
-      btn.innerHTML = `<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.title)}</div><div class="hint">${esc(t.mode)} · ${(t.duration_ms / 1000).toFixed(1)}s</div>`;
-      btn.onclick = () => { state.selectedHistId = t.id; renderHistoryPane(); };
-      list.appendChild(btn);
-    }
-    const sel = filtered.find((t) => t.id === state.selectedHistId);
-    if (!sel) return;
-    const stepsHtml = (sel.steps || []).map((s) => `<div class="step-row"><div class="step-cmd">${esc(s.line)}${s.detail ? `<div class="hint">${esc(s.detail)}</div>` : ""}</div><span class="badge ${s.status === 'done' ? 'done' : s.status === 'failed' ? 'failed' : 'running'}">${esc(s.status)}</span></div>`).join("");
-    $("hist-detail").innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-        <div>
-          <div style="font-size:15px;font-weight:600;">${esc(sel.title)}</div>
-          <div class="hint">${esc(sel.mode)}${sel.target_app ? " · " + esc(sel.target_app) : ""} · ${(sel.duration_ms / 1000).toFixed(2)}s</div>
-        </div>
-        <button class="btn" id="btn-replay-dry">Replay in Dry-run</button>
+    for (const item of filtered) list.appendChild(makeHistoryRow(item));
+  }
+
+  function makeHistoryRow(item) {
+    const el = document.createElement("div");
+    el.className = "hist-item";
+    const badge = item.landed ? '<span class="badge done">Done</span>' : '<span class="badge failed">Attention</span>';
+    el.innerHTML = `
+      <div class="row-between">
+        <strong style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(item.title)}</strong>
+        ${badge}
       </div>
-      ${sel.summary ? `<div class="say-bubble">${esc(sel.summary)}</div>` : ""}
-      <div class="steps" style="max-height:none;">${stepsHtml || '<div class="hint">No commands were dispatched.</div>'}</div>
-    `;
-    $("btn-replay-dry").onclick = () => {
-      $("task-input").value = sel.title;
-      setMode("dry-run");
+      <div class="hint">${escapeHtml(item.mode)}${item.target_app ? " · " + escapeHtml(item.target_app) : ""} · ${Math.round((item.duration_ms || 0) / 100) / 10}s</div>
+      <div style="font-size:11.5px; color:var(--text-2);">${escapeHtml(item.summary || "")}</div>
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn sm replay-btn">Replay</button>
+      </div>`;
+    el.querySelector(".replay-btn").onclick = () => {
+      $("task-input").value = item.title;
+      if (item.target_app) {
+        setScope("private");
+        $("app-select").value = item.target_app;
+      }
+      setMode(item.mode || "dry-run");
       setView("home");
+      setDrawerOpen(true);
     };
+    return el;
   }
 
-  function esc(s) {
-    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  }
-
-  function startTask() {
-    if (state.running) return;
-    const text = $("task-input").value.trim();
-    if (!text) return;
-    const target_app = state.scope === "private" ? ($("app-select").value || null) : null;
-    if (state.mode === "background" && !target_app) {
-      showToast("Pick a target app in Private mode for Background execution.");
-      return;
-    }
-    post({
-      type: "start_task",
-      text,
-      mode: state.mode,
-      target_app,
-      drive_consented: state.driveConsented
-    });
-  }
-
-  // Event wiring
-  $("drag-strip").addEventListener("mousedown", (e) => {
-    if (!e.target.closest("#hdr-buttons")) post({ type: "start_drag" });
-  });
-  $("nav-home").onclick = () => setView("home");
-  $("nav-history").onclick = () => setView("history");
-  $("nav-settings").onclick = () => setView("settings");
-  $("open-settings-quick").onclick = () => setView("settings");
-  $("btn-see-all-history").onclick = () => setView("history");
-  $("btn-minimize").onclick = () => post({ type: "hide_to_tray" });
-  $("btn-quit").onclick = () => post({ type: "quit_app" });
-  $("toast-dismiss").onclick = () => ($("toast-box").style.display = "none");
-
-  $("scope-screen").onclick = () => setScope("screen");
-  $("scope-private").onclick = () => setScope("private");
-  $("btn-refresh-apps").onclick = () => post({ type: "refresh_apps" });
-
-  document.querySelectorAll(".seg.modes button").forEach((b) => {
-    b.onclick = () => setMode(b.dataset.mode);
-  });
-
-  $("btn-run").onclick = startTask;
-  $("btn-stop").onclick = () => post({ type: "stop_task" });
-  $("task-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      startTask();
-    }
-  });
-
-  $("key-account").onchange = updateKeyBadge;
-  $("btn-save-settings").onclick = () => {
+  function saveAllSettings() {
     post({
       type: "save_settings",
       provider: $("cfg-provider").value,
       decider: $("cfg-decider").value,
       stt: $("cfg-stt").value,
       drive_allowed: $("cfg-drive-allowed").checked,
-      openai_compatible_base_url: $("cfg-compat-url").value
+      openai_compatible_base_url: $("cfg-compat-url").value,
+      ollama_base_url: $("cfg-ollama-url").value,
+      lmstudio_base_url: $("cfg-lmstudio-url").value,
+      whisper_local_base_url: $("cfg-whisper-url").value,
+      hotkey: $("cfg-hotkey").value,
+      voice_hotkey: $("cfg-voice-hotkey").value,
+      voice_auto_run: $("cfg-voice-autorun").checked,
+      speech_output: $("cfg-speech-out").checked
     });
-  };
-  $("btn-load-models").onclick = () => {
-    $("btn-load-models").disabled = true;
-    $("compat-models-msg").textContent = "Querying /v1/models...";
+  }
+
+  // Audio recording (24 kHz mono Int16 PCM + live Canvas waveform)
+  function resampleTo24kInt16(floatSamples, srcRate) {
+    const ratio = srcRate / 24000;
+    const outLen = Math.max(1, Math.floor(floatSamples.length / ratio));
+    const buf = new ArrayBuffer(outLen * 2);
+    const view = new DataView(buf);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(floatSamples.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, floatSamples[idx]));
+      view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Uint8Array(buf);
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function playPcm24k(b64) {
+    try {
+      const bytes = base64ToBytes(b64);
+      if (bytes.length < 2) return;
+      if (!state.playCtx) state.playCtx = new AudioContext();
+      const ctx = state.playCtx;
+      const samples = bytes.length / 2;
+      const buf = ctx.createBuffer(1, samples, 24000);
+      const ch = buf.getChannelData(0);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < samples; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      const startAt = Math.max(ctx.currentTime + 0.02, state.playNextAt);
+      src.start(startAt);
+      state.playNextAt = startAt + buf.duration;
+    } catch {}
+  }
+
+  function drawWaveFrame() {
+    const canvas = $("wave");
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width = 76;
+    const h = canvas.height = 24;
+    ctx.clearRect(0, 0, w, h);
+    const bars = 12;
+    const now = performance.now() / 160;
+    const amp = Math.max(0.15, Math.min(1, state.waveLevel * 5.5));
+    for (let i = 0; i < bars; i++) {
+      const bh = Math.max(3, Math.round((0.35 + 0.65 * Math.abs(Math.sin(now + i * 0.7))) * amp * (h - 4)));
+      ctx.fillStyle = "#FF6233";
+      ctx.fillRect(i * 6 + 2, (h - bh) / 2, 3, bh);
+    }
+    if (state.recordingAudio) state.waveAnim = requestAnimationFrame(drawWaveFrame);
+  }
+
+  async function startRecording() {
+    if (state.recordingAudio) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("Microphone API unavailable in this WebView; type your task directly.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      state.audioChunks = [];
+      proc.onaudioprocess = (e) => {
+        if (!state.recordingAudio) return;
+        const input = e.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+        state.waveLevel = Math.sqrt(sum / input.length);
+        state.audioChunks.push(resampleTo24kInt16(input, ctx.sampleRate));
+      };
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      src.connect(proc);
+      proc.connect(mute);
+      mute.connect(ctx.destination);
+      state.micStream = stream;
+      state.audioCtx = ctx;
+      state.audioProc = proc;
+      state.recordingAudio = true;
+      state.audioSecs = 0;
+      state.lastPartialBytes = 0;
+      $("btn-mic").classList.add("mic-live");
+      $("composer-wrap").classList.add("recording");
+      $("wave").hidden = false;
+      $("rec-badge").hidden = false;
+      $("rec-time").textContent = "0:00";
+      renderBrain("recording", null);
+      state.audioTimer = setInterval(() => {
+        state.audioSecs += 1;
+        const m = Math.floor(state.audioSecs / 60);
+        const s = String(state.audioSecs % 60).padStart(2, "0");
+        $("rec-time").textContent = `${m}:${s}`;
+      }, 1000);
+      state.partialTimer = setInterval(() => emitAudioTranscript(false), 1400);
+      drawWaveFrame();
+      syncWindowSize();
+    } catch (err) {
+      showToast("Microphone unavailable or denied (" + (err?.name || "error") + "). You can type instead.");
+    }
+  }
+
+  function mergeChunks(chunks) {
+    const total = chunks.reduce((a, b) => a + b.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+    return merged;
+  }
+
+  function emitAudioTranscript(isFinal) {
+    if (!state.audioChunks.length) return;
+    const merged = mergeChunks(state.audioChunks);
+    if (!isFinal) {
+      const sttSpec = (state.config?.stt || "").trim();
+      const localStt = sttSpec.startsWith("whisper-local") || sttSpec.startsWith("whisper:") || sttSpec.startsWith("parakeet:") || sttSpec.startsWith("fake:");
+      if (!localStt || merged.length <= state.lastPartialBytes || merged.length < 24000) return;
+      state.lastPartialBytes = merged.length;
+    } else {
+      $("status-text").textContent = "Transcribing...";
+    }
     post({
-      type: "fetch_compat_models",
-      base_url: $("cfg-compat-url").value
+      type: "transcribe_audio",
+      pcm_b64: bytesToBase64(merged),
+      is_final: isFinal,
+      auto_run: isFinal ? $("cfg-voice-autorun").checked : false,
+      mode: state.mode,
+      target_app: state.scope === "private" ? $("app-select").value : null,
+      drive_consented: state.driveConsented
+    });
+  }
+
+  function stopRecording(sendAudio) {
+    if (!state.recordingAudio) return;
+    state.recordingAudio = false;
+    clearInterval(state.audioTimer);
+    clearInterval(state.partialTimer);
+    cancelAnimationFrame(state.waveAnim);
+    $("btn-mic").classList.remove("mic-live");
+    $("composer-wrap").classList.remove("recording");
+    $("wave").hidden = true;
+    $("rec-badge").hidden = true;
+    try { state.audioProc?.disconnect(); } catch {}
+    try { state.audioCtx?.close(); } catch {}
+    try { state.micStream?.getTracks().forEach((t) => t.stop()); } catch {}
+    renderBrain(state.running ? "running" : "connected", null);
+    syncWindowSize();
+    if (sendAudio && state.audioChunks.length) {
+      emitAudioTranscript(true);
+    }
+    state.audioChunks = [];
+    state.lastPartialBytes = 0;
+  }
+
+  function runCurrentTask() {
+    const text = $("task-input").value.trim();
+    if (!text) return;
+    setDrawerOpen(true);
+    setView("home");
+    post({
+      type: "start_task",
+      text,
+      mode: state.mode,
+      target_app: state.scope === "private" ? $("app-select").value : null,
+      drive_consented: state.driveConsented
+    });
+  }
+
+  function keyFromEvent(e) {
+    const code = e.code || "";
+    if (code === "Space") return "Space";
+    if (code === "Enter" || code === "NumpadEnter") return "Enter";
+    if (code === "Tab") return "Tab";
+    if (code === "Backspace") return "Backspace";
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+    const k = e.key || "";
+    if (k.length === 1 && /[a-z0-9]/i.test(k)) return k.toUpperCase();
+    return null;
+  }
+
+  function startShortcutRecord(target) {
+    state.recordingTarget = target;
+    $("btn-record-launch").textContent = target === "launcher" ? "Press keys..." : "Record";
+    $("btn-record-voice").textContent = target === "voice" ? "Press keys..." : "Record";
+    post({ type: "pause_hotkeys" });
+  }
+
+  function stopShortcutRecord() {
+    if (!state.recordingTarget) return;
+    state.recordingTarget = null;
+    $("btn-record-launch").textContent = "Record";
+    $("btn-record-voice").textContent = "Record";
+    post({ type: "resume_hotkeys" });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  // Event bindings
+  $("drag-orb").onmousedown = (e) => { if (e.button === 0) post({ type: "start_drag" }); };
+  $("btn-hide").onclick = () => post({ type: "hide_to_tray" });
+  $("btn-quit").onclick = () => post({ type: "quit_app" });
+  $("btn-expand-home").onclick = () => setDrawerOpen(!state.drawerOpen);
+  $("nav-settings").onclick = () => setView(state.view === "settings" ? "home" : "settings");
+  $("nav-history").onclick = () => setView(state.view === "history" ? "home" : "history");
+  $("btn-back-home").onclick = () => { setView("home"); setDrawerOpen(false); };
+  $("btn-history-back").onclick = () => { setView("home"); setDrawerOpen(false); };
+  $("open-settings-quick").onclick = () => setView("settings");
+  $("btn-see-all-history").onclick = () => setView("history");
+  $("toast-dismiss").onclick = () => { $("toast-box").style.display = "none"; };
+
+  document.querySelectorAll(".seg button[data-mode]").forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
+  $("scope-screen").onclick = () => setScope("screen");
+  $("scope-private").onclick = () => setScope("private");
+  $("btn-refresh-apps").onclick = () => post({ type: "refresh_apps" });
+
+  $("chip-voice-autorun").onclick = () => {
+    $("cfg-voice-autorun").checked = !$("cfg-voice-autorun").checked;
+    saveAllSettings();
+  };
+  $("chip-speech-out").onclick = () => {
+    $("cfg-speech-out").checked = !$("cfg-speech-out").checked;
+    saveAllSettings();
+  };
+
+  $("task-input").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runCurrentTask(); }
+  };
+  $("task-input").oninput = () => syncWindowSize();
+  $("btn-run").onclick = runCurrentTask;
+  $("btn-stop").onclick = () => post({ type: "stop_task" });
+
+  $("btn-mic").onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    state.micPointerHandled = true;
+    if (state.recordingAudio) { stopRecording(true); state.micDownAt = 0; return; }
+    state.micDownAt = performance.now();
+    startRecording();
+  };
+  $("btn-mic").onpointerup = () => {
+    setTimeout(() => { state.micPointerHandled = false; }, 100);
+    if (!state.recordingAudio || !state.micDownAt) return;
+    if (performance.now() - state.micDownAt > 280) {
+      stopRecording(true);
+    }
+    state.micDownAt = 0;
+  };
+  $("btn-mic").onclick = () => {
+    if (state.micPointerHandled) { state.micPointerHandled = false; return; }
+    if (state.recordingAudio) stopRecording(true);
+    else startRecording();
+  };
+
+  document.querySelectorAll(".settings-tabs button").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll(".settings-tabs button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      for (const tab of ["providers", "voice", "safety"]) {
+        $("stab-" + tab).style.display = tab === b.dataset.stab ? "flex" : "none";
+      }
+      syncWindowSize();
+    };
+  });
+
+  $("selected-provider-url").oninput = () => {
+    const p = PROVIDERS.find((x) => x.id === state.selectedVendor);
+    const val = $("selected-provider-url").value;
+    if (p && p.urlField === "compat") $("cfg-compat-url").value = val;
+    else if (p && p.urlField === "ollama") $("cfg-ollama-url").value = val;
+    else if (p && p.urlField === "lmstudio") $("cfg-lmstudio-url").value = val;
+  };
+  $("cfg-compat-url").oninput = () => {
+    if (state.selectedVendor === "openai-compatible") $("selected-provider-url").value = $("cfg-compat-url").value;
+  };
+  $("cfg-ollama-url").oninput = () => {
+    if (state.selectedVendor === "ollama") $("selected-provider-url").value = $("cfg-ollama-url").value;
+  };
+  $("cfg-lmstudio-url").oninput = () => {
+    if (state.selectedVendor === "lmstudio") $("selected-provider-url").value = $("cfg-lmstudio-url").value;
+  };
+  $("cfg-provider").oninput = () => {
+    const raw = $("cfg-provider").value.trim();
+    const colon = raw.indexOf(":");
+    const vendor = colon > 0 ? raw.slice(0, colon) : "";
+    if (vendor && vendor !== state.selectedVendor && PROVIDERS.some((p) => p.id === vendor)) {
+      state.selectedVendor = vendor;
+      renderProviderCards();
+    }
+  };
+
+  $("btn-test-provider").onclick = () => {
+    const spec = $("cfg-provider").value.trim();
+    const colon = spec.indexOf(":");
+    const vendor = colon > 0 ? spec.slice(0, colon) : state.selectedVendor;
+    const model = colon > 0 ? spec.slice(colon + 1) : "";
+    $("test-provider-msg").textContent = "Testing connection & probing capabilities...";
+    post({
+      type: "test_provider",
+      vendor,
+      model,
+      base_url: $("selected-provider-url").value.trim() || null,
+      check_vision: $("chk-test-vision").checked
     });
   };
-  $("compat-model-select").onchange = () => {
-    const m = $("compat-model-select").value;
-    if (m) $("cfg-provider").value = `openai-compatible:${m}`;
+  $("model-filter").oninput = () => {
+    const q = $("model-filter").value.trim().toLowerCase();
+    for (const opt of $("discovered-models").options) {
+      opt.hidden = !!q && opt.value && !opt.value.toLowerCase().includes(q);
+    }
   };
+  $("discovered-models").onchange = () => {
+    const m = $("discovered-models").value;
+    if (m) $("cfg-provider").value = `${state.selectedVendor}:${m}`;
+  };
+  $("btn-quick-save-key").onclick = () => {
+    const p = PROVIDERS.find((x) => x.id === state.selectedVendor);
+    const val = $("quick-key-val").value.trim();
+    if (p && p.key && val) {
+      post({ type: "save_key", account: p.key, value: val });
+      $("quick-key-val").value = "";
+    }
+  };
+
+  $("btn-save-settings").onclick = saveAllSettings;
+  $("btn-save-voice").onclick = saveAllSettings;
+  $("btn-save-safety").onclick = saveAllSettings;
+
+  $("key-account").onchange = updateKeyBadge;
   $("btn-save-key").onclick = () => {
     const val = $("key-value").value.trim();
-    if (!val) return;
-    post({ type: "save_key", account: $("key-account").value, value: val });
-    $("key-value").value = "";
+    if (val) { post({ type: "save_key", account: $("key-account").value, value: val }); $("key-value").value = ""; }
   };
   $("btn-delete-key").onclick = () => post({ type: "delete_key", account: $("key-account").value });
   $("hist-search").oninput = renderHistoryPane;
   $("btn-clear-history").onclick = () => post({ type: "clear_history" });
 
-  // Modals
-  $("disclosure-accept").onclick = () => {
-    $("modal-disclosure").classList.remove("open");
-    post({ type: "respond_disclosure", accepted: true });
-  };
-  $("disclosure-decline").onclick = () => {
-    $("modal-disclosure").classList.remove("open");
-    post({ type: "respond_disclosure", accepted: false });
-  };
-  $("drive-enable").onclick = () => {
-    state.driveConsented = true;
-    $("modal-drive").classList.remove("open");
-    setMode("drive");
-  };
-  $("drive-cancel").onclick = () => {
-    $("modal-drive").classList.remove("open");
-    setMode("dry-run");
-  };
+  $("btn-record-launch").onclick = () => state.recordingTarget === "launcher" ? stopShortcutRecord() : startShortcutRecord("launcher");
+  $("btn-record-voice").onclick = () => state.recordingTarget === "voice" ? stopShortcutRecord() : startShortcutRecord("voice");
+  window.addEventListener("keydown", (e) => {
+    if (!state.recordingTarget) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") { stopShortcutRecord(); return; }
+    if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+    const key = keyFromEvent(e);
+    if (!key) return;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+    if (!parts.length) { showToast("Include Ctrl, Alt, Shift, or Win."); return; }
+    parts.push(key);
+    const combo = parts.join("+");
+    if (state.recordingTarget === "launcher") $("cfg-hotkey").value = combo;
+    else $("cfg-voice-hotkey").value = combo;
+    stopShortcutRecord();
+    post({ type: "set_hotkeys", hotkey: $("cfg-hotkey").value, voice_hotkey: $("cfg-voice-hotkey").value });
+  }, true);
+  window.addEventListener("blur", () => { if (state.recordingTarget) stopShortcutRecord(); });
+
+  $("disclosure-accept").onclick = () => { $("modal-disclosure").classList.remove("open"); post({ type: "respond_disclosure", accepted: true }); };
+  $("disclosure-decline").onclick = () => { $("modal-disclosure").classList.remove("open"); post({ type: "respond_disclosure", accepted: false }); };
+  $("drive-enable").onclick = () => { state.driveConsented = true; $("modal-drive").classList.remove("open"); setMode("drive"); };
+  $("drive-cancel").onclick = () => { $("modal-drive").classList.remove("open"); setMode("dry-run"); };
   $("confirm-allow").onclick = () => {
+    clearInterval(state.confirmTimerHandle);
     $("modal-confirm").classList.remove("open");
     if (state.pendingConfirmId) {
       post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: true });
@@ -976,6 +1588,7 @@
     }
   };
   $("confirm-deny").onclick = () => {
+    clearInterval(state.confirmTimerHandle);
     $("modal-confirm").classList.remove("open");
     if (state.pendingConfirmId) {
       post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: false });
@@ -993,29 +1606,76 @@
         renderApps(msg.apps);
         renderHistory(msg.history);
         renderBrain(msg.brain_status, msg.brain_note);
+        renderHotkeys(msg.hotkeys);
+        syncWindowSize();
         break;
       case "navigate":
         if (msg.view) setView(msg.view);
+        break;
+      case "trigger_voice":
+        if (state.recordingAudio) stopRecording(true);
+        else startRecording();
+        break;
+      case "hotkeys_status_updated":
+        renderHotkeys(msg.hotkeys);
         break;
       case "apps_list":
         renderApps(msg.apps);
         break;
       case "brain_state":
-        if (!state.running) renderBrain(msg.status, msg.note);
+        if (!state.running && !state.recordingAudio) renderBrain(msg.status, msg.note);
         break;
       case "settings_saved":
         renderConfig(msg.config);
         renderKeys(msg.keys);
+        $("settings-msg").className = "banner ok";
         $("settings-msg").textContent = msg.message;
         $("settings-msg").style.display = "flex";
         break;
-      case "compat_models":
-        renderCompatModels(msg.models, msg.error);
+      case "provider_tested": {
+        const caps = msg.capabilities || {};
+        $("provider-caps").innerHTML = [
+          `<span class="badge ${caps.planner ? "done" : "warn"}">Planner ${caps.planner ? "OK" : "No"}</span>`,
+          `<span class="badge ${caps.decider ? "done" : "warn"}">Decider ${caps.decider ? "OK" : "No"}</span>`,
+          `<span class="badge ${caps.stt ? "done" : "warn"}">Voice STT ${caps.stt ? "OK" : "Separate"}</span>`,
+          `<span class="badge ${caps.local ? "done" : ""}">${caps.local ? "Local Loopback" : "Cloud"}</span>`,
+          msg.vision_ok === true ? '<span class="badge done">Vision Verified</span>'
+            : msg.vision_ok === false ? '<span class="badge failed">Vision Failed</span>' : ""
+        ].join("");
+        $("provider-note").textContent = caps.note || "";
+        $("test-provider-msg").textContent = msg.message || "";
+        const sel = $("discovered-models");
+        sel.innerHTML = '<option value="">Choose model...</option>';
+        for (const id of (msg.models || [])) {
+          const o = document.createElement("option");
+          o.value = id; o.textContent = id;
+          sel.appendChild(o);
+        }
+        $("discovered-count").textContent = String((msg.models || []).length);
+        break;
+      }
+      case "voice_transcript":
+        renderBrain(state.recordingAudio ? "recording" : (state.running ? "running" : "connected"), null);
+        if (msg.error) { showToast(msg.error); break; }
+        if (msg.is_stop) {
+          if (state.recordingAudio) stopRecording(false);
+          showToast("Stopped by voice command.");
+          break;
+        }
+        if (msg.text) {
+          $("task-input").value = msg.text;
+          if (msg.is_final) $("task-input").focus();
+          syncWindowSize();
+        }
+        break;
+      case "voice_out_audio":
+        if (msg.pcm_b64) playPcm24k(msg.pcm_b64);
         break;
       case "task_started":
         state.running = true;
+        setDrawerOpen(true);
         $("btn-run").disabled = true;
-        $("btn-stop").style.display = "inline-flex";
+        $("btn-stop").hidden = false;
         $("live-card").style.display = "flex";
         $("live-title").textContent = msg.title;
         $("live-badge").className = "badge running";
@@ -1024,6 +1684,7 @@
         $("live-steps").innerHTML = "";
         $("live-log").textContent = "";
         renderBrain("running", null);
+        syncWindowSize();
         break;
       case "status_label":
         $("status-text").textContent = msg.label;
@@ -1031,37 +1692,61 @@
       case "say":
         $("live-say").textContent = msg.text;
         $("live-say").style.display = "block";
+        if ($("cfg-speech-out").checked && "speechSynthesis" in window && msg.text) {
+          try { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg.text)); } catch {}
+        }
+        syncWindowSize();
         break;
       case "steps_updated":
         renderSteps(msg.steps);
+        syncWindowSize();
         break;
       case "log_line":
-        $("live-log").textContent += (msg.line + "\n");
+        $("live-log").textContent += msg.line + "\n";
         break;
       case "disclosure_needed":
+        setDrawerOpen(true);
         $("disclosure-prompt").textContent = msg.prompt;
         $("modal-disclosure").classList.add("open");
         break;
-      case "confirm_needed":
+      case "confirm_needed": {
+        setDrawerOpen(true);
         state.pendingConfirmId = msg.confirm_id;
         $("confirm-summary").textContent = msg.summary;
         $("modal-confirm").classList.add("open");
+        const total = Math.max(10, Math.round(msg.countdown_s || 60));
+        let rem = total;
+        clearInterval(state.confirmTimerHandle);
+        $("confirm-timer").textContent = `${rem}s`;
+        $("confirm-bar").style.width = "100%";
+        state.confirmTimerHandle = setInterval(() => {
+          rem = Math.max(0, rem - 1);
+          $("confirm-timer").textContent = `${rem}s`;
+          $("confirm-bar").style.width = `${Math.round((rem / total) * 100)}%`;
+        }, 1000);
         break;
+      }
       case "task_finished":
         state.running = false;
         state.pendingConfirmId = null;
+        clearInterval(state.confirmTimerHandle);
         $("modal-disclosure").classList.remove("open");
         $("modal-confirm").classList.remove("open");
         $("btn-run").disabled = false;
-        $("btn-stop").style.display = "none";
+        $("btn-stop").hidden = true;
         $("live-badge").className = "badge " + (msg.landed ? "done" : "failed");
-        $("live-badge").textContent = msg.landed ? "Done" : "Stopped";
-        if (msg.summary && $("live-say").style.display === "none") {
+        $("live-badge").textContent = msg.landed ? "Done" : "Attention needed";
+        $("live-steps").querySelectorAll(".badge.running").forEach((b) => {
+          b.className = "badge " + (msg.landed ? "done" : "failed");
+          b.textContent = msg.landed ? "done" : "stopped";
+        });
+        if (msg.summary && ($("live-say").style.display === "none" || !msg.landed)) {
           $("live-say").textContent = msg.summary;
           $("live-say").style.display = "block";
         }
-        renderBrain("connected", null);
+        renderBrain(msg.landed ? "connected" : "attention", null);
         renderHistory(msg.history);
+        syncWindowSize();
         break;
       case "error_toast":
         showToast(msg.message);

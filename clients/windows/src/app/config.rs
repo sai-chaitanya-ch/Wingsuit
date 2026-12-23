@@ -6,8 +6,21 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use wingsuit_client_core::consent;
 
+use super::hotkey::{DEFAULT_HOTKEY, DEFAULT_VOICE_HOTKEY};
+
 const MAX_HISTORY: usize = 100;
 pub const DEFAULT_OPENAI_COMPATIBLE_BASE_URL: &str = "http://localhost:8000/v1";
+pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
+pub const DEFAULT_LMSTUDIO_BASE_URL: &str = "http://localhost:1234/v1";
+pub const DEFAULT_WHISPER_LOCAL_BASE_URL: &str = "http://127.0.0.1:8178/v1";
+
+fn default_hotkey() -> String {
+    DEFAULT_HOTKEY.to_string()
+}
+
+fn default_voice_hotkey() -> String {
+    DEFAULT_VOICE_HOTKEY.to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
@@ -17,6 +30,20 @@ pub struct AppConfig {
     pub drive_allowed: bool,
     #[serde(default)]
     pub openai_compatible_base_url: String,
+    #[serde(default)]
+    pub ollama_base_url: String,
+    #[serde(default)]
+    pub lmstudio_base_url: String,
+    #[serde(default)]
+    pub whisper_local_base_url: String,
+    #[serde(default = "default_hotkey")]
+    pub hotkey: String,
+    #[serde(default = "default_voice_hotkey")]
+    pub voice_hotkey: String,
+    #[serde(default)]
+    pub voice_auto_run: bool,
+    #[serde(default)]
+    pub speech_output: bool,
 }
 
 impl Default for AppConfig {
@@ -27,6 +54,13 @@ impl Default for AppConfig {
             stt: "openai:gpt-4o-mini-transcribe".into(),
             drive_allowed: false,
             openai_compatible_base_url: String::new(),
+            ollama_base_url: String::new(),
+            lmstudio_base_url: String::new(),
+            whisper_local_base_url: String::new(),
+            hotkey: default_hotkey(),
+            voice_hotkey: default_voice_hotkey(),
+            voice_auto_run: false,
+            speech_output: false,
         }
     }
 }
@@ -197,19 +231,66 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                 }
                 _ => {}
             }
-        } else if section == "base_urls" && key == "openai-compatible" {
-            if let Some(s) = parse_toml_string(val) {
-                cfg.openai_compatible_base_url = s;
+        } else if section == "base_urls" {
+            match key {
+                "openai-compatible" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.openai_compatible_base_url = s;
+                    }
+                }
+                "ollama" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.ollama_base_url = s;
+                    }
+                }
+                "lmstudio" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.lmstudio_base_url = s;
+                    }
+                }
+                "whisper-local" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.whisper_local_base_url = s;
+                    }
+                }
+                _ => {}
+            }
+        } else if section == "windows_ui" {
+            match key {
+                "hotkey" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.hotkey = s;
+                    }
+                }
+                "voice_hotkey" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.voice_hotkey = s;
+                    }
+                }
+                "voice_auto_run" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.voice_auto_run = b;
+                    }
+                }
+                "speech_output" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.speech_output = b;
+                    }
+                }
+                _ => {}
             }
         }
     }
     cfg
 }
 
-/// Update `provider`, `decider`, `stt`, `drive_allowed`, and `[base_urls].openai-compatible`
-/// in `config.toml` without clobbering user comments or other `[section]` tables.
+/// Update root config, `[base_urls]`, and `[windows_ui]` in `config.toml`
+/// without clobbering user comments or unrelated `[section]` tables.
 pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
-    let normalized_base_url = validate_base_url(&cfg.openai_compatible_base_url)?;
+    let norm_compat = validate_base_url(&cfg.openai_compatible_base_url)?;
+    let norm_ollama = validate_base_url(&cfg.ollama_base_url)?;
+    let norm_lmstudio = validate_base_url(&cfg.lmstudio_base_url)?;
+    let norm_whisper = validate_base_url(&cfg.whisper_local_base_url)?;
     if let Some(parent) = path.parent() {
         consent::create_private_dir(parent).map_err(|e| format!("cannot create config folder: {e}"))?;
     }
@@ -217,7 +298,9 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut header_lines: Vec<String> = Vec::new();
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
-    let managed = ["provider", "decider", "stt", "drive_allowed"];
+    let managed_root = ["provider", "decider", "stt", "drive_allowed"];
+    let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
+    let managed_ui = ["hotkey", "voice_hotkey", "voice_auto_run", "speech_output"];
     for line in existing.lines() {
         let trimmed = line.trim();
         if in_root && trimmed.starts_with('[') && trimmed.ends_with(']') {
@@ -226,7 +309,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         if in_root {
             if let Some((k, _)) = trimmed.split_once('=')
                 && !trimmed.starts_with('#')
-                && managed.contains(&k.trim())
+                && managed_root.contains(&k.trim())
             {
                 continue;
             }
@@ -236,58 +319,90 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         }
     }
 
+    let emit_urls = |dst: &mut Vec<String>, wrote: &mut bool| {
+        if *wrote {
+            return;
+        }
+        for (k, v) in [
+            ("openai-compatible", &norm_compat),
+            ("ollama", &norm_ollama),
+            ("lmstudio", &norm_lmstudio),
+            ("whisper-local", &norm_whisper),
+        ] {
+            if !v.is_empty() {
+                dst.push(format!("{k} = {}", format_toml_string(v)));
+            }
+        }
+        *wrote = true;
+    };
+
+    let emit_ui = |dst: &mut Vec<String>, wrote: &mut bool| {
+        if *wrote {
+            return;
+        }
+        dst.push(format!("hotkey = {}", format_toml_string(&cfg.hotkey)));
+        dst.push(format!("voice_hotkey = {}", format_toml_string(&cfg.voice_hotkey)));
+        dst.push(format!("voice_auto_run = {}", cfg.voice_auto_run));
+        dst.push(format!("speech_output = {}", cfg.speech_output));
+        *wrote = true;
+    };
+
     let mut updated_tail: Vec<String> = Vec::new();
     let mut current_sec = String::new();
     let mut saw_base_urls = false;
-    let mut wrote_compat = false;
+    let mut wrote_urls = false;
+    let mut saw_ui = false;
+    let mut wrote_ui = false;
     for line in &tail_lines {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            if current_sec == "base_urls" && !wrote_compat && !normalized_base_url.is_empty() {
-                updated_tail.push(format!(
-                    "openai-compatible = {}",
-                    format_toml_string(&normalized_base_url)
-                ));
-                wrote_compat = true;
+            if current_sec == "base_urls" {
+                emit_urls(&mut updated_tail, &mut wrote_urls);
+            } else if current_sec == "windows_ui" {
+                emit_ui(&mut updated_tail, &mut wrote_ui);
             }
             current_sec = trimmed[1..trimmed.len() - 1].trim().to_string();
             if current_sec == "base_urls" {
                 saw_base_urls = true;
+            } else if current_sec == "windows_ui" {
+                saw_ui = true;
             }
             updated_tail.push(line.clone());
             continue;
         }
-        if current_sec == "base_urls"
-            && !trimmed.starts_with('#')
+        if !trimmed.starts_with('#')
             && let Some((k, _)) = trimmed.split_once('=')
-            && k.trim() == "openai-compatible"
         {
-            if !normalized_base_url.is_empty() && !wrote_compat {
-                updated_tail.push(format!(
-                    "openai-compatible = {}",
-                    format_toml_string(&normalized_base_url)
-                ));
-                wrote_compat = true;
+            if current_sec == "base_urls" && managed_urls.contains(&k.trim()) {
+                continue;
             }
-            continue;
+            if current_sec == "windows_ui" && managed_ui.contains(&k.trim()) {
+                continue;
+            }
         }
         updated_tail.push(line.clone());
     }
-    if current_sec == "base_urls" && !wrote_compat && !normalized_base_url.is_empty() {
-        updated_tail.push(format!(
-            "openai-compatible = {}",
-            format_toml_string(&normalized_base_url)
-        ));
+    if current_sec == "base_urls" {
+        emit_urls(&mut updated_tail, &mut wrote_urls);
+    } else if current_sec == "windows_ui" {
+        emit_ui(&mut updated_tail, &mut wrote_ui);
     }
-    if !saw_base_urls && !normalized_base_url.is_empty() {
+    let any_urls = [&norm_compat, &norm_ollama, &norm_lmstudio, &norm_whisper]
+        .into_iter()
+        .any(|s| !s.is_empty());
+    if !saw_base_urls && any_urls {
         if !updated_tail.is_empty() && !updated_tail.last().is_some_and(|l| l.trim().is_empty()) {
             updated_tail.push(String::new());
         }
         updated_tail.push("[base_urls]".into());
-        updated_tail.push(format!(
-            "openai-compatible = {}",
-            format_toml_string(&normalized_base_url)
-        ));
+        emit_urls(&mut updated_tail, &mut wrote_urls);
+    }
+    if !saw_ui {
+        if !updated_tail.is_empty() && !updated_tail.last().is_some_and(|l| l.trim().is_empty()) {
+            updated_tail.push(String::new());
+        }
+        updated_tail.push("[windows_ui]".into());
+        emit_ui(&mut updated_tail, &mut wrote_ui);
     }
 
     let mut out = Vec::new();
@@ -418,6 +533,9 @@ mod tests {
 
         let mut cfg = load_config_from(&path);
         cfg.openai_compatible_base_url = "http://localhost:20128/v1/".into();
+        cfg.hotkey = "Ctrl+Shift+Space".into();
+        cfg.voice_hotkey = "Ctrl+Shift+V".into();
+        cfg.voice_auto_run = true;
         save_config_to(&path, &cfg).unwrap();
 
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -426,19 +544,20 @@ mod tests {
             saved.contains("openai-compatible = \"http://localhost:20128/v1\""),
             "{saved}"
         );
+        assert!(saved.contains("[windows_ui]"), "{saved}");
         let reloaded = load_config_from(&path);
         assert_eq!(reloaded.openai_compatible_base_url, "http://localhost:20128/v1");
+        assert_eq!(reloaded.ollama_base_url, "http://localhost:11434/v1");
+        assert_eq!(reloaded.hotkey, "Ctrl+Shift+Space");
+        assert_eq!(reloaded.voice_hotkey, "Ctrl+Shift+V");
+        assert!(reloaded.voice_auto_run);
 
         // Clearing removes only openai-compatible while preserving other [base_urls].
         cfg.openai_compatible_base_url = String::new();
         save_config_to(&path, &cfg).unwrap();
         let cleared = load_config_from(&path);
         assert_eq!(cleared.openai_compatible_base_url, "");
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("ollama = \"http://localhost:11434/v1\"")
-        );
+        assert_eq!(cleared.ollama_base_url, "http://localhost:11434/v1");
 
         // Reject unsafe URLs cleanly.
         assert!(validate_base_url("http://user:pass@localhost:20128/v1").is_err());

@@ -154,6 +154,13 @@ def test_windows_deny_check_stays_fast_at_the_type_cap():
         expanded = min(_deny_seconds(WINDOWS_DENY_COMMAND, _expanded, text) for _ in range(3))
         assert raw + normalized + expanded < 0.05, (unit, raw, normalized, expanded)
 
+    # Confirm O(N) newline optimization preserves every newline command-position deny.
+    from wingsuit.safety.gate import windows_deny
+
+    for danger in ("echo \ndel C:\\x", "foo\r\ndel C:\\x", "\n\n\nRemove-Item C:\\x", "foo\n \ndel C:\\x"):
+        assert WINDOWS_DENY_COMMAND.search(danger), danger
+        assert windows_deny(danger), danger
+
 
 def test_windows_launch_check_stays_fast_at_the_type_cap():
     # The %COMSPEC%, switch value and -EncodedCommand scan: every shell word

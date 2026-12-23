@@ -153,6 +153,7 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    pub voice_out: Vec<Vec<u8>>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
 }
@@ -184,6 +185,7 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            voice_out: Vec::new(),
             refusals: Vec::new(),
         }
     }
@@ -326,6 +328,26 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Stream raw 24 kHz mono PCM16 audio chunk (`MediaKind::AudioIn`) to the brain.
+    pub fn send_audio_pcm(&mut self, pcm24k: &[u8]) -> Result<(), String> {
+        if pcm24k.is_empty() {
+            return Ok(());
+        }
+        self.seq += 1;
+        let payload = media::encode(MediaKind::AudioIn, self.now(), self.seq, pcm24k);
+        self.t.send_binary(payload)
+    }
+
+    /// Signal end of push-to-talk utterance (`input.audio.end`).
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// Drain any agent speech output (`MediaKind::VoiceOut` 24 kHz PCM16) received since last call.
+    pub fn take_voice_out(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.voice_out)
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
@@ -435,7 +457,14 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(bytes)) => {
+                if let Ok((MediaKind::VoiceOut, _, _, payload)) = media::decode(&bytes)
+                    && !payload.is_empty()
+                {
+                    self.voice_out.push(payload.to_vec());
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err(closed(self.t.close_reason())),
             Some(Incoming::Text(t)) => t,
         };

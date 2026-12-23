@@ -8,13 +8,17 @@ use serde_json::Value;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, pwstr_from_str,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, pwstr_from_str,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 
 const UI_HTML: &str = include_str!("ui.html");
+const EMBEDDED_URL: &str = "https://wingsuit.local/";
 
 pub struct WebViewHost {
     controller: ICoreWebView2Controller,
@@ -47,11 +51,13 @@ impl WebViewHost {
                 .map_err(|e| format!("WebView2 environment error: {e}"))?
         };
 
+        let env_for_ctrl = env.clone();
         let controller = {
             let (tx, rx) = mpsc::channel();
             CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
                 Box::new(move |handler| unsafe {
-                    env.CreateCoreWebView2Controller(parent, &handler)
+                    env_for_ctrl
+                        .CreateCoreWebView2Controller(parent, &handler)
                         .map_err(webview2_com::Error::WindowsError)
                 }),
                 Box::new(move |error_code, ctrl| {
@@ -96,6 +102,50 @@ impl WebViewHost {
                 let _ = p2.SetPreferredColorScheme(scheme);
             }
 
+            // Serve embedded UI on a secure local HTTPS virtual origin so Web Audio
+            // and navigator.mediaDevices.getUserMedia work without opening a port or writing files.
+            let _ = webview.AddWebResourceRequestedFilter(
+                &HSTRING::from("https://wingsuit.local/*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            );
+            let mut res_token = 0i64;
+            let env_for_res = env.clone();
+            let _ = webview.add_WebResourceRequested(
+                &WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    if let Some(args) = args
+                        && let Ok(req) = args.Request()
+                    {
+                        let mut uri = PWSTR(ptr::null_mut());
+                        let target = if req.Uri(&mut uri).is_ok() {
+                            CoTaskMemPWSTR::from(uri).to_string()
+                        } else {
+                            String::new()
+                        };
+                        if target == EMBEDDED_URL {
+                            if let Some(stream) = html_mem_stream(UI_HTML.as_bytes())
+                                && let Ok(resp) = env_for_res.CreateWebResourceResponse(
+                                    &stream,
+                                    200,
+                                    &HSTRING::from("OK"),
+                                    &HSTRING::from("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store"),
+                                )
+                            {
+                                let _ = args.SetResponse(&resp);
+                            }
+                        } else if let Ok(resp) = env_for_res.CreateWebResourceResponse(
+                            None,
+                            404,
+                            &HSTRING::from("Not Found"),
+                            &HSTRING::from(""),
+                        ) {
+                            let _ = args.SetResponse(&resp);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut res_token,
+            );
+
             // Block any external navigation or popup windows outside the embedded document.
             let mut nav_token = 0i64;
             let _ = webview.add_NavigationStarting(
@@ -104,8 +154,7 @@ impl WebViewHost {
                         let mut uri = PWSTR(ptr::null_mut());
                         if args.Uri(&mut uri).is_ok() {
                             let s = CoTaskMemPWSTR::from(uri).to_string();
-                            let allow = s == "about:blank" || s.starts_with("data:text/html");
-                            if !allow {
+                            if !is_embedded_origin_uri(&s) {
                                 let _ = args.SetCancel(true);
                             }
                         }
@@ -126,6 +175,36 @@ impl WebViewHost {
                 &mut win_token,
             );
 
+            // Allow microphone access strictly for the embedded Wingsuit UI origin;
+            // deny camera, location, clipboard, notifications, or external URLs.
+            let mut perm_token = 0i64;
+            let _ = webview.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                    if let Some(args) = args {
+                        let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                        let mut uri = PWSTR(ptr::null_mut());
+                        let _ = args.PermissionKind(&mut kind);
+                        let origin_ok = if args.Uri(&mut uri).is_ok() {
+                            let s = CoTaskMemPWSTR::from(uri).to_string();
+                            is_embedded_origin_uri(&s)
+                        } else {
+                            false
+                        };
+                        let state = if is_microphone_permission_allowed(
+                            kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                            origin_ok,
+                        ) {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        };
+                        let _ = args.SetState(state);
+                    }
+                    Ok(())
+                })),
+                &mut perm_token,
+            );
+
             let mut msg_token = 0i64;
             webview
                 .add_WebMessageReceived(
@@ -143,10 +222,9 @@ impl WebViewHost {
                 )
                 .map_err(|e| format!("WebMessageReceived: {e}"))?;
 
-            let html_w = HSTRING::from(UI_HTML);
             webview
-                .NavigateToString(&html_w)
-                .map_err(|e| format!("NavigateToString: {e}"))?;
+                .Navigate(&HSTRING::from(EMBEDDED_URL))
+                .map_err(|e| format!("Navigate: {e}"))?;
 
             Ok(Self { controller, webview })
         }
@@ -176,9 +254,63 @@ impl WebViewHost {
     }
 }
 
+unsafe fn html_mem_stream(bytes: &[u8]) -> Option<windows::Win32::System::Com::IStream> {
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+        let ptr = GlobalLock(hmem);
+        if ptr.is_null() {
+            return None;
+        }
+        ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+        let _ = GlobalUnlock(hmem);
+        CreateStreamOnHGlobal(hmem, true).ok()
+    }
+}
+
+fn is_embedded_origin_uri(uri: &str) -> bool {
+    uri == EMBEDDED_URL
+}
+
+fn is_microphone_permission_allowed(is_microphone: bool, origin_ok: bool) -> bool {
+    is_microphone && origin_ok
+}
+
 fn webview_data_dir() -> Result<PathBuf, String> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(local).join("Wingsuit").join("WebView2"));
     }
     Ok(std::env::temp_dir().join("Wingsuit").join("WebView2"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn microphone_permission_is_scoped_strictly_to_embedded_origins() {
+        assert!(is_microphone_permission_allowed(
+            true,
+            is_embedded_origin_uri("https://wingsuit.local/")
+        ));
+        assert!(!is_microphone_permission_allowed(
+            false,
+            is_embedded_origin_uri("https://wingsuit.local/")
+        ));
+        assert!(!is_microphone_permission_allowed(
+            true,
+            is_embedded_origin_uri("https://wingsuit.local/other")
+        ));
+        assert!(!is_microphone_permission_allowed(
+            true,
+            is_embedded_origin_uri("https://example.com")
+        ));
+        assert!(!is_microphone_permission_allowed(
+            true,
+            is_embedded_origin_uri("http://localhost:20128")
+        ));
+        assert!(!is_microphone_permission_allowed(
+            true,
+            is_embedded_origin_uri("about:blank")
+        ));
+    }
 }

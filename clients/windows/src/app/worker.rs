@@ -2,7 +2,9 @@
 //! disclosure/Drive consent, confirmations, live steps, and task history.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,7 +20,24 @@ use wingsuit_client_core::transport::WsTransport;
 
 use super::config::{self, AppConfig, StepRecord, TaskHistoryItem};
 use super::creds::{self, KeyStatus};
+use super::hotkey::{self, HotkeysState};
 use crate::{CLIENT_NAME, brain, win};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Verified 64x32 RGB PNG (left half #FF0000 red, right half #0000FF blue) for vision capability tests.
+const VISION_TEST_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAAT0lEQVR4nNXOAQ0AIBCAQJ7+nTWE+zmuAMxh17BbkDiJkziJkziJkziJkziJkziJkziJkziJkziJkziJkziJkziJkziJkziJkziJ8/fAqwvi8QI/9d5r1gAAAABJRU5ErkJggg==";
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct ProviderCapabilities {
+    pub planner: bool,
+    pub decider: bool,
+    pub stt: bool,
+    pub local: bool,
+    pub vision_probe_supported: bool,
+    pub note: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -27,6 +46,14 @@ pub enum UiCommand {
     RefreshApps,
     StartTask {
         text: String,
+        mode: String,
+        target_app: Option<String>,
+        drive_consented: bool,
+    },
+    TranscribeAudio {
+        pcm_b64: String,
+        is_final: bool,
+        auto_run: bool,
         mode: String,
         target_app: Option<String>,
         drive_consented: bool,
@@ -46,10 +73,37 @@ pub enum UiCommand {
         drive_allowed: bool,
         #[serde(default)]
         openai_compatible_base_url: String,
+        #[serde(default)]
+        ollama_base_url: String,
+        #[serde(default)]
+        lmstudio_base_url: String,
+        #[serde(default)]
+        whisper_local_base_url: String,
+        #[serde(default)]
+        hotkey: Option<String>,
+        #[serde(default)]
+        voice_hotkey: Option<String>,
+        #[serde(default)]
+        voice_auto_run: bool,
+        #[serde(default)]
+        speech_output: bool,
+    },
+    SetHotkeys {
+        hotkey: String,
+        voice_hotkey: String,
     },
     FetchCompatModels {
         #[serde(default)]
         base_url: Option<String>,
+    },
+    TestProvider {
+        vendor: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        base_url: Option<String>,
+        #[serde(default)]
+        check_vision: bool,
     },
     SaveKey {
         account: String,
@@ -65,13 +119,14 @@ pub enum UiCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
     Bootstrap {
-        config: AppConfig,
+        config: Box<AppConfig>,
         keys: Vec<KeyStatus>,
         apps: Vec<String>,
         history: Vec<TaskHistoryItem>,
         brain_status: String,
         brain_note: Option<String>,
         drive_warning: String,
+        hotkeys: HotkeysState,
     },
     AppsList {
         apps: Vec<String>,
@@ -85,10 +140,39 @@ pub enum UiEvent {
         keys: Vec<KeyStatus>,
         message: String,
     },
+    ApplyHotkeys {
+        preferred_launch: String,
+        preferred_voice: String,
+    },
+    HotkeysStatusUpdated {
+        hotkeys: HotkeysState,
+    },
     CompatModels {
         base_url: String,
         models: Vec<String>,
         error: Option<String>,
+    },
+    ProviderTested {
+        vendor: String,
+        model: String,
+        base_url: String,
+        ok: bool,
+        auth_ok: Option<bool>,
+        vision_ok: Option<bool>,
+        models: Vec<String>,
+        capabilities: ProviderCapabilities,
+        message: String,
+    },
+    VoiceTranscript {
+        text: String,
+        is_final: bool,
+        is_stop: bool,
+        auto_run: bool,
+        local: bool,
+        error: Option<String>,
+    },
+    VoiceOutAudio {
+        pcm_b64: String,
     },
     TaskStarted {
         id: String,
@@ -130,6 +214,7 @@ pub struct SharedControls {
     pub stop_requested: AtomicBool,
     pending_disclosure: Mutex<Option<mpsc::Sender<bool>>>,
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
+    hotkeys: Mutex<HotkeysState>,
 }
 
 impl Default for SharedControls {
@@ -138,11 +223,19 @@ impl Default for SharedControls {
             stop_requested: AtomicBool::new(false),
             pending_disclosure: Mutex::new(None),
             pending_confirm: Mutex::new(None),
+            hotkeys: Mutex::new(HotkeysState::default()),
         }
     }
 }
 
 impl SharedControls {
+    pub fn set_hotkeys_state(&self, state: HotkeysState) {
+        *self.hotkeys.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+
+    pub fn get_hotkeys_state(&self) -> HotkeysState {
+        self.hotkeys.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
     pub fn resolve_disclosure(&self, accepted: bool) {
         if let Some(tx) = self.pending_disclosure.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = tx.send(accepted);
@@ -224,13 +317,14 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         Err(e) => ("unreachable".to_string(), Some(e)),
                     };
                     notify(UiEvent::Bootstrap {
-                        config: cfg,
+                        config: Box::new(cfg),
                         keys: creds::statuses(),
                         apps: shareable_apps(),
                         history: load_history(),
                         brain_status: status,
                         brain_note: bnote,
                         drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
+                        hotkeys: shared_w.get_hotkeys_state(),
                     });
                 }
                 UiCommand::RefreshApps => {
@@ -242,7 +336,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     stt,
                     drive_allowed,
                     openai_compatible_base_url,
+                    ollama_base_url,
+                    lmstudio_base_url,
+                    whisper_local_base_url,
+                    hotkey: requested_hotkey,
+                    voice_hotkey: requested_voice_hotkey,
+                    voice_auto_run,
+                    speech_output,
                 } => {
+                    let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
                         Ok(u) => u,
                         Err(e) => {
@@ -250,18 +352,79 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             continue;
                         }
                     };
+                    let ollama_url = match config::validate_base_url(&ollama_base_url) {
+                        Ok(u) => u,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let lmstudio_url = match config::validate_base_url(&lmstudio_base_url) {
+                        Ok(u) => u,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let whisper_url = match config::validate_base_url(&whisper_local_base_url) {
+                        Ok(u) => u,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let next_hotkey = match normalize_or_default(
+                        requested_hotkey.as_deref(),
+                        &prev_cfg.hotkey,
+                        hotkey::DEFAULT_HOTKEY,
+                    ) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let next_voice_hotkey = match normalize_or_default(
+                        requested_voice_hotkey.as_deref(),
+                        &prev_cfg.voice_hotkey,
+                        hotkey::DEFAULT_VOICE_HOTKEY,
+                    ) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let cur_hk = shared_w.get_hotkeys_state();
+                    let hotkeys_changed = next_hotkey != prev_cfg.hotkey
+                        || next_voice_hotkey != prev_cfg.voice_hotkey
+                        || cur_hk.launcher.state != "registered"
+                        || cur_hk.voice.state != "registered";
                     let cfg = AppConfig {
                         provider: provider.trim().to_string(),
                         decider: decider.trim().to_string(),
                         stt: stt.trim().to_string(),
                         drive_allowed,
                         openai_compatible_base_url: compat_url,
+                        ollama_base_url: ollama_url,
+                        lmstudio_base_url: lmstudio_url,
+                        whisper_local_base_url: whisper_url,
+                        hotkey: next_hotkey.clone(),
+                        voice_hotkey: next_voice_hotkey.clone(),
+                        voice_auto_run,
+                        speech_output,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
                             notify(UiEvent::ErrorToast { message: e });
                             continue;
                         }
+                    }
+                    if hotkeys_changed {
+                        notify(UiEvent::ApplyHotkeys {
+                            preferred_launch: next_hotkey,
+                            preferred_voice: next_voice_hotkey,
+                        });
                     }
                     brain_hold = None;
                     let msg = match ensure_brain(&mut brain_hold, &notify) {
@@ -286,6 +449,45 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         message: msg,
                     });
                 }
+                UiCommand::SetHotkeys {
+                    hotkey: req_launch,
+                    voice_hotkey: req_voice,
+                } => {
+                    let mut cfg = load_app_config();
+                    let next_launch = match normalize_or_default(Some(&req_launch), &cfg.hotkey, hotkey::DEFAULT_HOTKEY)
+                    {
+                        Ok(h) => h,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let next_voice =
+                        match normalize_or_default(Some(&req_voice), &cfg.voice_hotkey, hotkey::DEFAULT_VOICE_HOTKEY) {
+                            Ok(h) => h,
+                            Err(e) => {
+                                notify(UiEvent::ErrorToast { message: e });
+                                continue;
+                            }
+                        };
+                    cfg.hotkey = next_launch.clone();
+                    cfg.voice_hotkey = next_voice.clone();
+                    if let Some(p) = config::config_path()
+                        && let Err(e) = config::save_config_to(&p, &cfg)
+                    {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    notify(UiEvent::ApplyHotkeys {
+                        preferred_launch: next_launch,
+                        preferred_voice: next_voice,
+                    });
+                    notify(UiEvent::SettingsSaved {
+                        config: cfg,
+                        keys: creds::statuses(),
+                        message: "Global shortcuts updated.".into(),
+                    });
+                }
                 UiCommand::FetchCompatModels { base_url } => {
                     let effective = resolve_compat_base_url(base_url.as_deref());
                     match fetch_compat_models(&effective, creds::value_for("OPENAI_COMPATIBLE_API_KEY").as_deref()) {
@@ -300,6 +502,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             error: Some(err),
                         }),
                     }
+                }
+                UiCommand::TestProvider {
+                    vendor,
+                    model,
+                    base_url,
+                    check_vision,
+                } => {
+                    let res = test_provider_connection(&vendor, &model, base_url.as_deref(), check_vision);
+                    notify(res);
                 }
                 UiCommand::SaveKey { account, value } => {
                     if let Err(e) = creds::save(&account, &value) {
@@ -335,11 +546,26 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         continue;
                     }
                     brain_hold = None;
-                    let _ = ensure_brain(&mut brain_hold, &notify);
+                    let note = match ensure_brain(&mut brain_hold, &notify) {
+                        Ok(n) => {
+                            notify(UiEvent::BrainState {
+                                status: "connected".into(),
+                                note: n,
+                            });
+                            format!("{account} removed from Windows Credential Manager.")
+                        }
+                        Err(e) => {
+                            notify(UiEvent::BrainState {
+                                status: "unreachable".into(),
+                                note: Some(e.clone()),
+                            });
+                            format!("{account} removed, brain restart failed: {e}")
+                        }
+                    };
                     notify(UiEvent::SettingsSaved {
                         config: load_app_config(),
                         keys: creds::statuses(),
-                        message: format!("{account} removed from Windows Credential Manager."),
+                        message: note,
                     });
                 }
                 UiCommand::ClearHistory => {
@@ -347,7 +573,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         let _ = std::fs::write(&p, "[]");
                     }
                     notify(UiEvent::Bootstrap {
-                        config: load_app_config(),
+                        config: Box::new(load_app_config()),
                         keys: creds::statuses(),
                         apps: shareable_apps(),
                         history: Vec::new(),
@@ -358,7 +584,64 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         },
                         brain_note: None,
                         drive_warning: String::new(),
+                        hotkeys: shared_w.get_hotkeys_state(),
                     });
+                }
+                UiCommand::TranscribeAudio {
+                    pcm_b64,
+                    is_final,
+                    auto_run,
+                    mode,
+                    target_app,
+                    drive_consented,
+                } => {
+                    let out = transcribe_audio_pcm(&pcm_b64, is_final, auto_run, &shared_w, &notify);
+                    let run_text = if out.error.is_none()
+                        && out.is_final
+                        && out.auto_run
+                        && !out.is_stop
+                        && !out.text.trim().is_empty()
+                    {
+                        Some(out.text.clone())
+                    } else {
+                        None
+                    };
+                    if out.is_stop {
+                        shared_w.stop_requested.store(true, Ordering::SeqCst);
+                        shared_w.cancel_prompts();
+                    }
+                    notify(UiEvent::VoiceTranscript {
+                        text: out.text,
+                        is_final: out.is_final,
+                        is_stop: out.is_stop,
+                        auto_run: out.auto_run,
+                        local: out.local,
+                        error: out.error,
+                    });
+                    if let Some(text) = run_text
+                        && !running_w.load(Ordering::SeqCst)
+                    {
+                        shared_w.stop_requested.store(false, Ordering::SeqCst);
+                        running_w.store(true, Ordering::SeqCst);
+                        let result = run_task(
+                            &text,
+                            &mode,
+                            target_app.as_deref(),
+                            drive_consented,
+                            &mut brain_hold,
+                            &shared_w,
+                            &notify,
+                        );
+                        running_w.store(false, Ordering::SeqCst);
+                        shared_w.cancel_prompts();
+                        if let Err(e) = result {
+                            notify(UiEvent::TaskFinished {
+                                landed: false,
+                                summary: e,
+                                history: load_history(),
+                            });
+                        }
+                    }
                 }
                 UiCommand::StopTask => {
                     shared_w.stop_requested.store(true, Ordering::SeqCst);
@@ -606,12 +889,9 @@ fn run_task(
     });
 
     // Enforce ~/.wingsuit/client-consent.json disclosure prompt before sending the first frame.
-    let compat_cfg_url = load_app_config().openai_compatible_base_url;
-    let lookup_base = |vendor: &str| {
-        disclosure::env_base_url(vendor).or_else(|| {
-            (vendor == "openai-compatible" && !compat_cfg_url.trim().is_empty()).then(|| compat_cfg_url.clone())
-        })
-    };
+    let app_cfg = load_app_config();
+    let speech_out_enabled = app_cfg.speech_output;
+    let lookup_base = |vendor: &str| lookup_configured_base_url(vendor, &app_cfg);
     let mut recipients = disclosure::recipients(&created, &lookup_base);
     recipients.extend(disclosure::brain_recipient(&brain_url));
     let shared_d = Arc::clone(shared);
@@ -645,6 +925,8 @@ fn run_task(
     let mut seen_results = 0usize;
     let mut landed = false;
     let mut summary = String::new();
+    let mut last_error: Option<String> = None;
+    let mut saw_say = false;
 
     client.capture_once()?;
     client.send_text(trimmed)?;
@@ -667,6 +949,15 @@ fn run_task(
             break;
         }
         let event = client.pump(Duration::from_millis(60))?;
+        if speech_out_enabled {
+            for chunk in client.take_voice_out() {
+                notify(UiEvent::VoiceOutAudio {
+                    pcm_b64: b64_encode(&chunk),
+                });
+            }
+        } else {
+            let _ = client.take_voice_out();
+        }
         // Sync new command results into step timeline.
         if client.results.len() > seen_results {
             for r in &client.results[seen_results..] {
@@ -700,6 +991,7 @@ fn run_task(
                     notify(UiEvent::StatusLabel { label: l.label });
                 }
                 BrainEvent::Say(s) => {
+                    saw_say = true;
                     summary = s.text.clone();
                     notify(UiEvent::Say { text: s.text });
                 }
@@ -715,15 +1007,18 @@ fn run_task(
                     notify(UiEvent::StepsUpdated { steps: steps.clone() });
                 }
                 BrainEvent::TaskUpdated(t) => match t.state.as_str() {
-                    "done" => {
-                        landed = true;
-                        if summary.is_empty() {
-                            summary = format!("Finished: {}", t.title);
-                        }
-                        break;
-                    }
-                    "stopped" => {
-                        summary = "Stopped".into();
+                    "done" | "stopped" => {
+                        let (ok, msg) = classify_task_outcome(
+                            mode,
+                            t.state.as_str(),
+                            &t.title,
+                            &steps,
+                            last_error.as_deref(),
+                            saw_say,
+                            &summary,
+                        );
+                        landed = ok;
+                        summary = msg;
                         break;
                     }
                     _ => {}
@@ -732,6 +1027,7 @@ fn run_task(
                     notify(UiEvent::LogLine {
                         line: format!("{}: {}", e.code, e.message),
                     });
+                    last_error = Some(e.message.clone());
                     if matches!(e.code.as_str(), "missing_key" | "dry_run_only") {
                         summary = e.message;
                         break;
@@ -804,6 +1100,464 @@ pub(crate) fn parse_models_response(body: &[u8]) -> Result<Vec<String>, String> 
     Ok(out)
 }
 
+fn is_done_step(line: &str) -> bool {
+    let verb = line.split_whitespace().next().unwrap_or("");
+    verb.eq_ignore_ascii_case("done") || verb.eq_ignore_ascii_case("finish")
+}
+
+fn is_non_action_step(line: &str) -> bool {
+    let verb = line.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        verb.as_str(),
+        "done" | "finish" | "say" | "note" | "task" | "wait" | "inspect"
+    )
+}
+
+pub(crate) fn classify_task_outcome(
+    mode: Mode,
+    task_state: &str,
+    task_title: &str,
+    steps: &[StepRecord],
+    last_error: Option<&str>,
+    saw_say: bool,
+    current_summary: &str,
+) -> (bool, String) {
+    let failed_detail = steps.iter().rfind(|s| s.status == "failed").map(|s| {
+        if s.detail.trim().is_empty() {
+            format!("Step failed: {}", s.line)
+        } else {
+            s.detail.clone()
+        }
+    });
+    let clean_err = last_error.map(str::trim).filter(|s| !s.is_empty());
+
+    if task_state == "stopped" {
+        let msg = clean_err
+            .map(str::to_string)
+            .or(failed_detail)
+            .or_else(|| (!current_summary.trim().is_empty()).then(|| current_summary.to_string()))
+            .unwrap_or_else(|| "Stopped".into());
+        return (false, msg);
+    }
+
+    if task_state == "done" {
+        if let Some(err) = clean_err {
+            return (false, err.to_string());
+        }
+        if let Some(last_fail_idx) = steps.iter().rposition(|s| s.status == "failed") {
+            let recovered = steps[last_fail_idx + 1..]
+                .iter()
+                .any(|s| s.status == "done" && !is_non_action_step(&s.line));
+            if !recovered {
+                return (
+                    false,
+                    failed_detail.unwrap_or_else(|| "Task failed to execute step cleanly.".into()),
+                );
+            }
+        }
+        let has_done = steps.iter().any(|s| is_done_step(&s.line));
+        let has_action_done = steps.iter().any(|s| s.status == "done" && !is_non_action_step(&s.line));
+        if mode != Mode::Guide && saw_say && !has_done && !has_action_done {
+            let q = if current_summary.trim().is_empty() {
+                "Waiting for your answer.".to_string()
+            } else {
+                format!("Needs your input: {}", current_summary.trim())
+            };
+            return (false, q);
+        }
+        let msg = if current_summary.trim().is_empty() {
+            format!("Finished: {task_title}")
+        } else {
+            current_summary.to_string()
+        };
+        return (true, msg);
+    }
+
+    (false, current_summary.to_string())
+}
+
+fn normalize_or_default(req: Option<&str>, current: &str, default_val: &str) -> Result<String, String> {
+    match req.map(str::trim) {
+        Some(raw) if !raw.is_empty() => hotkey::normalize_hotkey(raw),
+        Some(_) => Ok(default_val.to_string()),
+        None => {
+            if current.trim().is_empty() {
+                Ok(default_val.to_string())
+            } else {
+                Ok(current.to_string())
+            }
+        }
+    }
+}
+
+pub(crate) fn lookup_configured_base_url(vendor: &str, cfg: &AppConfig) -> Option<String> {
+    disclosure::env_base_url(vendor).or_else(|| {
+        let raw = match vendor {
+            "openai-compatible" => cfg.openai_compatible_base_url.as_str(),
+            "ollama" => cfg.ollama_base_url.as_str(),
+            "lmstudio" => cfg.lmstudio_base_url.as_str(),
+            "whisper-local" => cfg.whisper_local_base_url.as_str(),
+            _ => "",
+        };
+        (!raw.trim().is_empty()).then(|| raw.trim().to_string())
+    })
+}
+
+fn resolve_python_for_stt() -> Option<(PathBuf, bool)> {
+    if let Ok(p) = std::env::var("WINGSUIT_PYTHON")
+        && !p.trim().is_empty()
+    {
+        let pb = PathBuf::from(p.trim());
+        if pb.is_file() {
+            return Some((pb, false));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(py) = brain::bundled_python(&exe)
+    {
+        return Some((py, true));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for dir in cwd.ancestors().take(3) {
+            let cand = dir.join(".venv").join("Scripts").join("python.exe");
+            if cand.is_file() {
+                return Some((cand, false));
+            }
+        }
+    }
+    None
+}
+
+struct TranscriptOutcome {
+    text: String,
+    is_final: bool,
+    is_stop: bool,
+    auto_run: bool,
+    local: bool,
+    error: Option<String>,
+}
+
+fn transcribe_audio_pcm(
+    pcm_b64: &str,
+    is_final: bool,
+    auto_run: bool,
+    shared: &Arc<SharedControls>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) -> TranscriptOutcome {
+    let app_cfg = load_app_config();
+    transcribe_audio_pcm_with(
+        pcm_b64,
+        is_final,
+        auto_run,
+        &app_cfg,
+        consent::default_path().as_deref(),
+        shared,
+        notify,
+    )
+}
+
+fn transcribe_audio_pcm_with(
+    pcm_b64: &str,
+    is_final: bool,
+    auto_run: bool,
+    app_cfg: &AppConfig,
+    consent_path: Option<&std::path::Path>,
+    shared: &Arc<SharedControls>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static + ?Sized>,
+) -> TranscriptOutcome {
+    let make_err = |msg: String| TranscriptOutcome {
+        text: String::new(),
+        is_final,
+        is_stop: false,
+        auto_run: false,
+        local: true,
+        error: Some(msg),
+    };
+
+    let pcm = match b64_decode(pcm_b64) {
+        Ok(bytes) => bytes,
+        Err(e) => return make_err(format!("Invalid audio buffer: {e}")),
+    };
+    if pcm.is_empty() {
+        return TranscriptOutcome {
+            text: String::new(),
+            is_final,
+            is_stop: false,
+            auto_run: false,
+            local: true,
+            error: None,
+        };
+    }
+
+    let lookup = |v: &str| lookup_configured_base_url(v, app_cfg);
+    if let Some(recipient) = disclosure::recipient(&app_cfg.stt, &lookup) {
+        let recipients = vec![recipient];
+        let shared_d = Arc::clone(shared);
+        let notify_d = Arc::clone(notify);
+        let mut gate = consent::Gate::new(
+            consent_path.map(|p| p.to_path_buf()),
+            false,
+            Box::new(move |prompt| {
+                let (tx, rx) = mpsc::channel::<bool>();
+                *shared_d.pending_disclosure.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+                notify_d(UiEvent::DisclosureNeeded {
+                    prompt: prompt.to_string(),
+                });
+                loop {
+                    if shared_d.stop_requested.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    match rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(true) => return Some("y".to_string()),
+                        Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    }
+                }
+            }),
+        );
+        if let Err(e) = gate.check(&recipients, &mut |_| {}) {
+            return make_err(e);
+        }
+    }
+
+    let Some((python, isolated)) = resolve_python_for_stt() else {
+        return make_err("Speech-to-text requires the bundled Python brain or WINGSUIT_PYTHON.".into());
+    };
+    let mut cmd = Command::new(&python);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if isolated {
+        cmd.arg("-I");
+    }
+    cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--stt"])
+        .arg(&app_cfg.stt)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in creds::brain_env() {
+        cmd.env(k, v);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return make_err(format!("Cannot run speech transcriber: {e}")),
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(&pcm);
+    }
+    let output = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(e) => return make_err(format!("Speech transcriber failed: {e}")),
+    };
+    if !output.status.success() {
+        let err_s = String::from_utf8_lossy(&output.stderr);
+        let short: String = err_s.trim().chars().take(180).collect();
+        return make_err(if short.is_empty() {
+            "Speech transcription failed.".into()
+        } else {
+            short
+        });
+    }
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return make_err("Invalid response from speech transcriber.".into());
+    };
+    let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !ok {
+        let msg = val
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Speech transcription failed.")
+            .to_string();
+        return make_err(msg);
+    }
+    TranscriptOutcome {
+        text: val.get("text").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        is_final,
+        is_stop: val.get("stop").and_then(|v| v.as_bool()).unwrap_or(false),
+        auto_run,
+        local: val.get("local").and_then(|v| v.as_bool()).unwrap_or(false),
+        error: None,
+    }
+}
+
+pub(crate) fn b64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+        let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[(n >> 18) & 63] as char);
+        out.push(TABLE[(n >> 12) & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 { TABLE[n & 63] as char } else { '=' });
+    }
+    out
+}
+
+pub(crate) fn b64_decode(raw: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return Err("Invalid base64 length".into());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Invalid base64 character".into()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || chunk[0] == b'=' || chunk[1] == b'=' || (pad == 2 && chunk[2] != b'=') {
+            return Err("Invalid base64 padding".into());
+        }
+        let c0 = val(chunk[0])? as u32;
+        let c1 = val(chunk[1])? as u32;
+        let c2 = if chunk[2] == b'=' { 0 } else { val(chunk[2])? as u32 };
+        let c3 = if chunk[3] == b'=' { 0 } else { val(chunk[3])? as u32 };
+        let n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+        out.push(((n >> 16) & 0xff) as u8);
+        if chunk[2] != b'=' {
+            out.push(((n >> 8) & 0xff) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((n & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn capabilities_for_vendor(vendor: &str) -> ProviderCapabilities {
+    match vendor {
+        "openrouter" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: false,
+            local: false,
+            vision_probe_supported: true,
+            note: "Supports cloud vision planners & structured safety checks; pair with OpenAI/Gemini/local Whisper for STT.".into(),
+        },
+        "openai" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: true,
+            local: false,
+            vision_probe_supported: true,
+            note: "Full planner, Decisions API (gpt-6-luna), and Whisper/Transcribe STT support.".into(),
+        },
+        "anthropic" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: false,
+            local: false,
+            vision_probe_supported: true,
+            note: "Supports vision planner & structured safety checks; no native audio STT.".into(),
+        },
+        "gemini" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: true,
+            local: false,
+            vision_probe_supported: true,
+            note: "Supports Gemini vision planner, Decisions API, and inline WAV transcription.".into(),
+        },
+        "deepseek" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: true,
+            local: false,
+            vision_probe_supported: false,
+            note: "Supports planner, structured checks, and DeepSeek ASR (<=120s). Vision depends on model.".into(),
+        },
+        "ollama" | "lmstudio" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: false,
+            local: true,
+            vision_probe_supported: true,
+            note: "Local loopback inference; requires a vision-capable local model and local STT for private voice.".into(),
+        },
+        "openai-compatible" | "omniroute" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: true,
+            local: false,
+            vision_probe_supported: true,
+            note: "OpenAI-compatible router/endpoint; /models discovery & vision check verify actual model support.".into(),
+        },
+        "fake" => ProviderCapabilities {
+            planner: true,
+            decider: true,
+            stt: true,
+            local: true,
+            vision_probe_supported: false,
+            note: "Dry-run scripted demo provider only (offline, never clicks or sends data).".into(),
+        },
+        _ => ProviderCapabilities {
+            planner: true,
+            decider: false,
+            stt: false,
+            local: false,
+            vision_probe_supported: false,
+            note: "Custom vendor.".into(),
+        },
+    }
+}
+
+pub(crate) fn parse_vision_reply(body: &[u8]) -> Result<bool, String> {
+    let val: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("Invalid vision JSON: {e}"))?;
+    let mut text = String::new();
+    if let Some(s) = val
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|m| m.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+    {
+        text = s.to_string();
+    } else if let Some(s) = val
+        .get("content")
+        .and_then(|c| c.get(0))
+        .and_then(|p| p.get("text"))
+        .and_then(|t| t.as_str())
+    {
+        text = s.to_string();
+    } else if let Some(s) = val
+        .get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.get(0))
+        .and_then(|p| p.get("text"))
+        .and_then(|t| t.as_str())
+    {
+        text = s.to_string();
+    } else if let Some(s) = val
+        .get("output")
+        .and_then(|o| o.get(0))
+        .and_then(|o| o.get("content"))
+        .and_then(|c| c.get(0))
+        .and_then(|p| p.get("text"))
+        .and_then(|t| t.as_str())
+    {
+        text = s.to_string();
+    }
+    let lower = text.to_ascii_lowercase();
+    Ok(lower.contains("red") && lower.contains("blue"))
+}
+
 fn scrub_secret(text: &str, secret: Option<&str>) -> String {
     match secret.filter(|s| !s.is_empty()) {
         Some(s) => text.replace(s, "[REDACTED]"),
@@ -812,7 +1566,13 @@ fn scrub_secret(text: &str, secret: Option<&str>) -> String {
 }
 
 #[cfg(windows)]
-pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+fn http_json(
+    method: &str,
+    url: &str,
+    extra_headers: &[(&str, String)],
+    body: Option<&[u8]>,
+    secret_to_scrub: Option<&str>,
+) -> Result<(u32, Vec<u8>), String> {
     use std::ffi::c_void;
     use windows::Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
@@ -834,7 +1594,7 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
         }
     }
 
-    let parsed = config::parse_http_url(base_url)?;
+    let parsed = config::parse_http_url(url)?;
     let is_loopback = parsed.host.eq_ignore_ascii_case("localhost")
         || parsed
             .host
@@ -849,21 +1609,21 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
 
     let agent_w = HSTRING::from("Wingsuit/0.3");
     let host_w = HSTRING::from(parsed.host.trim_matches(|c| c == '[' || c == ']'));
-    let verb_w = HSTRING::from("GET");
-    let models_path = if parsed.base_path.is_empty() {
-        "/models".to_string()
+    let verb_w = HSTRING::from(method);
+    let path_str = if parsed.base_path.is_empty() {
+        "/".to_string()
     } else {
-        format!("{}/models", parsed.base_path)
+        parsed.base_path.clone()
     };
-    let path_w = HSTRING::from(models_path);
+    let path_w = HSTRING::from(path_str);
 
-    // SAFETY: WinHTTP handles are managed via HandleGuard and pointers stay valid during calls.
+    // SAFETY: WinHTTP handles are managed via HandleGuard and pointers remain valid during synchronous calls.
     unsafe {
         let session = HandleGuard(WinHttpOpen(&agent_w, access_type, PCWSTR::null(), PCWSTR::null(), 0));
         if session.0.is_null() {
             return Err(format!("WinHttpOpen failed: {}", std::io::Error::last_os_error()));
         }
-        let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 12000);
+        let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 8000, 20000);
 
         let connect = HandleGuard(WinHttpConnect(session.0, &host_w, parsed.port, 0));
         if connect.0.is_null() {
@@ -892,8 +1652,11 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
         }
 
         let mut req_headers = String::from("Accept: application/json\r\n");
-        if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
-            req_headers.push_str(&format!("Authorization: Bearer {key}\r\n"));
+        if body.is_some() {
+            req_headers.push_str("Content-Type: application/json\r\n");
+        }
+        for (k, v) in extra_headers {
+            req_headers.push_str(&format!("{k}: {v}\r\n"));
         }
         let headers_utf16: Vec<u16> = req_headers.encode_utf16().collect();
         WinHttpAddRequestHeaders(
@@ -901,12 +1664,16 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
             &headers_utf16,
             WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
         )
-        .map_err(|e| scrub_secret(&format!("WinHttpAddRequestHeaders failed: {e}"), api_key))?;
+        .map_err(|e| scrub_secret(&format!("WinHttpAddRequestHeaders failed: {e}"), secret_to_scrub))?;
 
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)
-            .map_err(|e| scrub_secret(&format!("Request to {base_url}/models failed: {e}"), api_key))?;
+        let (opt_ptr, opt_len) = match body {
+            Some(b) if !b.is_empty() => (Some(b.as_ptr() as *const c_void), b.len() as u32),
+            _ => (None, 0),
+        };
+        WinHttpSendRequest(request.0, None, opt_ptr, opt_len, opt_len, 0)
+            .map_err(|e| scrub_secret(&format!("Request failed: {e}"), secret_to_scrub))?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())
-            .map_err(|e| scrub_secret(&format!("Response from {base_url}/models failed: {e}"), api_key))?;
+            .map_err(|e| scrub_secret(&format!("Response failed: {e}"), secret_to_scrub))?;
 
         let mut status: u32 = 0;
         let mut status_len = std::mem::size_of::<u32>() as u32;
@@ -921,7 +1688,7 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
         .map_err(|e| format!("HTTP status read failed: {e}"))?;
 
         const MAX_BODY: usize = 8 * 1024 * 1024;
-        let mut body = Vec::new();
+        let mut resp_body = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
             let mut read: u32 = 0;
@@ -930,25 +1697,297 @@ pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Resu
             if read == 0 {
                 break;
             }
-            let take = (read as usize).min(MAX_BODY.saturating_sub(body.len()));
-            body.extend_from_slice(&chunk[..take]);
-            if body.len() >= MAX_BODY {
+            let take = (read as usize).min(MAX_BODY.saturating_sub(resp_body.len()));
+            resp_body.extend_from_slice(&chunk[..take]);
+            if resp_body.len() >= MAX_BODY {
                 break;
             }
         }
-
-        if status >= 400 {
-            let preview = scrub_secret(&String::from_utf8_lossy(&body), api_key);
-            let short: String = preview.chars().take(180).collect();
-            return Err(format!("HTTP {status} from /models: {short}"));
-        }
-        parse_models_response(&body)
+        Ok((status, resp_body))
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let mut headers = Vec::new();
+    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+        headers.push(("Authorization", format!("Bearer {key}")));
+    }
+    let (status, body) = http_json("GET", &url, &headers, None, api_key)?;
+    if status >= 400 {
+        let preview = scrub_secret(&String::from_utf8_lossy(&body), api_key);
+        let short: String = preview.chars().take(180).collect();
+        return Err(format!("HTTP {status} from /models: {short}"));
+    }
+    parse_models_response(&body)
 }
 
 #[cfg(not(windows))]
 pub(crate) fn fetch_compat_models(_base_url: &str, _api_key: Option<&str>) -> Result<Vec<String>, String> {
     Err("Model fetch is only implemented on Windows".into())
+}
+
+fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option<&str>, check_vision: bool) -> UiEvent {
+    let vendor = vendor_raw.trim().to_ascii_lowercase();
+    let mut caps = capabilities_for_vendor(&vendor);
+    let cfg = load_app_config();
+
+    if vendor == "fake" {
+        return UiEvent::ProviderTested {
+            vendor,
+            model: model.to_string(),
+            base_url: String::new(),
+            ok: true,
+            auth_ok: Some(true),
+            vision_ok: None,
+            models: vec!["demo".into()],
+            capabilities: caps,
+            message: "Demo provider ready (dry-run only).".into(),
+        };
+    }
+
+    let effective_base = match override_base.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(u) => u.trim_end_matches('/').to_string(),
+        None => match vendor.as_str() {
+            "openai" => "https://api.openai.com/v1".into(),
+            "anthropic" => "https://api.anthropic.com/v1".into(),
+            "gemini" => "https://generativelanguage.googleapis.com/v1beta".into(),
+            "openrouter" => "https://openrouter.ai/api/v1".into(),
+            "deepseek" => "https://api.deepseek.com".into(),
+            "ollama" => {
+                if !cfg.ollama_base_url.trim().is_empty() {
+                    cfg.ollama_base_url.clone()
+                } else {
+                    config::DEFAULT_OLLAMA_BASE_URL.into()
+                }
+            }
+            "lmstudio" => {
+                if !cfg.lmstudio_base_url.trim().is_empty() {
+                    cfg.lmstudio_base_url.clone()
+                } else {
+                    config::DEFAULT_LMSTUDIO_BASE_URL.into()
+                }
+            }
+            _ => resolve_compat_base_url(None),
+        },
+    };
+    if let Ok(parsed) = config::parse_http_url(&effective_base) {
+        caps.local = parsed.host.eq_ignore_ascii_case("localhost")
+            || parsed
+                .host
+                .trim_matches(|c| c == '[' || c == ']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+    }
+
+    let key_account = match vendor.as_str() {
+        "openai" => Some("OPENAI_API_KEY"),
+        "anthropic" => Some("ANTHROPIC_API_KEY"),
+        "gemini" => Some("GEMINI_API_KEY"),
+        "openrouter" => Some("OPENROUTER_API_KEY"),
+        "deepseek" => Some("DEEPSEEK_API_KEY"),
+        "ollama" => Some("OLLAMA_API_KEY"),
+        "openai-compatible" | "omniroute" | "lmstudio" => Some("OPENAI_COMPATIBLE_API_KEY"),
+        _ => None,
+    };
+    let secret = key_account.and_then(creds::value_for);
+
+    #[cfg(not(windows))]
+    {
+        return UiEvent::ProviderTested {
+            vendor,
+            model: model.to_string(),
+            base_url: effective_base,
+            ok: false,
+            auth_ok: None,
+            vision_ok: None,
+            models: Vec::new(),
+            capabilities: caps,
+            message: "Provider test is only implemented on Windows.".into(),
+        };
+    }
+
+    #[cfg(windows)]
+    {
+        let mut headers: Vec<(&str, String)> = Vec::new();
+        if let Some(k) = secret.as_deref() {
+            match vendor.as_str() {
+                "anthropic" => {
+                    headers.push(("x-api-key", k.to_string()));
+                    headers.push(("anthropic-version", "2023-06-01".to_string()));
+                }
+                "gemini" => headers.push(("x-goog-api-key", k.to_string())),
+                _ => headers.push(("Authorization", format!("Bearer {k}"))),
+            }
+        } else if vendor == "anthropic" {
+            headers.push(("anthropic-version", "2023-06-01".to_string()));
+        }
+
+        let models_url = format!("{effective_base}/models");
+        let (status, body) = match http_json("GET", &models_url, &headers, None, secret.as_deref()) {
+            Ok(res) => res,
+            Err(e) => {
+                return UiEvent::ProviderTested {
+                    vendor,
+                    model: model.to_string(),
+                    base_url: effective_base,
+                    ok: false,
+                    auth_ok: Some(false),
+                    vision_ok: None,
+                    models: Vec::new(),
+                    capabilities: caps,
+                    message: format!("Connection failed: {e}"),
+                };
+            }
+        };
+
+        if status == 401 || status == 403 {
+            return UiEvent::ProviderTested {
+                vendor,
+                model: model.to_string(),
+                base_url: effective_base,
+                ok: false,
+                auth_ok: Some(false),
+                vision_ok: None,
+                models: Vec::new(),
+                capabilities: caps,
+                message: format!(
+                    "Authentication rejected (HTTP {status}). Check API key in Windows Credential Manager."
+                ),
+            };
+        }
+        if status >= 400 {
+            let preview = scrub_secret(&String::from_utf8_lossy(&body), secret.as_deref());
+            let short: String = preview.chars().take(160).collect();
+            return UiEvent::ProviderTested {
+                vendor,
+                model: model.to_string(),
+                base_url: effective_base,
+                ok: false,
+                auth_ok: Some(false),
+                vision_ok: None,
+                models: Vec::new(),
+                capabilities: caps,
+                message: format!("Endpoint returned HTTP {status}: {short}"),
+            };
+        }
+
+        let models = if vendor == "gemini" {
+            serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("models").and_then(|m| m.as_array()).cloned())
+                .map(|arr| {
+                    arr.into_iter()
+                        .filter_map(|e| {
+                            e.get("name")
+                                .and_then(|n| n.as_str())
+                                .map(|s| s.trim_start_matches("models/").to_string())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            parse_models_response(&body).unwrap_or_default()
+        };
+
+        let mut vision_ok = None;
+        let mut msg = format!("Connected ({} models available).", models.len());
+        if check_vision && !model.trim().is_empty() && caps.vision_probe_supported {
+            let (vis_url, payload) = if vendor == "anthropic" {
+                let b64 = VISION_TEST_PNG_DATA_URL.trim_start_matches("data:image/png;base64,");
+                (
+                    format!("{effective_base}/messages"),
+                    serde_json::json!({
+                        "model": model.trim(),
+                        "max_tokens": 32,
+                        "messages": [{
+                            "role": "user",
+                            "content": [
+                                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": b64 } },
+                                { "type": "text", "text": "Name the left color then right color in two words." }
+                            ]
+                        }]
+                    }),
+                )
+            } else if vendor == "gemini" {
+                let b64 = VISION_TEST_PNG_DATA_URL.trim_start_matches("data:image/png;base64,");
+                (
+                    format!("{effective_base}/models/{}:generateContent", model.trim()),
+                    serde_json::json!({
+                        "contents": [{
+                            "role": "user",
+                            "parts": [
+                                { "inline_data": { "mime_type": "image/png", "data": b64 } },
+                                { "text": "Name the left color then right color in two words." }
+                            ]
+                        }],
+                        "generationConfig": { "maxOutputTokens": 32 }
+                    }),
+                )
+            } else {
+                (
+                    format!("{effective_base}/chat/completions"),
+                    serde_json::json!({
+                        "model": model.trim(),
+                        "max_tokens": 32,
+                        "messages": [{
+                            "role": "user",
+                            "content": [
+                                { "type": "text", "text": "This image has two colors side by side. Name the left color then the right color in two words." },
+                                { "type": "image_url", "image_url": { "url": VISION_TEST_PNG_DATA_URL } }
+                            ]
+                        }]
+                    }),
+                )
+            };
+            let body_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+            match http_json("POST", &vis_url, &headers, Some(&body_bytes), secret.as_deref()) {
+                Ok((vs, vbody)) if vs < 400 => match parse_vision_reply(&vbody) {
+                    Ok(true) => {
+                        vision_ok = Some(true);
+                        msg = format!(
+                            "Connected ({} models). Vision verified on {}.",
+                            models.len(),
+                            model.trim()
+                        );
+                    }
+                    Ok(false) => {
+                        vision_ok = Some(false);
+                        msg = format!("Connected, but {} failed the red/blue vision test.", model.trim());
+                    }
+                    Err(e) => {
+                        vision_ok = Some(false);
+                        msg = format!("Connected; vision check parse error: {e}");
+                    }
+                },
+                Ok((vs, vbody)) => {
+                    vision_ok = Some(false);
+                    let short: String = scrub_secret(&String::from_utf8_lossy(&vbody), secret.as_deref())
+                        .chars()
+                        .take(140)
+                        .collect();
+                    msg = format!("Connected, but vision probe returned HTTP {vs}: {short}");
+                }
+                Err(e) => {
+                    vision_ok = Some(false);
+                    msg = format!("Connected, but vision probe failed: {e}");
+                }
+            }
+        }
+
+        UiEvent::ProviderTested {
+            vendor,
+            model: model.to_string(),
+            base_url: effective_base,
+            ok: true,
+            auth_ok: Some(true),
+            vision_ok,
+            models,
+            capabilities: caps,
+            message: msg,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -993,5 +2032,208 @@ mod tests {
             scrub_secret("bad token sk-abc123 here", Some("sk-abc123")),
             "bad token [REDACTED] here"
         );
+    }
+
+    #[test]
+    fn outcome_rejects_failed_actions_stopped_errors_and_unanswered_questions() {
+        let failed = vec![StepRecord {
+            cmd_id: "c1".into(),
+            line: "type \"hello\"".into(),
+            status: "failed".into(),
+            detail: "background_no_focus: target window is unfocused".into(),
+        }];
+        let (ok, msg) = classify_task_outcome(Mode::Background, "done", "Type hello", &failed, None, false, "");
+        assert!(!ok);
+        assert!(msg.contains("background_no_focus"));
+
+        let (ok, msg) = classify_task_outcome(
+            Mode::Background,
+            "stopped",
+            "Type hello",
+            &[],
+            Some("Task ended without verification: no change"),
+            false,
+            "",
+        );
+        assert!(!ok);
+        assert_eq!(msg, "Task ended without verification: no change");
+
+        let asked_only = vec![StepRecord {
+            cmd_id: "c1".into(),
+            line: "say \"Which file?\"".into(),
+            status: "done".into(),
+            detail: "ok".into(),
+        }];
+        let (ok, msg) = classify_task_outcome(
+            Mode::Background,
+            "done",
+            "Open file",
+            &asked_only,
+            None,
+            true,
+            "Which file?",
+        );
+        assert!(!ok);
+        assert!(msg.contains("Needs your input"));
+
+        let succeeded = vec![
+            StepRecord {
+                cmd_id: "c1".into(),
+                line: "type #1 \"hello\"".into(),
+                status: "done".into(),
+                detail: "uia-value".into(),
+            },
+            StepRecord {
+                cmd_id: "c2".into(),
+                line: "done \"typed\"".into(),
+                status: "done".into(),
+                detail: "ok".into(),
+            },
+        ];
+        let (ok, msg) = classify_task_outcome(Mode::Background, "done", "Type hello", &succeeded, None, false, "");
+        assert!(ok);
+        assert_eq!(msg, "Finished: Type hello");
+    }
+
+    #[test]
+    fn base64_and_capability_and_vision_helpers_work() {
+        let sample = b"Wingsuit PCM16 test!";
+        let enc = b64_encode(sample);
+        assert_eq!(b64_decode(&enc).unwrap(), sample);
+        assert!(b64_decode("bad!").is_err());
+
+        let ollama = capabilities_for_vendor("ollama");
+        assert!(ollama.local && ollama.planner && !ollama.stt);
+        let openai = capabilities_for_vendor("openai");
+        assert!(!openai.local && openai.planner && openai.decider && openai.stt);
+
+        let reply_ok = br#"{"choices":[{"message":{"content":"red and blue"}}]}"#;
+        assert!(parse_vision_reply(reply_ok).unwrap());
+        let reply_no = br#"{"choices":[{"message":{"content":"cannot view images"}}]}"#;
+        assert!(!parse_vision_reply(reply_no).unwrap());
+    }
+
+    #[test]
+    fn voice_transcription_handles_off_missing_key_disclosure_stop_and_partial() {
+        let shared = Arc::new(SharedControls::default());
+        let events: Arc<Mutex<Vec<UiEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_w = Arc::clone(&events);
+        let notify: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(move |ev| {
+            events_w.lock().unwrap().push(ev);
+        });
+        let tmp_consent = std::env::temp_dir().join(format!("wingsuit-voice-test-consent-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&tmp_consent);
+        let pcm = b64_encode(&vec![0u8; 9600]);
+
+        // 1. Empty audio returns empty without error.
+        let empty = transcribe_audio_pcm_with(
+            "",
+            true,
+            false,
+            &AppConfig::default(),
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(empty.error.is_none() && empty.text.is_empty());
+
+        // 2. stt = "off" fails cleanly.
+        let off_cfg = AppConfig {
+            stt: "off".into(),
+            ..Default::default()
+        };
+        let off = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &off_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(off.error.is_some(), "expected SpeechOff error, got {:?}", off.error);
+
+        // 3. Partial & final transcription work via wingsuit.audio without forcing auto-run.
+        let fake_cfg = AppConfig {
+            stt: "fake:open".into(),
+            ..Default::default()
+        };
+        let partial = transcribe_audio_pcm_with(
+            &pcm,
+            false,
+            false,
+            &fake_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(partial.error.is_none(), "unexpected error: {:?}", partial.error);
+        assert_eq!(partial.text, "open");
+        assert!(!partial.is_final && !partial.is_stop);
+        let final_out = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &fake_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(final_out.error.is_none());
+        assert_eq!(final_out.text, "open");
+        assert!(final_out.is_final && !final_out.auto_run);
+
+        // 4. Stop-word detection returns is_stop = true.
+        let stop_cfg = AppConfig {
+            stt: "fake:stop".into(),
+            ..Default::default()
+        };
+        let stop_out = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            true,
+            &stop_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(stop_out.error.is_none(), "unexpected error: {:?}", stop_out.error);
+        assert!(stop_out.is_stop);
+
+        // 5. Cloud STT prompts DisclosureNeeded and aborts if declined.
+        let cloud_cfg = AppConfig {
+            stt: "openai:gpt-4o-mini-transcribe".into(),
+            ..Default::default()
+        };
+        let shared_decl = Arc::new(SharedControls::default());
+        let shared_decl_t = Arc::clone(&shared_decl);
+        let events_decl: Arc<Mutex<Vec<UiEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_decl_w = Arc::clone(&events_decl);
+        let notify_decl: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(move |ev| {
+            let is_disc = matches!(ev, UiEvent::DisclosureNeeded { .. });
+            events_decl_w.lock().unwrap().push(ev);
+            if is_disc {
+                shared_decl_t.resolve_disclosure(false);
+            }
+        });
+        let declined = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &cloud_cfg,
+            Some(tmp_consent.as_path()),
+            &shared_decl,
+            &notify_decl,
+        );
+        assert!(declined.error.is_some());
+        assert!(
+            events_decl
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, UiEvent::DisclosureNeeded { .. }))
+        );
+
+        let _ = std::fs::remove_file(&tmp_consent);
     }
 }
