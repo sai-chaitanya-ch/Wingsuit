@@ -436,7 +436,9 @@ def make_stt(spec: str, config: Config) -> STT:
     raise ValueError(f"unknown STT {spec!r}")
 
 
-async def transcribe_pcm_bytes(pcm: bytes, rate: int = 24000, spec: str | None = None, config: Config | None = None) -> dict:
+async def transcribe_pcm_bytes(
+    pcm: bytes, rate: int = 24000, spec: str | None = None, config: Config | None = None
+) -> dict:
     """Transcribe mono PCM16 bytes through the configured STT backend cleanly."""
     from ..config import load_config
     from ..redact import redact
@@ -446,6 +448,8 @@ async def transcribe_pcm_bytes(pcm: bytes, rate: int = 24000, spec: str | None =
     active_spec = spec or cfg.stt
     try:
         stt = make_stt(active_spec, cfg)
+        if isinstance(stt, OffSTT):
+            await stt.transcribe(pcm, rate)
         if not heard_speech(pcm, rate) and split_spec(active_spec)[0] != "fake":
             return {"ok": True, "text": "", "silent": True, "stop": False, "local": voice_stays_local(cfg)}
         raw = await stt.transcribe(pcm, rate)

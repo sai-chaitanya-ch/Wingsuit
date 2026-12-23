@@ -1218,9 +1218,11 @@ fn resolve_python_for_stt() -> Option<(PathBuf, bool)> {
         return Some((py, true));
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let cand = cwd.join(".venv").join("Scripts").join("python.exe");
-        if cand.is_file() {
-            return Some((cand, false));
+        for dir in cwd.ancestors().take(3) {
+            let cand = dir.join(".venv").join("Scripts").join("python.exe");
+            if cand.is_file() {
+                return Some((cand, false));
+            }
         }
     }
     None
@@ -1241,6 +1243,27 @@ fn transcribe_audio_pcm(
     auto_run: bool,
     shared: &Arc<SharedControls>,
     notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) -> TranscriptOutcome {
+    let app_cfg = load_app_config();
+    transcribe_audio_pcm_with(
+        pcm_b64,
+        is_final,
+        auto_run,
+        &app_cfg,
+        consent::default_path().as_deref(),
+        shared,
+        notify,
+    )
+}
+
+fn transcribe_audio_pcm_with(
+    pcm_b64: &str,
+    is_final: bool,
+    auto_run: bool,
+    app_cfg: &AppConfig,
+    consent_path: Option<&std::path::Path>,
+    shared: &Arc<SharedControls>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static + ?Sized>,
 ) -> TranscriptOutcome {
     let make_err = |msg: String| TranscriptOutcome {
         text: String::new(),
@@ -1266,14 +1289,13 @@ fn transcribe_audio_pcm(
         };
     }
 
-    let app_cfg = load_app_config();
-    let lookup = |v: &str| lookup_configured_base_url(v, &app_cfg);
+    let lookup = |v: &str| lookup_configured_base_url(v, app_cfg);
     if let Some(recipient) = disclosure::recipient(&app_cfg.stt, &lookup) {
         let recipients = vec![recipient];
         let shared_d = Arc::clone(shared);
         let notify_d = Arc::clone(notify);
         let mut gate = consent::Gate::new(
-            consent::default_path(),
+            consent_path.map(|p| p.to_path_buf()),
             false,
             Box::new(move |prompt| {
                 let (tx, rx) = mpsc::channel::<bool>();
@@ -2089,5 +2111,129 @@ mod tests {
         assert!(parse_vision_reply(reply_ok).unwrap());
         let reply_no = br#"{"choices":[{"message":{"content":"cannot view images"}}]}"#;
         assert!(!parse_vision_reply(reply_no).unwrap());
+    }
+
+    #[test]
+    fn voice_transcription_handles_off_missing_key_disclosure_stop_and_partial() {
+        let shared = Arc::new(SharedControls::default());
+        let events: Arc<Mutex<Vec<UiEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_w = Arc::clone(&events);
+        let notify: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(move |ev| {
+            events_w.lock().unwrap().push(ev);
+        });
+        let tmp_consent = std::env::temp_dir().join(format!("wingsuit-voice-test-consent-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&tmp_consent);
+        let pcm = b64_encode(&vec![0u8; 9600]);
+
+        // 1. Empty audio returns empty without error.
+        let empty = transcribe_audio_pcm_with(
+            "",
+            true,
+            false,
+            &AppConfig::default(),
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(empty.error.is_none() && empty.text.is_empty());
+
+        // 2. stt = "off" fails cleanly.
+        let off_cfg = AppConfig {
+            stt: "off".into(),
+            ..Default::default()
+        };
+        let off = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &off_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(off.error.is_some(), "expected SpeechOff error, got {:?}", off.error);
+
+        // 3. Partial & final transcription work via wingsuit.audio without forcing auto-run.
+        let fake_cfg = AppConfig {
+            stt: "fake:open".into(),
+            ..Default::default()
+        };
+        let partial = transcribe_audio_pcm_with(
+            &pcm,
+            false,
+            false,
+            &fake_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(partial.error.is_none(), "unexpected error: {:?}", partial.error);
+        assert_eq!(partial.text, "open");
+        assert!(!partial.is_final && !partial.is_stop);
+        let final_out = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &fake_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(final_out.error.is_none());
+        assert_eq!(final_out.text, "open");
+        assert!(final_out.is_final && !final_out.auto_run);
+
+        // 4. Stop-word detection returns is_stop = true.
+        let stop_cfg = AppConfig {
+            stt: "fake:stop".into(),
+            ..Default::default()
+        };
+        let stop_out = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            true,
+            &stop_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(stop_out.error.is_none(), "unexpected error: {:?}", stop_out.error);
+        assert!(stop_out.is_stop);
+
+        // 5. Cloud STT prompts DisclosureNeeded and aborts if declined.
+        let cloud_cfg = AppConfig {
+            stt: "openai:gpt-4o-mini-transcribe".into(),
+            ..Default::default()
+        };
+        let shared_decl = Arc::new(SharedControls::default());
+        let shared_decl_t = Arc::clone(&shared_decl);
+        let events_decl: Arc<Mutex<Vec<UiEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_decl_w = Arc::clone(&events_decl);
+        let notify_decl: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(move |ev| {
+            let is_disc = matches!(ev, UiEvent::DisclosureNeeded { .. });
+            events_decl_w.lock().unwrap().push(ev);
+            if is_disc {
+                shared_decl_t.resolve_disclosure(false);
+            }
+        });
+        let declined = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            false,
+            &cloud_cfg,
+            Some(tmp_consent.as_path()),
+            &shared_decl,
+            &notify_decl,
+        );
+        assert!(declined.error.is_some());
+        assert!(
+            events_decl
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, UiEvent::DisclosureNeeded { .. }))
+        );
+
+        let _ = std::fs::remove_file(&tmp_consent);
     }
 }

@@ -138,6 +138,7 @@
   .pill-input-wrap {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -151,8 +152,8 @@
   .pill-input-wrap.recording { border-color: var(--danger); background: var(--danger-soft); }
 
   #task-input {
-    flex: 1;
-    min-width: 140px;
+    flex: 1 1 60px;
+    min-width: 50px;
     resize: none;
     outline: none;
     max-height: 74px;
@@ -166,8 +167,8 @@
   #task-input::placeholder { color: var(--text-3); }
 
   #wave {
-    width: 76px;
-    height: 24px;
+    width: 60px;
+    height: 22px;
     flex-shrink: 0;
   }
 
@@ -175,6 +176,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
     font-size: 11px;
     font-weight: 600;
     color: var(--danger);
@@ -873,6 +875,8 @@
     audioCtx: null,
     audioProc: null,
     audioChunks: [],
+    partialTimer: null,
+    lastPartialBytes: 0,
     audioTimer: null,
     audioSecs: 0,
     waveLevel: 0,
@@ -953,7 +957,7 @@
   }
 
   function showToast(msg) {
-    setDrawerOpen(true);
+    if (!state.drawerOpen) setDrawerOpen(true);
     $("toast-text").textContent = msg;
     $("toast-box").style.display = "flex";
     if (state.view === "settings") {
@@ -1288,6 +1292,7 @@
       state.audioProc = proc;
       state.recordingAudio = true;
       state.audioSecs = 0;
+      state.lastPartialBytes = 0;
       $("btn-mic").classList.add("mic-live");
       $("composer-wrap").classList.add("recording");
       $("wave").hidden = false;
@@ -1300,6 +1305,7 @@
         const s = String(state.audioSecs % 60).padStart(2, "0");
         $("rec-time").textContent = `${m}:${s}`;
       }, 1000);
+      state.partialTimer = setInterval(() => emitAudioTranscript(false), 1400);
       drawWaveFrame();
       syncWindowSize();
     } catch (err) {
@@ -1307,10 +1313,41 @@
     }
   }
 
+  function mergeChunks(chunks) {
+    const total = chunks.reduce((a, b) => a + b.length, 0);
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+    return merged;
+  }
+
+  function emitAudioTranscript(isFinal) {
+    if (!state.audioChunks.length) return;
+    const merged = mergeChunks(state.audioChunks);
+    if (!isFinal) {
+      const sttSpec = (state.config?.stt || "").trim();
+      const localStt = sttSpec.startsWith("whisper-local") || sttSpec.startsWith("whisper:") || sttSpec.startsWith("parakeet:") || sttSpec.startsWith("fake:");
+      if (!localStt || merged.length <= state.lastPartialBytes || merged.length < 24000) return;
+      state.lastPartialBytes = merged.length;
+    } else {
+      $("status-text").textContent = "Transcribing...";
+    }
+    post({
+      type: "transcribe_audio",
+      pcm_b64: bytesToBase64(merged),
+      is_final: isFinal,
+      auto_run: isFinal ? $("cfg-voice-autorun").checked : false,
+      mode: state.mode,
+      target_app: state.scope === "private" ? $("app-select").value : null,
+      drive_consented: state.driveConsented
+    });
+  }
+
   function stopRecording(sendAudio) {
     if (!state.recordingAudio) return;
     state.recordingAudio = false;
     clearInterval(state.audioTimer);
+    clearInterval(state.partialTimer);
     cancelAnimationFrame(state.waveAnim);
     $("btn-mic").classList.remove("mic-live");
     $("composer-wrap").classList.remove("recording");
@@ -1319,25 +1356,13 @@
     try { state.audioProc?.disconnect(); } catch {}
     try { state.audioCtx?.close(); } catch {}
     try { state.micStream?.getTracks().forEach((t) => t.stop()); } catch {}
-    const chunks = state.audioChunks;
-    state.audioChunks = [];
     renderBrain(state.running ? "running" : "connected", null);
     syncWindowSize();
-    if (!sendAudio || !chunks.length) return;
-    const total = chunks.reduce((a, b) => a + b.length, 0);
-    const merged = new Uint8Array(total);
-    let off = 0;
-    for (const c of chunks) { merged.set(c, off); off += c.length; }
-    $("status-text").textContent = "Transcribing...";
-    post({
-      type: "transcribe_audio",
-      pcm_b64: bytesToBase64(merged),
-      is_final: true,
-      auto_run: $("cfg-voice-autorun").checked,
-      mode: state.mode,
-      target_app: state.scope === "private" ? $("app-select").value : null,
-      drive_consented: state.driveConsented
-    });
+    if (sendAudio && state.audioChunks.length) {
+      emitAudioTranscript(true);
+    }
+    state.audioChunks = [];
+    state.lastPartialBytes = 0;
   }
 
   function runCurrentTask() {
@@ -1423,16 +1448,23 @@
 
   $("btn-mic").onpointerdown = (e) => {
     if (e.button !== 0) return;
+    state.micPointerHandled = true;
     if (state.recordingAudio) { stopRecording(true); state.micDownAt = 0; return; }
     state.micDownAt = performance.now();
     startRecording();
   };
   $("btn-mic").onpointerup = () => {
+    setTimeout(() => { state.micPointerHandled = false; }, 100);
     if (!state.recordingAudio || !state.micDownAt) return;
     if (performance.now() - state.micDownAt > 280) {
       stopRecording(true);
     }
     state.micDownAt = 0;
+  };
+  $("btn-mic").onclick = () => {
+    if (state.micPointerHandled) { state.micPointerHandled = false; return; }
+    if (state.recordingAudio) stopRecording(true);
+    else startRecording();
   };
 
   document.querySelectorAll(".settings-tabs button").forEach((b) => {
@@ -1623,12 +1655,16 @@
         break;
       }
       case "voice_transcript":
-        renderBrain(state.running ? "running" : "connected", null);
+        renderBrain(state.recordingAudio ? "recording" : (state.running ? "running" : "connected"), null);
         if (msg.error) { showToast(msg.error); break; }
-        if (msg.is_stop) { showToast("Stopped by voice command."); break; }
+        if (msg.is_stop) {
+          if (state.recordingAudio) stopRecording(false);
+          showToast("Stopped by voice command.");
+          break;
+        }
         if (msg.text) {
           $("task-input").value = msg.text;
-          $("task-input").focus();
+          if (msg.is_final) $("task-input").focus();
           syncWindowSize();
         }
         break;

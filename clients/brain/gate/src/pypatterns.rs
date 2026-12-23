@@ -71,7 +71,7 @@ pub const WINDOWS_DENY_TEXT_ANYWHERE: &str = r#"(?:^|[;&|({'\r\n"]|(?:(?:\b(?:cm
 pub const INVISIBLE_MARKS: &str = r#"\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f"#;
 
 /// `wingsuit.safety.gate.WINDOWS_DENY_COMMAND`, as written (re.I | re.X).
-pub const WINDOWS_DENY_COMMAND: &str = r#"(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?(?:[\s,;=]++|(?=/\w+\s))(?:(?![/-](?:cmd|powershell|pwsh)\b|
+pub const WINDOWS_DENY_COMMAND: &str = r#"(?:^|[;&|({'"]|(?<![\r\n])[\r\n]|\b(?:cmd|powershell|pwsh)(?:\.exe)?(?:[\s,;=]++|(?=/\w+\s))(?:(?![/-](?:cmd|powershell|pwsh)\b|
         @?(?:(?:[a-z]:)?[\\/\w.-]*[\\/])?
         (?:
             (?:del|erase|rd|rmdir|deltree|diskpart|shutdown|taskkill|bcdedit|cipher\s+/w|
