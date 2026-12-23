@@ -132,6 +132,8 @@ def test_not_stop_words(text):
 class Client:
     def __init__(self, ws):
         self.ws, self.events, self.lines = ws, [], []
+        self.frame_seq = 1
+        self.after_frames = []
         self.hold = asyncio.Event()
         self.hold.set()
         self.reader = asyncio.create_task(self.read())
@@ -156,6 +158,12 @@ class Client:
             await self.send(
                 "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True, error="") for c in cmds]
             )
+            if any(not c["line"].startswith(("done", "say")) for c in cmds) and self.after_frames:
+                from wingsuit.server.session import HEADER
+
+                self.frame_seq += 1
+                jpg = self.after_frames[self.frame_seq % len(self.after_frames)]
+                await self.ws.send(HEADER.pack(1, float(self.frame_seq), self.frame_seq) + jpg)
         except ConnectionClosed:
             pass
 
@@ -207,12 +215,15 @@ def wire(cfg, body, monkeypatch):
     monkeypatch.setattr("wingsuit.server.session.get_provider", lambda *_a, **_k: planner)
     buf = io.BytesIO()
     Image.new("RGB", (320, 200), "white").save(buf, "JPEG")
+    changed = io.BytesIO()
+    Image.new("RGB", (320, 200), "black").save(changed, "JPEG")
 
     async def run():
         async with serve(Hub(cfg).websocket, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
             port = server.sockets[0].getsockname()[1]
             async with connect(f"ws://127.0.0.1:{port}/v1/session", max_size=8 << 20) as ws:
                 c = Client(ws)
+                c.after_frames = [changed.getvalue(), buf.getvalue()]
                 await c.send(
                     "session.create",
                     mode="background",

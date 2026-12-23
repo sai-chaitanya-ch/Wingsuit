@@ -1,4 +1,4 @@
-//! Win32 system tray icon, rounded floating popup window, global hotkey, and message loop.
+//! Win32 system tray icon, dynamic rounded floating pill window, dual global hotkeys, and message loop.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,42 +18,50 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, RegisterHotKey, ReleaseCapture, UnregisterHotKey, VK_SPACE,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowRect, HICON, HTCAPTION, ICONINFO, IDC_ARROW,
-    LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SPI_GETWORKAREA, SW_HIDE, SW_SHOW, SetForegroundWindow, SetWindowPos, ShowWindow,
+    IsWindowVisible, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SPI_GETWORKAREA, SW_HIDE, SW_SHOW, SetForegroundWindow, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
-    WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_EXITSIZEMOVE, WM_HOTKEY, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_RBUTTONUP,
+    WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR};
 
+use super::config;
+use super::hotkey::{
+    self, DEFAULT_HOTKEY, DEFAULT_VOICE_HOTKEY, FALLBACK_LAUNCH_HOTKEYS, FALLBACK_VOICE_HOTKEYS, HotkeysState,
+};
 use super::webview::WebViewHost;
 use super::worker::{self, UiCommand, UiEvent, WorkerHandle};
 
 const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_WORKER: u32 = WM_APP + 2;
 
-const HOTKEY_ID: i32 = 1;
+const HOTKEY_LAUNCH_ID: i32 = 1;
+const HOTKEY_VOICE_ID: i32 = 2;
 const TRAY_ID: u32 = 1;
 
 const IDM_OPEN: usize = 1001;
+const IDM_VOICE: usize = 1006;
 const IDM_STOP: usize = 1002;
 const IDM_SETTINGS: usize = 1003;
 const IDM_HISTORY: usize = 1004;
 const IDM_QUIT: usize = 1005;
 
-const COMPACT_W: i32 = 420;
-const COMPACT_H: i32 = 600;
-const EXPANDED_W: i32 = 740;
-const EXPANDED_H: i32 = 580;
+const PILL_W: i32 = 560;
+const PILL_H: i32 = 64;
+const DRAWER_W: i32 = 760;
+const DRAWER_H: i32 = 590;
+const MIN_WIN_W: i32 = 340;
+const MAX_WIN_W: i32 = 900;
+const MIN_WIN_H: i32 = 54;
+const MAX_WIN_H: i32 = 680;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -62,7 +70,10 @@ enum HostAction {
     QuitApp,
     StartDrag,
     SetView { view: String },
+    ResizeWindow { width: i32, height: i32 },
     OpenUrl { url: String },
+    PauseHotkeys,
+    ResumeHotkeys,
 }
 
 struct AppState {
@@ -71,7 +82,13 @@ struct AppState {
     webview: Option<WebViewHost>,
     worker: WorkerHandle,
     events: Arc<Mutex<VecDeque<UiEvent>>>,
-    expanded: bool,
+    logical_w: i32,
+    logical_h: i32,
+    user_moved: bool,
+    anchor_cx: i32,
+    anchor_bottom: i32,
+    hotkeys: HotkeysState,
+    status_prefix: String,
 }
 
 thread_local! {
@@ -91,6 +108,9 @@ pub fn run() -> Result<(), String> {
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
     }
 
+    let initial_cfg = config::config_path()
+        .map(|p| config::load_config_from(&p))
+        .unwrap_or_default();
     let dark_mode = is_windows_dark_mode();
     let icon = create_canopy_icon()?;
 
@@ -118,8 +138,8 @@ pub fn run() -> Result<(), String> {
             WS_POPUP | WS_CLIPCHILDREN,
             0,
             0,
-            COMPACT_W,
-            COMPACT_H,
+            PILL_W,
+            PILL_H,
             None,
             None,
             Some(hinst),
@@ -128,8 +148,24 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| format!("CreateWindowExW: {e}"))?;
 
         apply_window_chrome(hwnd, dark_mode);
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_SPACE.0 as u32);
         hwnd
+    };
+
+    let hotkeys = HotkeysState {
+        launcher: hotkey::register_hwnd_hotkey(
+            hwnd,
+            HOTKEY_LAUNCH_ID,
+            &initial_cfg.hotkey,
+            FALLBACK_LAUNCH_HOTKEYS,
+            DEFAULT_HOTKEY,
+        ),
+        voice: hotkey::register_hwnd_hotkey(
+            hwnd,
+            HOTKEY_VOICE_ID,
+            &initial_cfg.voice_hotkey,
+            FALLBACK_VOICE_HOTKEYS,
+            DEFAULT_VOICE_HOTKEY,
+        ),
     };
 
     let events: Arc<Mutex<VecDeque<UiEvent>>> = Arc::new(Mutex::new(VecDeque::new()));
@@ -142,10 +178,10 @@ pub fn run() -> Result<(), String> {
             let _ = PostMessageW(Some(HWND(hwnd_bits as *mut _)), WM_APP_WORKER, WPARAM(0), LPARAM(0));
         }
     });
+    worker.shared.set_hotkeys_state(hotkeys.clone());
 
-    add_tray_icon(hwnd, icon, "Wingsuit — Ready (Ctrl+Alt+Space)")?;
+    add_tray_icon(hwnd, icon, &format_tray_tip("Ready", &hotkeys))?;
 
-    // Set up WebView2 host and connect inbound JSON commands.
     let worker_msg = worker.clone();
     let webview = WebViewHost::create(hwnd, dark_mode, move |raw_json| {
         if let Ok(action) = serde_json::from_str::<HostAction>(&raw_json) {
@@ -154,18 +190,28 @@ pub fn run() -> Result<(), String> {
                 HostAction::QuitApp => unsafe {
                     let _ = DestroyWindow(hwnd);
                 },
-                HostAction::StartDrag => unsafe {
-                    let _ = ReleaseCapture();
-                    let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(LPARAM(0)),
-                    );
-                },
+                HostAction::StartDrag => {
+                    // SAFETY: initiating window caption drag from the WebView header/orb.
+                    unsafe {
+                        let _ = ReleaseCapture();
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                            hwnd,
+                            WM_NCLBUTTONDOWN,
+                            Some(WPARAM(HTCAPTION as usize)),
+                            Some(LPARAM(0)),
+                        );
+                    }
+                    capture_user_anchor(hwnd);
+                }
                 HostAction::SetView { view } => {
-                    let expand = matches!(view.as_str(), "settings" | "history");
-                    resize_and_anchor(hwnd, expand);
+                    let (w, h) = match view.as_str() {
+                        "settings" | "history" => (DRAWER_W, DRAWER_H),
+                        _ => (PILL_W, PILL_H),
+                    };
+                    resize_window(hwnd, w, h);
+                }
+                HostAction::ResizeWindow { width, height } => {
+                    resize_window(hwnd, width, height);
                 }
                 HostAction::OpenUrl { url } => {
                     if url.starts_with("https://") || url.starts_with("http://") {
@@ -174,6 +220,8 @@ pub fn run() -> Result<(), String> {
                             .spawn();
                     }
                 }
+                HostAction::PauseHotkeys => pause_hotkeys(hwnd),
+                HostAction::ResumeHotkeys => resume_hotkeys(hwnd),
             }
             return;
         }
@@ -189,12 +237,18 @@ pub fn run() -> Result<(), String> {
             webview: Some(webview),
             worker,
             events,
-            expanded: false,
+            logical_w: PILL_W,
+            logical_h: PILL_H,
+            user_moved: false,
+            anchor_cx: 0,
+            anchor_bottom: 0,
+            hotkeys,
+            status_prefix: "Ready".into(),
         }));
     });
 
-    // Show the floating launcher on first open and position cleanly above taskbar tray.
-    resize_and_anchor(hwnd, false);
+    // Show the floating pill anchored near the bottom-center of the work area.
+    resize_window(hwnd, PILL_W, PILL_H);
     show_window(hwnd);
 
     // Win32 message loop.
@@ -224,13 +278,22 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             });
             LRESULT(0)
         }
+        WM_EXITSIZEMOVE => {
+            capture_user_anchor(hwnd);
+            LRESULT(0)
+        }
         WM_CLOSE => {
             // Minimize to tray without interrupting running tasks.
             hide_window(hwnd);
             LRESULT(0)
         }
-        WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => {
+        WM_HOTKEY if wparam.0 as i32 == HOTKEY_LAUNCH_ID => {
             toggle_window(hwnd);
+            LRESULT(0)
+        }
+        WM_HOTKEY if wparam.0 as i32 == HOTKEY_VOICE_ID => {
+            show_window(hwnd);
+            post_to_ui(serde_json::json!({ "type": "trigger_voice" }));
             LRESULT(0)
         }
         WM_APP_TRAY => {
@@ -250,6 +313,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let id = wparam.0 & 0xffff;
             match id {
                 IDM_OPEN => show_window(hwnd),
+                IDM_VOICE => {
+                    show_window(hwnd);
+                    post_to_ui(serde_json::json!({ "type": "trigger_voice" }));
+                }
                 IDM_STOP => {
                     STATE.with(|slot| {
                         if let Some(st) = slot.borrow().as_ref() {
@@ -259,13 +326,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 IDM_SETTINGS => {
                     show_window(hwnd);
-                    send_ui_nav("settings");
-                    resize_and_anchor(hwnd, true);
+                    post_to_ui(serde_json::json!({ "type": "navigate", "view": "settings" }));
+                    resize_window(hwnd, DRAWER_W, DRAWER_H);
                 }
                 IDM_HISTORY => {
                     show_window(hwnd);
-                    send_ui_nav("history");
-                    resize_and_anchor(hwnd, true);
+                    post_to_ui(serde_json::json!({ "type": "navigate", "view": "history" }));
+                    resize_window(hwnd, DRAWER_W, DRAWER_H);
                 }
                 IDM_QUIT => unsafe {
                     let _ = DestroyWindow(hwnd);
@@ -281,8 +348,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     st.worker.shared.cancel_prompts();
                     st.webview.take();
                     remove_tray_icon(st.hwnd);
+                    hotkey::unregister_hwnd_hotkey(st.hwnd, HOTKEY_LAUNCH_ID);
+                    hotkey::unregister_hwnd_hotkey(st.hwnd, HOTKEY_VOICE_ID);
                     unsafe {
-                        let _ = UnregisterHotKey(Some(st.hwnd), HOTKEY_ID);
                         let _ = DestroyIcon(st.icon);
                     }
                 }
@@ -305,6 +373,16 @@ fn drain_worker_events() {
     });
     for ev in batch {
         match &ev {
+            UiEvent::ApplyHotkeys {
+                preferred_launch,
+                preferred_voice,
+            } => {
+                let target_hwnd = STATE.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd));
+                if let Some(hwnd) = target_hwnd {
+                    apply_hotkeys(hwnd, preferred_launch, preferred_voice);
+                }
+                continue;
+            }
             UiEvent::DisclosureNeeded { .. } | UiEvent::ConfirmNeeded { .. } => {
                 let target_hwnd = STATE.with(|slot| slot.borrow().as_ref().map(|st| st.hwnd));
                 if let Some(hwnd) = target_hwnd {
@@ -312,28 +390,21 @@ fn drain_worker_events() {
                 }
             }
             UiEvent::TaskStarted { title, .. } => {
-                update_tray_tooltip(&format!("Wingsuit — Running: {}", truncate(title, 60)));
+                set_status_prefix(&format!("Running: {}", truncate(title, 56)));
             }
             UiEvent::TaskFinished { landed, .. } => {
                 let label = if *landed { "Ready" } else { "Attention needed" };
-                update_tray_tooltip(&format!("Wingsuit — {label}"));
+                set_status_prefix(label);
             }
             _ => {}
         }
         if let Ok(val) = serde_json::to_value(&ev) {
-            STATE.with(|slot| {
-                if let Some(st) = slot.borrow().as_ref()
-                    && let Some(wv) = &st.webview
-                {
-                    wv.post_json(&val);
-                }
-            });
+            post_to_ui(val);
         }
     }
 }
 
-fn send_ui_nav(view: &str) {
-    let val = serde_json::json!({ "type": "navigate", "view": view });
+fn post_to_ui(val: serde_json::Value) {
     STATE.with(|slot| {
         if let Some(st) = slot.borrow().as_ref()
             && let Some(wv) = &st.webview
@@ -341,6 +412,82 @@ fn send_ui_nav(view: &str) {
             wv.post_json(&val);
         }
     });
+}
+
+fn set_status_prefix(prefix: &str) {
+    let tip = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.status_prefix = prefix.to_string();
+        Some(format_tray_tip(&st.status_prefix, &st.hotkeys))
+    });
+    if let Some(tip) = tip {
+        update_tray_tooltip(&tip);
+    }
+}
+
+fn format_tray_tip(status: &str, hotkeys: &HotkeysState) -> String {
+    let l = hotkeys.launcher.active.as_deref().unwrap_or("Ctrl+Alt+Space");
+    let v = hotkeys.voice.active.as_deref().unwrap_or("Ctrl+Alt+V");
+    format!("Wingsuit — {status} ({l} | Mic {v})")
+}
+
+fn apply_hotkeys(hwnd: HWND, preferred_launch: &str, preferred_voice: &str) {
+    let launcher = hotkey::register_hwnd_hotkey(
+        hwnd,
+        HOTKEY_LAUNCH_ID,
+        preferred_launch,
+        FALLBACK_LAUNCH_HOTKEYS,
+        DEFAULT_HOTKEY,
+    );
+    let voice = hotkey::register_hwnd_hotkey(
+        hwnd,
+        HOTKEY_VOICE_ID,
+        preferred_voice,
+        FALLBACK_VOICE_HOTKEYS,
+        DEFAULT_VOICE_HOTKEY,
+    );
+    let state = HotkeysState { launcher, voice };
+    let tip = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.hotkeys = state.clone();
+        st.worker.shared.set_hotkeys_state(state.clone());
+        Some(format_tray_tip(&st.status_prefix, &st.hotkeys))
+    });
+    if let Some(tip) = tip {
+        update_tray_tooltip(&tip);
+    }
+    post_to_ui(serde_json::json!({
+        "type": "hotkeys_status_updated",
+        "hotkeys": state,
+    }));
+}
+
+fn pause_hotkeys(hwnd: HWND) {
+    hotkey::unregister_hwnd_hotkey(hwnd, HOTKEY_LAUNCH_ID);
+    hotkey::unregister_hwnd_hotkey(hwnd, HOTKEY_VOICE_ID);
+    let state = STATE.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let st = borrow.as_mut()?;
+        st.hotkeys.launcher.paused = true;
+        st.hotkeys.voice.paused = true;
+        st.worker.shared.set_hotkeys_state(st.hotkeys.clone());
+        Some(st.hotkeys.clone())
+    });
+    if let Some(hotkeys) = state {
+        post_to_ui(serde_json::json!({
+            "type": "hotkeys_status_updated",
+            "hotkeys": hotkeys,
+        }));
+    }
+}
+
+fn resume_hotkeys(hwnd: HWND) {
+    let cfg = config::config_path()
+        .map(|p| config::load_config_from(&p))
+        .unwrap_or_default();
+    apply_hotkeys(hwnd, &cfg.hotkey, &cfg.voice_hotkey);
 }
 
 fn show_tray_menu(hwnd: HWND) {
@@ -355,6 +502,7 @@ fn show_tray_menu(hwnd: HWND) {
             return;
         };
         let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN, &HSTRING::from("Open Wingsuit"));
+        let _ = AppendMenuW(menu, MF_STRING, IDM_VOICE, &HSTRING::from("Voice Command..."));
         let stop_flags = if running { MF_STRING } else { MF_STRING | MF_GRAYED };
         let _ = AppendMenuW(menu, stop_flags, IDM_STOP, &HSTRING::from("Stop Current Task"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -374,7 +522,7 @@ fn show_tray_menu(hwnd: HWND) {
 fn toggle_window(hwnd: HWND) {
     // SAFETY: querying visibility of our own popup window.
     unsafe {
-        if windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool() {
+        if IsWindowVisible(hwnd).as_bool() {
             hide_window(hwnd);
         } else {
             show_window(hwnd);
@@ -383,8 +531,12 @@ fn toggle_window(hwnd: HWND) {
 }
 
 fn show_window(hwnd: HWND) {
-    let expanded = STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.expanded));
-    resize_and_anchor(hwnd, expanded);
+    let (w, h) = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .map_or((PILL_W, PILL_H), |st| (st.logical_w, st.logical_h))
+    });
+    resize_window(hwnd, w, h);
     // SAFETY: brings popup to front cleanly.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -393,25 +545,54 @@ fn show_window(hwnd: HWND) {
 }
 
 fn hide_window(hwnd: HWND) {
+    let was_paused = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|st| st.hotkeys.launcher.paused || st.hotkeys.voice.paused)
+    });
+    if was_paused {
+        resume_hotkeys(hwnd);
+    }
     // SAFETY: hides popup without closing or interrupting background worker.
     unsafe {
         let _ = ShowWindow(hwnd, SW_HIDE);
     }
 }
 
-fn resize_and_anchor(hwnd: HWND, expanded: bool) {
-    STATE.with(|s| {
+fn capture_user_anchor(hwnd: HWND) {
+    let mut r = RECT::default();
+    // SAFETY: valid owned `hwnd`.
+    if unsafe { GetWindowRect(hwnd, &mut r) }.is_ok() {
+        STATE.with(|s| {
+            if let Some(st) = s.borrow_mut().as_mut() {
+                st.user_moved = true;
+                st.anchor_cx = (r.left + r.right) / 2;
+                st.anchor_bottom = r.bottom;
+            }
+        });
+    }
+}
+
+fn resize_window(hwnd: HWND, req_w: i32, req_h: i32) {
+    let clamped_w = req_w.clamp(MIN_WIN_W, MAX_WIN_W);
+    let clamped_h = req_h.clamp(MIN_WIN_H, MAX_WIN_H);
+    let (user_moved, anchor_cx, anchor_bottom) = STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
-            st.expanded = expanded;
+            st.logical_w = clamped_w;
+            st.logical_h = clamped_h;
+            (st.user_moved, st.anchor_cx, st.anchor_bottom)
+        } else {
+            (false, 0, 0)
         }
     });
-    // SAFETY: DPI & primary work area positioning above the bottom-right tray.
+
+    // SAFETY: DPI & primary work area positioning keeping bottom/center anchored inside work area.
     unsafe {
         let dpi = GetDpiForWindow(hwnd).max(96) as f64;
         let scale = dpi / 96.0;
-        let w = ((if expanded { EXPANDED_W } else { COMPACT_W }) as f64 * scale).round() as i32;
-        let h = ((if expanded { EXPANDED_H } else { COMPACT_H }) as f64 * scale).round() as i32;
-        let margin = (14.0 * scale).round() as i32;
+        let w = (clamped_w as f64 * scale).round() as i32;
+        let h = (clamped_h as f64 * scale).round() as i32;
+        let margin = (18.0 * scale).round() as i32;
 
         let mut wa = RECT {
             left: 0,
@@ -425,13 +606,29 @@ fn resize_and_anchor(hwnd: HWND, expanded: bool) {
             Some(&mut wa as *mut _ as *mut _),
             Default::default(),
         );
-        let max_h = (wa.bottom - wa.top - margin * 2).max(400);
+        let max_w = (wa.right - wa.left - margin * 2).max(MIN_WIN_W);
+        let max_h = (wa.bottom - wa.top - margin * 2).max(MIN_WIN_H);
+        let w = w.min(max_w);
         let h = h.min(max_h);
-        let x = (wa.right - w - margin).max(wa.left + margin);
-        let y = (wa.bottom - h - margin).max(wa.top + margin);
+
+        let (raw_x, raw_y) = if user_moved {
+            (anchor_cx - w / 2, anchor_bottom - h)
+        } else {
+            ((wa.left + wa.right - w) / 2, wa.bottom - h - margin)
+        };
+        let x = raw_x.clamp(wa.left + margin, (wa.right - w - margin).max(wa.left + margin));
+        let y = raw_y.clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin));
 
         let _ = SetWindowPos(hwnd, None, x, y, w, h, Default::default());
-        let _ = GetWindowRect(hwnd, &mut wa);
+        let mut actual = RECT::default();
+        if GetWindowRect(hwnd, &mut actual).is_ok() {
+            STATE.with(|s| {
+                if let Some(st) = s.borrow_mut().as_mut() {
+                    st.anchor_cx = (actual.left + actual.right) / 2;
+                    st.anchor_bottom = actual.bottom;
+                }
+            });
+        }
     }
 }
 
@@ -440,7 +637,7 @@ fn apply_window_chrome(hwnd: HWND, dark_mode: bool) {
     // DWMWA_BORDER_COLOR = 34
     let dark_val: i32 = if dark_mode { 1 } else { 0 };
     let round_val: i32 = 2;
-    let border: COLORREF = COLORREF(if dark_mode { 0x0033_2E2B } else { 0x00E0_DCD8 });
+    let border: COLORREF = COLORREF(if dark_mode { 0x003A_3532 } else { 0x00E0_DCD8 });
     // SAFETY: standard DWM attributes; ignored harmlessly on older builds.
     unsafe {
         let _ = DwmSetWindowAttribute(
@@ -571,7 +768,6 @@ fn create_canopy_icon() -> Result<HICON, String> {
                     px[(y * SIZE + x) as usize] = 0x0000_0000;
                     continue;
                 }
-                // White stylized wingsuit chevron inside the orange badge.
                 let wing_dist = (fy - (9.0 + (fx - 16.0).abs() * 0.72)).abs();
                 let body_dist = ((fx - 16.0).abs() + (fy - 19.0).abs() * 0.45) - 2.4;
                 let is_mark =
@@ -579,7 +775,6 @@ fn create_canopy_icon() -> Result<HICON, String> {
                 px[(y * SIZE + x) as usize] = if is_mark {
                     0xFFFF_FFFF
                 } else {
-                    // Warm canopy gradient (#FF8F61 -> #FF6233 -> #E34A1C)
                     let t = (y as f32) / (SIZE as f32);
                     let r = (255.0 - t * 28.0) as u32;
                     let g = (143.0 - t * 69.0) as u32;

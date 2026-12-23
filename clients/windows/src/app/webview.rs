@@ -8,7 +8,8 @@ use serde_json::Value;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler, pwstr_from_str,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
+    WebMessageReceivedEventHandler, pwstr_from_str,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
@@ -124,6 +125,33 @@ impl WebViewHost {
                     Ok(())
                 })),
                 &mut win_token,
+            );
+
+            // Allow microphone access strictly for the embedded Wingsuit UI origin;
+            // deny camera, location, clipboard, notifications, or external URLs.
+            let mut perm_token = 0i64;
+            let _ = webview.add_PermissionRequested(
+                &PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+                    if let Some(args) = args {
+                        let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                        let mut uri = PWSTR(ptr::null_mut());
+                        let _ = args.PermissionKind(&mut kind);
+                        let origin_ok = if args.Uri(&mut uri).is_ok() {
+                            let s = CoTaskMemPWSTR::from(uri).to_string();
+                            s == "about:blank" || s.starts_with("data:text/html")
+                        } else {
+                            false
+                        };
+                        let state = if origin_ok && kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        };
+                        let _ = args.SetState(state);
+                    }
+                    Ok(())
+                })),
+                &mut perm_token,
             );
 
             let mut msg_token = 0i64;

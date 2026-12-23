@@ -489,6 +489,8 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._mutated_in_run: bool = False
+        self._observed_change_in_run: bool = False
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -1489,6 +1491,17 @@ class Brain:
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
+                is_visual_mutation = cmd.verb in (
+                    "click",
+                    "double",
+                    "drag",
+                    "scroll",
+                    "type",
+                    "el_type",
+                    "el_press",
+                ) or (cmd.verb == "press" and not (set(cmd.args.get("keys", [])) <= MODIFIER_KEYS))
+                if is_visual_mutation:
+                    self._mutated_in_run = True
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -2164,6 +2177,8 @@ class Brain:
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
+            if changed is not None or moved:
+                self._observed_change_in_run = True
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
@@ -2318,9 +2333,18 @@ class Brain:
             text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
             images=[frame],
         )
-        if not answers or answers[0].probability is None:
+        p = answers[0].probability if answers else None
+        if p is None and getattr(self.decider, "name", "") == "local" and not self.cfg.dry_run:
+            # LocalDecider has no vision; allow completion only when mutating actions
+            # produced a verified screen change (or Background `open` launched behind).
+            if self._mutated_in_run and self._observed_change_in_run:
+                p = 1.0
+            elif self.cfg.background and self._opened is not None:
+                p = 1.0
+            else:
+                return None
+        if p is None:
             return None
-        p = answers[0].probability
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
         return p
 
@@ -2349,6 +2373,8 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._mutated_in_run = False
+        self._observed_change_in_run = False
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:

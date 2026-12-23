@@ -434,3 +434,63 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
     raise ValueError(f"unknown STT {spec!r}")
+
+
+async def transcribe_pcm_bytes(pcm: bytes, rate: int = 24000, spec: str | None = None, config: Config | None = None) -> dict:
+    """Transcribe mono PCM16 bytes through the configured STT backend cleanly."""
+    from ..config import load_config
+    from ..redact import redact
+    from .utterance import clean_transcript, heard_speech, is_stop
+
+    cfg = config or load_config()
+    active_spec = spec or cfg.stt
+    try:
+        stt = make_stt(active_spec, cfg)
+        if not heard_speech(pcm, rate) and split_spec(active_spec)[0] != "fake":
+            return {"ok": True, "text": "", "silent": True, "stop": False, "local": voice_stays_local(cfg)}
+        raw = await stt.transcribe(pcm, rate)
+        text = clean_transcript(raw)
+        return {
+            "ok": True,
+            "text": text,
+            "silent": not bool(text),
+            "stop": is_stop(text) if text else False,
+            "local": voice_stays_local(cfg),
+        }
+    except MissingSTTKey as exc:
+        return {
+            "ok": False,
+            "code": "missing_key",
+            "error": f"No API key for {exc.vendor_label} speech-to-text.",
+        }
+    except (SpeechOff, AudioTooLong, LocalSpeechError, LocalURLError, ValueError) as exc:
+        return {
+            "ok": False,
+            "code": type(exc).__name__.lower(),
+            "error": redact(str(exc)),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "stt_error",
+            "error": redact(f"{type(exc).__name__}: {exc}")[:280],
+        }
+
+
+def cli_main() -> int:
+    import argparse
+    import asyncio
+    import json
+    import sys
+
+    p = argparse.ArgumentParser(description="Transcribe mono PCM16 from stdin via Wingsuit STT")
+    p.add_argument("--rate", type=int, default=24000)
+    p.add_argument("--stt", default=None)
+    args = p.parse_args()
+    pcm = sys.stdin.buffer.read(24000 * 2 * 120 + 1)
+    if len(pcm) > 24000 * 2 * 120:
+        out = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}
+    else:
+        out = asyncio.run(transcribe_pcm_bytes(pcm, rate=args.rate, spec=args.stt))
+    sys.stdout.write(json.dumps(out))
+    return 0
