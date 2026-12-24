@@ -5,6 +5,7 @@ pub mod ax;
 pub mod capture;
 pub mod input;
 pub mod jpeg;
+pub mod launch;
 pub mod monitor;
 pub mod probe;
 
@@ -43,13 +44,23 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     )
 }
 
-/// Capture, UI Automation, input and the process probe. `target` is the
-/// bound instance in Private mode; None for full screen.
-pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
+/// Capture, UI Automation, input, process probe, and safe app launcher.
+pub fn backends_with_opener(
+    target: Option<TargetBinding>,
+    background: bool,
+    app_launch: bool,
+) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target)?),
         ax: Box::new(ax::WinAx::new(background)?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
+        opener: Some(Box::new(launch::WinOpener::new(app_launch))),
     })
+}
+
+/// Capture, UI Automation, input and the process probe. `target` is the
+/// bound instance in Private mode; None for full screen.
+pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
+    backends_with_opener(target, background, true)
 }

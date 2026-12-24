@@ -83,10 +83,34 @@ pub trait Input {
     }
 }
 
+/// Metadata returned when a client safely launches an app, folder, or link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedTarget {
+    /// Protocol kind: `"app"`, `"folder"`, `"url"`, or `"draft"`.
+    pub kind: &'static str,
+    /// Display name reported back in `observed.opened_app` (Drive mode).
+    pub app_name: Option<String>,
+}
+
+/// Optional platform app/folder/link launcher behind explicit validation.
+pub trait AppOpener {
+    /// Return true when this valid target should trigger a user confirmation prompt
+    /// even if global app-launch confirmation is off (e.g. external links/drafts).
+    fn needs_confirm(&self, _target: &str) -> bool {
+        false
+    }
+    /// Validate target syntax/policy before optional confirmation so denied targets fail immediately.
+    fn validate(&self, _target: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn open(&mut self, target: &str, mode: Mode, scope_target: Option<&str>) -> Result<OpenedTarget, String>;
+}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    pub opener: Option<Box<dyn AppOpener>>,
 }

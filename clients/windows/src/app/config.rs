@@ -14,12 +14,32 @@ pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 pub const DEFAULT_LMSTUDIO_BASE_URL: &str = "http://localhost:1234/v1";
 pub const DEFAULT_WHISPER_LOCAL_BASE_URL: &str = "http://127.0.0.1:8178/v1";
 
+pub const DEFAULT_HOTKEY_NOTE: &str = "Ctrl+Alt+Space";
+pub const DEFAULT_WINDOW_WIDTH: i32 = 820;
+pub const DEFAULT_WINDOW_HEIGHT: i32 = 620;
+
 fn default_hotkey() -> String {
     DEFAULT_HOTKEY.to_string()
 }
 
 fn default_voice_hotkey() -> String {
     DEFAULT_VOICE_HOTKEY.to_string()
+}
+
+fn default_theme() -> String {
+    "system".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_window_width() -> i32 {
+    DEFAULT_WINDOW_WIDTH
+}
+
+fn default_window_height() -> i32 {
+    DEFAULT_WINDOW_HEIGHT
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +64,20 @@ pub struct AppConfig {
     pub voice_auto_run: bool,
     #[serde(default)]
     pub speech_output: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub always_on_top: bool,
+    #[serde(default = "default_true")]
+    pub remember_window_size: bool,
+    #[serde(default = "default_window_width")]
+    pub window_width: i32,
+    #[serde(default = "default_window_height")]
+    pub window_height: i32,
+    #[serde(default = "default_true")]
+    pub app_launch_enabled: bool,
+    #[serde(default)]
+    pub confirm_app_launch: bool,
 }
 
 impl Default for AppConfig {
@@ -61,8 +95,27 @@ impl Default for AppConfig {
             voice_hotkey: default_voice_hotkey(),
             voice_auto_run: false,
             speech_output: false,
+            theme: default_theme(),
+            always_on_top: true,
+            remember_window_size: true,
+            window_width: DEFAULT_WINDOW_WIDTH,
+            window_height: DEFAULT_WINDOW_HEIGHT,
+            app_launch_enabled: true,
+            confirm_app_launch: false,
         }
     }
+}
+
+pub fn normalize_theme(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dark" => "dark".into(),
+        "light" => "light".into(),
+        _ => "system".into(),
+    }
+}
+
+pub fn clamp_window_dims(w: i32, h: i32) -> (i32, i32) {
+    (w.clamp(540, 1600), h.clamp(420, 1200))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,6 +330,41 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.speech_output = b;
                     }
                 }
+                "theme" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.theme = normalize_theme(&s);
+                    }
+                }
+                "always_on_top" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.always_on_top = b;
+                    }
+                }
+                "remember_window_size" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.remember_window_size = b;
+                    }
+                }
+                "window_width" => {
+                    if let Ok(n) = val.parse::<i32>() {
+                        cfg.window_width = n.clamp(540, 1600);
+                    }
+                }
+                "window_height" => {
+                    if let Ok(n) = val.parse::<i32>() {
+                        cfg.window_height = n.clamp(420, 1200);
+                    }
+                }
+                "app_launch_enabled" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.app_launch_enabled = b;
+                    }
+                }
+                "confirm_app_launch" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.confirm_app_launch = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -291,6 +379,8 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let norm_ollama = validate_base_url(&cfg.ollama_base_url)?;
     let norm_lmstudio = validate_base_url(&cfg.lmstudio_base_url)?;
     let norm_whisper = validate_base_url(&cfg.whisper_local_base_url)?;
+    let norm_theme = normalize_theme(&cfg.theme);
+    let (norm_w, norm_h) = clamp_window_dims(cfg.window_width, cfg.window_height);
     if let Some(parent) = path.parent() {
         consent::create_private_dir(parent).map_err(|e| format!("cannot create config folder: {e}"))?;
     }
@@ -300,7 +390,19 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut in_root = true;
     let managed_root = ["provider", "decider", "stt", "drive_allowed"];
     let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
-    let managed_ui = ["hotkey", "voice_hotkey", "voice_auto_run", "speech_output"];
+    let managed_ui = [
+        "hotkey",
+        "voice_hotkey",
+        "voice_auto_run",
+        "speech_output",
+        "theme",
+        "always_on_top",
+        "remember_window_size",
+        "window_width",
+        "window_height",
+        "app_launch_enabled",
+        "confirm_app_launch",
+    ];
     for line in existing.lines() {
         let trimmed = line.trim();
         if in_root && trimmed.starts_with('[') && trimmed.ends_with(']') {
@@ -344,6 +446,13 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("voice_hotkey = {}", format_toml_string(&cfg.voice_hotkey)));
         dst.push(format!("voice_auto_run = {}", cfg.voice_auto_run));
         dst.push(format!("speech_output = {}", cfg.speech_output));
+        dst.push(format!("theme = {}", format_toml_string(&norm_theme)));
+        dst.push(format!("always_on_top = {}", cfg.always_on_top));
+        dst.push(format!("remember_window_size = {}", cfg.remember_window_size));
+        dst.push(format!("window_width = {norm_w}"));
+        dst.push(format!("window_height = {norm_h}"));
+        dst.push(format!("app_launch_enabled = {}", cfg.app_launch_enabled));
+        dst.push(format!("confirm_app_launch = {}", cfg.confirm_app_launch));
         *wrote = true;
     };
 

@@ -32,9 +32,9 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
-    /// The token the launcher started the brain with. Set: `start` sends
-    /// the owner proof and fails unless the brain proves the same token, so
-    /// nothing is captured for a program that only holds the port.
+    /// Confirm before invoking `opener.open` for app/folder/link launches.
+    pub confirm_open: bool,
+    /// Optional explicit owner token proof expected from a launcher-owned brain.
     pub owner_token: Option<String>,
 }
 
@@ -46,6 +46,7 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
+            confirm_open: false,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
         }
@@ -614,7 +615,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "hid-events", "released": released }));
         }
         if let Line::Open { target } = &line {
-            return self.open(target);
+            return self.open(&c.cmd_id, target);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
@@ -702,19 +703,67 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; acting runs
+    /// through the validated `AppOpener` backend when present.
+    fn open(&mut self, cmd_id: &str, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
-            && app(name) != app(target)
-        {
-            return Err("off_target_app".into());
-        }
+        let scope_target = match &self.cfg.scope {
+            CaptureScope::Private { name: target, .. } => {
+                if app(name) != app(target) {
+                    return Err("off_target_app".into());
+                }
+                Some(target.clone())
+            }
+            CaptureScope::FullScreen { .. } => None,
+        };
         if self.cfg.mode == Mode::DryRun {
+            if let Some(opener) = self.b.opener.as_ref() {
+                opener.validate(name)?;
+            }
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let needs_confirm = match self.b.opener.as_ref() {
+            Some(opener) => {
+                opener.validate(name)?;
+                self.cfg.confirm_open || opener.needs_confirm(name)
+            }
+            None => return Err("bad_command: this client cannot open apps or folders yet".into()),
+        };
+        if needs_confirm {
+            let req = ConfirmRequest {
+                confirm_id: format!("open-{cmd_id}"),
+                cmd_id: Some(cmd_id.to_string()),
+                summary: format!("Launch application or open target: \"{}\"", name.trim()),
+                countdown_s: 60.0,
+            };
+            let approved = if self.stopped {
+                false
+            } else if let Some(handler) = self.confirm_handler.as_mut() {
+                handler(&req) && !self.stopped
+            } else {
+                self.cfg.confirm == ConfirmPolicy::Approve
+            };
+            self.log.push(format!("confirm {:?}: {}", approved, req.summary));
+            if !approved {
+                return Err("bad_command: application launch denied by user".into());
+            }
+        }
+        let opener = self
+            .b
+            .opener
+            .as_mut()
+            .ok_or("bad_command: this client cannot open apps or folders yet")?;
+        let opened = opener.open(name, self.cfg.mode, scope_target.as_deref())?;
+        let mut out = json!({
+            "via": "launcher",
+            "open": opened.kind,
+        });
+        if self.cfg.mode == Mode::Drive
+            && let Some(app_name) = opened.app_name
+        {
+            out["opened_app"] = Value::String(app_name);
+        }
+        Ok(out)
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

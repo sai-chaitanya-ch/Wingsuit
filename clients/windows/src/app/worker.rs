@@ -87,6 +87,27 @@ pub enum UiCommand {
         voice_auto_run: bool,
         #[serde(default)]
         speech_output: bool,
+        #[serde(default)]
+        theme: Option<String>,
+        #[serde(default)]
+        always_on_top: Option<bool>,
+        #[serde(default)]
+        remember_window_size: Option<bool>,
+        #[serde(default)]
+        window_width: Option<i32>,
+        #[serde(default)]
+        window_height: Option<i32>,
+        #[serde(default)]
+        app_launch_enabled: Option<bool>,
+        #[serde(default)]
+        confirm_app_launch: Option<bool>,
+    },
+    SaveWindowSize {
+        width: i32,
+        height: i32,
+    },
+    TestAppLaunch {
+        target: String,
     },
     SetHotkeys {
         hotkey: String,
@@ -146,6 +167,17 @@ pub enum UiEvent {
     },
     HotkeysStatusUpdated {
         hotkeys: HotkeysState,
+    },
+    ApplyWindowPrefs {
+        theme: String,
+        always_on_top: bool,
+    },
+    AppLaunchTested {
+        target: String,
+        ok: bool,
+        kind: String,
+        resolved_to: String,
+        message: String,
     },
     CompatModels {
         base_url: String,
@@ -343,6 +375,13 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     voice_hotkey: requested_voice_hotkey,
                     voice_auto_run,
                     speech_output,
+                    theme: requested_theme,
+                    always_on_top: requested_on_top,
+                    remember_window_size: requested_remember_size,
+                    window_width: requested_win_w,
+                    window_height: requested_win_h,
+                    app_launch_enabled: requested_app_launch,
+                    confirm_app_launch: requested_confirm_launch,
                 } => {
                     let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
@@ -400,6 +439,19 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         || next_voice_hotkey != prev_cfg.voice_hotkey
                         || cur_hk.launcher.state != "registered"
                         || cur_hk.voice.state != "registered";
+                    let next_theme = requested_theme
+                        .as_deref()
+                        .map(config::normalize_theme)
+                        .unwrap_or_else(|| prev_cfg.theme.clone());
+                    let next_on_top = requested_on_top.unwrap_or(prev_cfg.always_on_top);
+                    let next_remember = requested_remember_size.unwrap_or(prev_cfg.remember_window_size);
+                    let (next_w, next_h) = config::clamp_window_dims(
+                        requested_win_w.unwrap_or(prev_cfg.window_width),
+                        requested_win_h.unwrap_or(prev_cfg.window_height),
+                    );
+                    let next_app_launch = requested_app_launch.unwrap_or(prev_cfg.app_launch_enabled);
+                    let next_confirm_launch = requested_confirm_launch.unwrap_or(prev_cfg.confirm_app_launch);
+                    let prefs_changed = next_theme != prev_cfg.theme || next_on_top != prev_cfg.always_on_top;
                     let cfg = AppConfig {
                         provider: provider.trim().to_string(),
                         decider: decider.trim().to_string(),
@@ -413,12 +465,25 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         voice_hotkey: next_voice_hotkey.clone(),
                         voice_auto_run,
                         speech_output,
+                        theme: next_theme.clone(),
+                        always_on_top: next_on_top,
+                        remember_window_size: next_remember,
+                        window_width: next_w,
+                        window_height: next_h,
+                        app_launch_enabled: next_app_launch,
+                        confirm_app_launch: next_confirm_launch,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
                             notify(UiEvent::ErrorToast { message: e });
                             continue;
                         }
+                    }
+                    if prefs_changed {
+                        notify(UiEvent::ApplyWindowPrefs {
+                            theme: next_theme,
+                            always_on_top: next_on_top,
+                        });
                     }
                     if hotkeys_changed {
                         notify(UiEvent::ApplyHotkeys {
@@ -502,6 +567,61 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             error: Some(err),
                         }),
                     }
+                }
+                UiCommand::SaveWindowSize { width, height } => {
+                    let mut cfg = load_app_config();
+                    if cfg.remember_window_size {
+                        let (w, h) = config::clamp_window_dims(width, height);
+                        if cfg.window_width != w || cfg.window_height != h {
+                            cfg.window_width = w;
+                            cfg.window_height = h;
+                            if let Some(p) = config::config_path() {
+                                let _ = config::save_config_to(&p, &cfg);
+                            }
+                        }
+                    }
+                }
+                UiCommand::TestAppLaunch { target } => {
+                    let cfg = load_app_config();
+                    let ev = if !cfg.app_launch_enabled {
+                        UiEvent::AppLaunchTested {
+                            target,
+                            ok: false,
+                            kind: "disabled".into(),
+                            resolved_to: String::new(),
+                            message: "App launching is disabled in Settings > Integrations.".into(),
+                        }
+                    } else {
+                        match win::launch::resolve_on_windows(&target) {
+                            Ok(res) => {
+                                let kind = res.protocol_kind().to_string();
+                                let resolved_to = match &res {
+                                    crate::launcher::ResolvedOpen::Executable { path, .. }
+                                    | crate::launcher::ResolvedOpen::Shortcut { path, .. }
+                                    | crate::launcher::ResolvedOpen::Folder { path } => {
+                                        path.to_string_lossy().into_owned()
+                                    }
+                                    crate::launcher::ResolvedOpen::Url { url, .. } => url.clone(),
+                                };
+                                let label = res.display_name().unwrap_or_else(|| resolved_to.clone());
+                                UiEvent::AppLaunchTested {
+                                    target,
+                                    ok: true,
+                                    kind,
+                                    resolved_to: resolved_to.clone(),
+                                    message: format!("Ready to launch {label} ({resolved_to})."),
+                                }
+                            }
+                            Err(e) => UiEvent::AppLaunchTested {
+                                target,
+                                ok: false,
+                                kind: "denied".into(),
+                                resolved_to: String::new(),
+                                message: e,
+                            },
+                        }
+                    };
+                    notify(ev);
                 }
                 UiCommand::TestProvider {
                     vendor,
@@ -826,7 +946,8 @@ fn run_task(
         _ => CaptureScope::FullScreen { display: 1 },
     };
 
-    let backends = win::backends(target, mode == Mode::Background)?;
+    let app_cfg = load_app_config();
+    let backends = win::backends_with_opener(target, mode == Mode::Background, app_cfg.app_launch_enabled)?;
     let monitor = win::monitor::Monitor::start()?;
     let transport = WsTransport::connect(&brain_url, Duration::from_secs(10))?;
 
@@ -834,6 +955,7 @@ fn run_task(
     cfg.mode = mode;
     cfg.scope = scope;
     cfg.drive_consent = mode == Mode::Drive && drive_consented;
+    cfg.confirm_open = app_cfg.confirm_app_launch;
     cfg.owner_token = owner_token;
 
     let mut client = Client::new(cfg, transport, backends);
@@ -889,7 +1011,6 @@ fn run_task(
     });
 
     // Enforce ~/.wingsuit/client-consent.json disclosure prompt before sending the first frame.
-    let app_cfg = load_app_config();
     let speech_out_enabled = app_cfg.speech_output;
     let lookup_base = |vendor: &str| lookup_configured_base_url(vendor, &app_cfg);
     let mut recipients = disclosure::recipients(&created, &lookup_base);
@@ -962,14 +1083,16 @@ fn run_task(
         if client.results.len() > seen_results {
             for r in &client.results[seen_results..] {
                 let (status, detail) = if r.ok {
-                    let via = r
-                        .observed
-                        .as_ref()
-                        .and_then(|v| v.get("via"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("ok")
-                        .to_string();
-                    ("done".to_string(), via)
+                    let obs = r.observed.as_ref();
+                    let via = obs.and_then(|v| v.get("via")).and_then(|v| v.as_str()).unwrap_or("ok");
+                    let detail = if let Some(opened) = obs.and_then(|v| v.get("opened_app")).and_then(|v| v.as_str()) {
+                        format!("{via} ({opened})")
+                    } else if let Some(kind) = obs.and_then(|v| v.get("open")).and_then(|v| v.as_str()) {
+                        format!("{via} ({kind})")
+                    } else {
+                        via.to_string()
+                    };
+                    ("done".to_string(), detail)
                 } else {
                     ("failed".to_string(), r.error.clone().unwrap_or_default())
                 };

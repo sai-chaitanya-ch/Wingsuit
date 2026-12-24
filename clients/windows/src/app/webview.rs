@@ -20,6 +20,7 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 const UI_HTML: &str = include_str!("ui.html");
 const EMBEDDED_URL: &str = "https://wingsuit.local/";
 
+#[derive(Clone)]
 pub struct WebViewHost {
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
@@ -230,15 +231,32 @@ impl WebViewHost {
         }
     }
 
-    pub fn resize(&self, width: i32, height: i32) {
+    pub fn resize_bounds(&self, left: i32, top: i32, right: i32, bottom: i32) {
         // SAFETY: updating controller bounds inside the parent client rect.
         unsafe {
             let _ = self.controller.SetBounds(RECT {
-                left: 0,
-                top: 0,
-                right: width.max(1),
-                bottom: height.max(1),
+                left: left.max(0),
+                top: top.max(0),
+                right: right.max(left + 1),
+                bottom: bottom.max(top + 1),
             });
+        }
+    }
+
+    pub fn set_dark_mode(&self, dark_mode: bool) {
+        // SAFETY: update WebView2 profile color scheme live when Appearance theme changes.
+        unsafe {
+            if let Ok(wv13) = self.webview.cast::<ICoreWebView2_13>()
+                && let Ok(profile) = wv13.Profile()
+                && let Ok(p2) = profile.cast::<ICoreWebView2Profile2>()
+            {
+                let scheme = if dark_mode {
+                    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                } else {
+                    COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+                };
+                let _ = p2.SetPreferredColorScheme(scheme);
+            }
         }
     }
 
