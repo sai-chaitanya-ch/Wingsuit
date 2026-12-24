@@ -115,6 +115,8 @@ pub enum UiCommand {
     },
     FetchCompatModels {
         #[serde(default)]
+        vendor: Option<String>,
+        #[serde(default)]
         base_url: Option<String>,
     },
     TestProvider {
@@ -180,6 +182,7 @@ pub enum UiEvent {
         message: String,
     },
     CompatModels {
+        vendor: String,
         base_url: String,
         models: Vec<String>,
         error: Option<String>,
@@ -234,6 +237,7 @@ pub enum UiEvent {
     },
     TaskFinished {
         landed: bool,
+        outcome: String,
         summary: String,
         history: Vec<TaskHistoryItem>,
     },
@@ -349,7 +353,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         Err(e) => ("unreachable".to_string(), Some(e)),
                     };
                     notify(UiEvent::Bootstrap {
-                        config: Box::new(cfg),
+                        config: Box::new(cfg.clone()),
                         keys: creds::statuses(),
                         apps: shareable_apps(),
                         history: load_history(),
@@ -358,6 +362,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
                         hotkeys: shared_w.get_hotkeys_state(),
                     });
+                    maybe_discover_loopback_models(&cfg, &notify);
                 }
                 UiCommand::RefreshApps => {
                     notify(UiEvent::AppsList { apps: shareable_apps() });
@@ -509,10 +514,11 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         }
                     };
                     notify(UiEvent::SettingsSaved {
-                        config: cfg,
+                        config: cfg.clone(),
                         keys: creds::statuses(),
                         message: msg,
                     });
+                    maybe_discover_loopback_models(&cfg, &notify);
                 }
                 UiCommand::SetHotkeys {
                     hotkey: req_launch,
@@ -553,15 +559,32 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         message: "Global shortcuts updated.".into(),
                     });
                 }
-                UiCommand::FetchCompatModels { base_url } => {
-                    let effective = resolve_compat_base_url(base_url.as_deref());
-                    match fetch_compat_models(&effective, creds::value_for("OPENAI_COMPATIBLE_API_KEY").as_deref()) {
+                UiCommand::FetchCompatModels { vendor, base_url } => {
+                    let cfg = load_app_config();
+                    let target_vendor = vendor
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("openai-compatible")
+                        .to_ascii_lowercase();
+                    let effective = base_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.trim_end_matches('/').to_string())
+                        .or_else(|| resolve_local_vendor_base_url(&target_vendor, &cfg))
+                        .unwrap_or_else(|| resolve_compat_base_url(None));
+                    let key_account = vendor_key_account(&target_vendor);
+                    let secret = key_account.and_then(creds::value_for);
+                    match fetch_compat_models(&effective, secret.as_deref()) {
                         Ok(models) => notify(UiEvent::CompatModels {
+                            vendor: target_vendor,
                             base_url: effective,
                             models,
                             error: None,
                         }),
                         Err(err) => notify(UiEvent::CompatModels {
+                            vendor: target_vendor,
                             base_url: effective,
                             models: Vec::new(),
                             error: Some(err),
@@ -654,11 +677,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             format!("{account} saved, brain restart failed: {e}")
                         }
                     };
+                    let saved_cfg = load_app_config();
                     notify(UiEvent::SettingsSaved {
-                        config: load_app_config(),
+                        config: saved_cfg.clone(),
                         keys: creds::statuses(),
                         message: note,
                     });
+                    if matches!(account.as_str(), "OPENAI_COMPATIBLE_API_KEY" | "OLLAMA_API_KEY") {
+                        maybe_discover_loopback_models(&saved_cfg, &notify);
+                    }
                 }
                 UiCommand::DeleteKey { account } => {
                     if let Err(e) = creds::delete(&account) {
@@ -682,11 +709,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             format!("{account} removed, brain restart failed: {e}")
                         }
                     };
+                    let saved_cfg = load_app_config();
                     notify(UiEvent::SettingsSaved {
-                        config: load_app_config(),
+                        config: saved_cfg.clone(),
                         keys: creds::statuses(),
                         message: note,
                     });
+                    if matches!(account.as_str(), "OPENAI_COMPATIBLE_API_KEY" | "OLLAMA_API_KEY") {
+                        maybe_discover_loopback_models(&saved_cfg, &notify);
+                    }
                 }
                 UiCommand::ClearHistory => {
                     if let Some(p) = config::history_path() {
@@ -755,8 +786,14 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         running_w.store(false, Ordering::SeqCst);
                         shared_w.cancel_prompts();
                         if let Err(e) = result {
+                            let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
+                                "stopped".to_string()
+                            } else {
+                                "failed".to_string()
+                            };
                             notify(UiEvent::TaskFinished {
                                 landed: false,
+                                outcome,
                                 summary: e,
                                 history: load_history(),
                             });
@@ -796,8 +833,14 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     running_w.store(false, Ordering::SeqCst);
                     shared_w.cancel_prompts();
                     if let Err(e) = result {
+                        let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
+                            "stopped".to_string()
+                        } else {
+                            "failed".to_string()
+                        };
                         notify(UiEvent::TaskFinished {
                             landed: false,
+                            outcome,
                             summary: e,
                             history: load_history(),
                         });
@@ -1045,6 +1088,7 @@ fn run_task(
     let mut steps: Vec<StepRecord> = Vec::new();
     let mut seen_results = 0usize;
     let mut landed = false;
+    let outcome: String;
     let mut summary = String::new();
     let mut last_error: Option<String> = None;
     let mut saw_say = false;
@@ -1057,15 +1101,18 @@ fn run_task(
     loop {
         if shared.stop_requested.load(Ordering::SeqCst) {
             let _ = client.stop_by_user();
+            outcome = "stopped".into();
             summary = "Stopped by user".into();
             break;
         }
         if started.elapsed() >= budget {
             let _ = client.stop_by_user();
+            outcome = "stopped".into();
             summary = "Task timed out".into();
             break;
         }
         if matches!(client.poll_user()?, Decision::KillAll) {
+            outcome = "stopped".into();
             summary = "Stopped (Esc pressed twice)".into();
             break;
         }
@@ -1105,6 +1152,7 @@ fn run_task(
             notify(UiEvent::StepsUpdated { steps: steps.clone() });
         }
         if client.stopped() {
+            outcome = "stopped".into();
             summary = "Stopped (Esc pressed twice)".into();
             break;
         }
@@ -1141,6 +1189,7 @@ fn run_task(
                             &summary,
                         );
                         landed = ok;
+                        outcome = determine_outcome_kind(ok, t.state.as_str(), &steps, last_error.as_deref()).into();
                         summary = msg;
                         break;
                     }
@@ -1152,6 +1201,7 @@ fn run_task(
                     });
                     last_error = Some(e.message.clone());
                     if matches!(e.code.as_str(), "missing_key" | "dry_run_only") {
+                        outcome = "failed".into();
                         summary = e.message;
                         break;
                     }
@@ -1174,6 +1224,7 @@ fn run_task(
         started_ms,
         duration_ms: started.elapsed().as_millis() as u64,
         landed,
+        outcome: outcome.clone(),
         summary: summary.clone(),
         steps,
     };
@@ -1183,6 +1234,7 @@ fn run_task(
     };
     notify(UiEvent::TaskFinished {
         landed,
+        outcome,
         summary,
         history,
     });
@@ -1234,6 +1286,24 @@ fn is_non_action_step(line: &str) -> bool {
         verb.as_str(),
         "done" | "finish" | "say" | "note" | "task" | "wait" | "inspect"
     )
+}
+
+pub(crate) fn determine_outcome_kind(
+    ok: bool,
+    task_state: &str,
+    steps: &[StepRecord],
+    last_error: Option<&str>,
+) -> &'static str {
+    if ok {
+        return "done";
+    }
+    let has_failed_step = steps.iter().any(|s| s.status == "failed");
+    let has_err = last_error.is_some_and(|e| !e.trim().is_empty());
+    if task_state == "stopped" && !has_failed_step && !has_err {
+        "stopped"
+    } else {
+        "failed"
+    }
 }
 
 pub(crate) fn classify_task_outcome(
@@ -1830,6 +1900,102 @@ fn http_json(
     }
 }
 
+fn vendor_key_account(vendor: &str) -> Option<&'static str> {
+    match vendor {
+        "openai" => Some("OPENAI_API_KEY"),
+        "anthropic" => Some("ANTHROPIC_API_KEY"),
+        "gemini" => Some("GEMINI_API_KEY"),
+        "openrouter" => Some("OPENROUTER_API_KEY"),
+        "deepseek" => Some("DEEPSEEK_API_KEY"),
+        "ollama" => Some("OLLAMA_API_KEY"),
+        "openai-compatible" | "omniroute" | "lmstudio" => Some("OPENAI_COMPATIBLE_API_KEY"),
+        _ => None,
+    }
+}
+
+fn resolve_local_vendor_base_url(vendor: &str, cfg: &AppConfig) -> Option<String> {
+    let url = match vendor {
+        "ollama" => {
+            let v = cfg.ollama_base_url.trim();
+            if v.is_empty() {
+                config::DEFAULT_OLLAMA_BASE_URL.to_string()
+            } else {
+                v.trim_end_matches('/').to_string()
+            }
+        }
+        "lmstudio" => {
+            let v = cfg.lmstudio_base_url.trim();
+            if v.is_empty() {
+                config::DEFAULT_LMSTUDIO_BASE_URL.to_string()
+            } else {
+                v.trim_end_matches('/').to_string()
+            }
+        }
+        "openai-compatible" | "omniroute" => {
+            if let Ok(env_u) = std::env::var("WINGSUIT_OPENAI_COMPATIBLE_BASE_URL")
+                && !env_u.trim().is_empty()
+            {
+                env_u.trim().trim_end_matches('/').to_string()
+            } else if !cfg.openai_compatible_base_url.trim().is_empty() {
+                cfg.openai_compatible_base_url.trim().trim_end_matches('/').to_string()
+            } else {
+                config::DEFAULT_OPENAI_COMPATIBLE_BASE_URL.to_string()
+            }
+        }
+        _ => return None,
+    };
+    Some(url)
+}
+
+pub(crate) fn loopback_discovery_target(cfg: &AppConfig) -> Option<(String, String, Option<&'static str>)> {
+    let raw_vendor = cfg.provider.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    let vendor = if matches!(
+        raw_vendor.as_str(),
+        "openai-compatible" | "omniroute" | "ollama" | "lmstudio"
+    ) {
+        raw_vendor
+    } else if !cfg.openai_compatible_base_url.trim().is_empty()
+        && config::is_loopback_url(&cfg.openai_compatible_base_url)
+    {
+        "openai-compatible".to_string()
+    } else {
+        return None;
+    };
+    let base_url = resolve_local_vendor_base_url(&vendor, cfg)?;
+    if !config::is_loopback_url(&base_url) {
+        return None;
+    }
+    Some((vendor.clone(), base_url, vendor_key_account(&vendor)))
+}
+
+#[cfg(windows)]
+fn maybe_discover_loopback_models<F: Fn(UiEvent) + Send + Sync + 'static>(cfg: &AppConfig, notify: &Arc<F>) {
+    let Some((vendor, base_url, key_account)) = loopback_discovery_target(cfg) else {
+        return;
+    };
+    let notify_t = Arc::clone(notify);
+    std::thread::spawn(move || {
+        let secret = key_account.and_then(creds::value_for);
+        match fetch_compat_models(&base_url, secret.as_deref()) {
+            Ok(models) => notify_t(UiEvent::CompatModels {
+                vendor,
+                base_url,
+                models,
+                error: None,
+            }),
+            Err(err) => notify_t(UiEvent::CompatModels {
+                vendor,
+                base_url,
+                models: Vec::new(),
+                error: Some(err),
+            }),
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn maybe_discover_loopback_models<F: Fn(UiEvent) + Send + Sync + 'static>(_cfg: &AppConfig, _notify: &Arc<F>) {}
+
 #[cfg(windows)]
 pub(crate) fn fetch_compat_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
@@ -1895,25 +2061,9 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
             _ => resolve_compat_base_url(None),
         },
     };
-    if let Ok(parsed) = config::parse_http_url(&effective_base) {
-        caps.local = parsed.host.eq_ignore_ascii_case("localhost")
-            || parsed
-                .host
-                .trim_matches(|c| c == '[' || c == ']')
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback());
-    }
+    caps.local = config::is_loopback_url(&effective_base);
 
-    let key_account = match vendor.as_str() {
-        "openai" => Some("OPENAI_API_KEY"),
-        "anthropic" => Some("ANTHROPIC_API_KEY"),
-        "gemini" => Some("GEMINI_API_KEY"),
-        "openrouter" => Some("OPENROUTER_API_KEY"),
-        "deepseek" => Some("DEEPSEEK_API_KEY"),
-        "ollama" => Some("OLLAMA_API_KEY"),
-        "openai-compatible" | "omniroute" | "lmstudio" => Some("OPENAI_COMPATIBLE_API_KEY"),
-        _ => None,
-    };
+    let key_account = vendor_key_account(&vendor);
     let secret = key_account.and_then(creds::value_for);
 
     #[cfg(not(windows))]
@@ -2358,5 +2508,90 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&tmp_consent);
+    }
+
+    #[test]
+    fn loopback_discovery_only_targets_configured_loopback_providers() {
+        let mut cfg = AppConfig {
+            provider: "openai-compatible:antigravity/gemini-3.1-flash-lite".into(),
+            openai_compatible_base_url: "http://localhost:20128/v1".into(),
+            ..Default::default()
+        };
+        let target = loopback_discovery_target(&cfg).expect("localhost omniroute must auto-discover");
+        assert_eq!(target.0, "openai-compatible");
+        assert_eq!(target.1, "http://localhost:20128/v1");
+        assert_eq!(target.2, Some("OPENAI_COMPATIBLE_API_KEY"));
+
+        // Non-loopback compat URL must NOT auto-discover unprompted on startup.
+        cfg.openai_compatible_base_url = "https://api.example.com/v1".into();
+        assert!(loopback_discovery_target(&cfg).is_none());
+
+        // Cloud provider with no compat loopback falls back to None.
+        cfg.provider = "openrouter:anthropic/claude-opus-4".into();
+        cfg.openai_compatible_base_url.clear();
+        assert!(loopback_discovery_target(&cfg).is_none());
+
+        // Cloud active provider but local OmniRoute URL saved triggers loopback discovery cleanly.
+        cfg.openai_compatible_base_url = "http://127.0.0.1:20128/v1".into();
+        let compat_bg = loopback_discovery_target(&cfg).expect("saved loopback compat URL discovered");
+        assert_eq!(compat_bg.1, "http://127.0.0.1:20128/v1");
+    }
+
+    #[test]
+    fn classify_task_outcome_distinguishes_done_stopped_and_failed() {
+        let ok_step = StepRecord {
+            cmd_id: "1".into(),
+            line: r#"open "https://www.youtube.com""#.into(),
+            status: "done".into(),
+            detail: "ok (url)".into(),
+        };
+        let done = classify_task_outcome(
+            Mode::Drive,
+            "done",
+            "open youtube",
+            std::slice::from_ref(&ok_step),
+            None,
+            false,
+            "",
+        );
+        assert!(done.0);
+
+        let stopped = classify_task_outcome(
+            Mode::Drive,
+            "stopped",
+            "open youtube",
+            std::slice::from_ref(&ok_step),
+            None,
+            false,
+            "",
+        );
+        assert!(!stopped.0);
+        assert_eq!(stopped.1, "Stopped");
+        assert_eq!(
+            determine_outcome_kind(stopped.0, "stopped", std::slice::from_ref(&ok_step), None),
+            "stopped"
+        );
+
+        let fail_step = StepRecord {
+            cmd_id: "1".into(),
+            line: r#"open "youtube""#.into(),
+            status: "failed".into(),
+            detail: "off_target_app: \"open youtube\" did not run: this session only acts in its target app".into(),
+        };
+        let failed = classify_task_outcome(
+            Mode::Background,
+            "stopped",
+            "open youtube",
+            std::slice::from_ref(&fail_step),
+            None,
+            false,
+            "",
+        );
+        assert!(!failed.0);
+        assert!(failed.1.contains("off_target_app"));
+        assert_eq!(
+            determine_outcome_kind(failed.0, "stopped", std::slice::from_ref(&fail_step), None),
+            "failed"
+        );
     }
 }

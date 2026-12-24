@@ -201,6 +201,10 @@ pub fn validate_base_url(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+pub fn is_loopback_url(raw: &str) -> bool {
+    parse_http_url(raw).is_ok_and(|p| is_loopback_host(&p.host))
+}
+
 fn is_loopback_host(host: &str) -> bool {
     let h = host.trim_matches(|c| c == '[' || c == ']').trim_end_matches('.');
     h.eq_ignore_ascii_case("localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -223,6 +227,8 @@ pub struct TaskHistoryItem {
     pub started_ms: u64,
     pub duration_ms: u64,
     pub landed: bool,
+    #[serde(default)]
+    pub outcome: String,
     pub summary: String,
     pub steps: Vec<StepRecord>,
 }
@@ -694,6 +700,7 @@ mod tests {
                     started_ms: i as u64,
                     duration_ms: 42,
                     landed: true,
+                    outcome: "done".into(),
                     summary: "done".into(),
                     steps: vec![],
                 },

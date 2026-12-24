@@ -199,7 +199,9 @@
   }
   .status-dot.connecting, .status-dot.running { background: var(--canopy); animation: pulse 1.2s infinite; }
   .status-dot.recording { background: var(--danger); animation: pulse 0.8s infinite; }
-  .status-dot.unreachable, .status-dot.attention { background: var(--warn); }
+  .status-dot.transcribing { background: #A78BFA; animation: pulse 1s infinite; }
+  .status-dot.speaking { background: var(--ok); animation: pulse 1s infinite; }
+  .status-dot.unreachable, .status-dot.attention, .status-dot.stopped { background: var(--warn); }
   @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.82); } }
 
   /* ================= EXPANDED WORKSPACE HEADER ================= */
@@ -360,6 +362,35 @@
     flex-shrink: 0;
   }
   .rec-chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--canopy); animation: pulse 0.8s infinite; }
+  .voice-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+    background: var(--surface-3);
+    color: var(--text-2);
+  }
+  .voice-pill.transcribing {
+    background: rgba(167, 139, 250, 0.14);
+    border-color: rgba(167, 139, 250, 0.36);
+    color: #C4B5FD;
+  }
+  .voice-pill.processing {
+    background: var(--canopy-soft);
+    border-color: rgba(255, 100, 51, 0.35);
+    color: var(--canopy);
+  }
+  .voice-pill.speaking {
+    background: var(--ok-soft);
+    border-color: rgba(52, 211, 153, 0.35);
+    color: var(--ok);
+  }
+  [data-theme="light"] .voice-pill.transcribing { color: #6D28D9; }
 
   /* ================= EXPANDED HOME DOCK ================= */
   .composer-dock {
@@ -492,15 +523,17 @@
   .idle-stage {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     padding-top: 2px;
   }
   .idle-hero {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
   }
-  .idle-hero h2 { font-size: 14.5px; font-weight: 650; letter-spacing: -0.015em; }
+  .idle-hero h2 { font-size: 14px; font-weight: 650; letter-spacing: -0.015em; }
   .quick-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -563,11 +596,65 @@
     background: var(--surface-1);
     border: 1px solid var(--line);
     border-left: 3px solid var(--canopy);
-    font-size: 13px;
+    font-size: 12.5px;
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .say-bubble.done { border-left-color: var(--ok); background: linear-gradient(90deg, var(--ok-soft), var(--surface-1) 42%); }
+  .say-bubble.stopped { border-left-color: var(--warn); background: linear-gradient(90deg, var(--warn-soft), var(--surface-1) 42%); }
+  .say-bubble.failed { border-left-color: var(--danger); background: linear-gradient(90deg, var(--danger-soft), var(--surface-1) 42%); }
+
+  .exec-summary-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 13px;
+    border-radius: var(--r-md);
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+  }
+  .exec-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .exec-progress-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .exec-progress-bar {
+    height: 100%;
+    width: 14%;
+    border-radius: 999px;
+    background: var(--canopy);
+    transition: width 0.22s var(--ease), background-color 0.2s var(--ease);
+  }
+  .exec-progress-bar.done { background: var(--ok); }
+  .exec-progress-bar.stopped { background: var(--warn); }
+  .exec-progress-bar.failed { background: var(--danger); }
+  .current-action-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    font-size: 11.5px;
+  }
+  .current-action-banner .label { color: var(--text-3); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; font-size: 10px; flex-shrink: 0; }
+  .current-action-banner .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .result-headline { display: block; font-size: 12px; font-weight: 650; margin-bottom: 3px; }
+  .result-body { display: block; font-size: 12px; color: var(--text-1); }
+  .result-raw { display: block; font-size: 11px; color: var(--text-3); margin-top: 4px; }
 
   .timeline {
     display: flex;
@@ -713,9 +800,12 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 16px 20px;
+    padding: 18px 24px;
   }
-  .settings-pane { display: none; flex-direction: column; gap: 16px; min-width: 0; max-width: 720px; }
+  @media (max-width: 680px) {
+    .settings-scroll { padding: 12px 14px; }
+  }
+  .settings-pane { display: none; flex-direction: column; gap: 14px; min-width: 0; width: 100%; max-width: 1040px; }
   .settings-pane.active { display: flex; }
 
   .sec-head {
@@ -727,7 +817,15 @@
     border-bottom: 1px solid var(--line);
   }
   .sec-head h3 { font-size: 12.5px; font-weight: 650; letter-spacing: -0.01em; }
-  .sec-block { display: flex; flex-direction: column; gap: 10px; }
+  .sec-block {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding: 14px 16px;
+    border-radius: var(--r-md);
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+  }
   .setting-row {
     display: flex;
     align-items: center;
@@ -920,9 +1018,10 @@
   <!-- SHARED SPOTLIGHT COMPOSER -->
   <div id="composer-storage" hidden>
     <div class="pill-input-wrap" id="composer-wrap">
-      <textarea id="task-input" rows="1" placeholder="Ask Wingsuit or open an app..."></textarea>
+      <textarea id="task-input" rows="1" placeholder="Ask Wingsuit, open an app, or enter a URL..."></textarea>
       <canvas id="wave" hidden></canvas>
       <span class="rec-chip" id="rec-badge" role="status" hidden><i></i><span id="rec-time">0:00</span></span>
+      <span class="voice-pill" id="voice-pill" role="status" hidden></span>
       <button class="icon-btn mic-btn" id="btn-mic" title="Hold for Push-to-Talk or click to toggle voice">
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.6" y="2" width="4.8" height="7.5" rx="2.4"/><path d="M3.5 7.8a4.5 4.5 0 0 0 9 0M8 12.3v2M5.8 14.3h4.4"/></svg>
       </button>
@@ -987,8 +1086,20 @@
 
           <!-- Active or Settled Execution View -->
           <div id="live-active-wrap" hidden style="display:flex; flex-direction:column; gap:10px;">
-            <div class="live-head">
-              <h2 id="live-title">Task</h2>
+            <div class="exec-summary-card">
+              <div class="live-head">
+                <h2 id="live-title">Task</h2>
+                <span class="badge" id="live-ctx">Dry-run · Whole screen</span>
+              </div>
+              <div class="exec-meta-row">
+                <span id="live-phase">Preparing execution...</span>
+                <span class="mono" id="live-progress-count">0 steps</span>
+              </div>
+              <div class="exec-progress-track"><div class="exec-progress-bar" id="live-progress-bar"></div></div>
+            </div>
+            <div class="current-action-banner" id="live-current-action" style="display:none;">
+              <span class="label" id="live-current-label">Current action</span>
+              <span class="mono" id="live-current-text"></span>
             </div>
             <div class="say-bubble" id="live-say" style="display:none;"></div>
             <div class="timeline" id="live-steps"></div>
@@ -1002,16 +1113,16 @@
           <div class="idle-stage" id="live-empty-hint">
             <div class="idle-hero">
               <h2>Command &amp; Voice Stage</h2>
-              <span class="hint">Speak with <span class="kbd" id="idle-voice-kbd">Ctrl+Alt+V</span> or pick a starter action below.</span>
+              <span class="hint">Hold mic or press <span class="kbd" id="idle-voice-kbd">Ctrl+Alt+V</span> to speak, or run a starter command.</span>
             </div>
             <div class="quick-grid">
               <button type="button" class="quick-cmd" data-quick="open notepad">
-                <div><strong>Open Notepad</strong><span>Safe desktop app launch via catalog</span></div>
+                <div><strong>Open Notepad</strong><span>Launch Windows Notepad cleanly</span></div>
                 <span class="kbd">open</span>
               </button>
-              <button type="button" class="quick-cmd" data-quick="open brave">
-                <div><strong>Open Brave</strong><span>Launch Start Menu or App Paths browser</span></div>
-                <span class="kbd">open</span>
+              <button type="button" class="quick-cmd" data-quick="open https://www.youtube.com">
+                <div><strong>Open YouTube Web</strong><span>Open URL safely in your default browser</span></div>
+                <span class="kbd">url</span>
               </button>
               <button type="button" class="quick-cmd" data-quick="Explain what is currently on my screen.">
                 <div><strong>Explain active screen</strong><span>Switch to Guide and ask safely</span></div>
@@ -1113,10 +1224,10 @@
                     </div>
                   </div>
                   <div class="field">
-                    <label for="discovered-models">Discovered Models (<span id="discovered-count">0</span>)</label>
+                    <label for="discovered-models">Discovered Models (<span id="discovered-count">&mdash;</span>)</label>
                     <div style="display:flex; gap:6px;">
-                      <input type="text" id="model-filter" placeholder="Filter..." style="width:92px;" />
-                      <select id="discovered-models"><option value="">Test &amp; Discover...</option></select>
+                      <input type="text" id="model-filter" placeholder="Filter..." style="width:104px;" />
+                      <select id="discovered-models"><option value="">Click Test &amp; Discover...</option></select>
                     </div>
                   </div>
                 </div>
@@ -1423,7 +1534,12 @@
     waveLevel: 0,
     waveAnim: null,
     playCtx: null,
-    playNextAt: 0
+    playNextAt: 0,
+    voicePhase: "idle",
+    speakingTimer: null,
+    brainStatus: "connecting",
+    discoveredByVendor: {},
+    discoveredInFlight: {}
   };
 
   $("pill-composer-host").appendChild($("composer-wrap"));
@@ -1471,6 +1587,9 @@
     $("home-dock").hidden = !(state.workspaceOpen && name === "home");
     placeComposer();
     if (!state.workspaceOpen) setWorkspaceOpen(true);
+    if (name === "settings") {
+      maybeRequestLoopbackDiscovery(state.selectedVendor);
+    }
   }
 
   function setSettingsTab(tab) {
@@ -1516,13 +1635,214 @@
     }
   }
 
+  function isLoopbackUrlStr(u) {
+    const raw = String(u || "").trim();
+    if (!raw) return false;
+    try {
+      const parsed = new URL(raw);
+      const h = (parsed.hostname || "").toLowerCase();
+      return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+    } catch { return false; }
+  }
+
+  function applyDiscoveredModels(vendor, baseUrl, models, error) {
+    const list = Array.isArray(models) ? models : [];
+    const v = vendor || state.selectedVendor || "openai-compatible";
+    state.discoveredByVendor[v] = { baseUrl: baseUrl || "", models: list, error: error || null, checked: true };
+    delete state.discoveredInFlight[v];
+    if (v !== state.selectedVendor) return;
+
+    const sel = $("discovered-models");
+    const filter = ($("model-filter").value || "").trim().toLowerCase();
+    sel.innerHTML = "";
+    if (error && !list.length) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = "Discovery error (click Test & Discover)";
+      sel.appendChild(o);
+      $("discovered-count").textContent = "0";
+      if (!$("test-provider-msg").textContent) {
+        $("test-provider-msg").textContent = `Model discovery (${baseUrl}): ${error}`;
+      }
+      return;
+    }
+
+    const promptOpt = document.createElement("option");
+    promptOpt.value = "";
+    promptOpt.textContent = list.length ? "Choose discovered model..." : "No models returned";
+    sel.appendChild(promptOpt);
+
+    const curModel = ($("cfg-provider").value || "").trim();
+    for (const id of list) {
+      const o = document.createElement("option");
+      o.value = id;
+      o.textContent = id;
+      o.hidden = !!filter && !id.toLowerCase().includes(filter);
+      if (curModel === `${v}:${id}` || curModel === id) o.selected = true;
+      sel.appendChild(o);
+    }
+    $("discovered-count").textContent = String(list.length);
+    if (!error && list.length && !$("test-provider-msg").textContent) {
+      $("test-provider-msg").textContent = `Discovered ${list.length} models from ${baseUrl}.`;
+    }
+  }
+
+  function maybeRequestLoopbackDiscovery(vendor) {
+    const p = PROVIDERS.find((x) => x.id === vendor);
+    if (!p || !p.urlField) return;
+    const url = ($("selected-provider-url")?.value || "").trim();
+    if (!isLoopbackUrlStr(url)) return;
+    const cached = state.discoveredByVendor[vendor];
+    if (cached && cached.checked && cached.baseUrl === url) {
+      applyDiscoveredModels(vendor, url, cached.models, cached.error);
+      return;
+    }
+    if (state.discoveredInFlight[vendor]) return;
+    state.discoveredInFlight[vendor] = true;
+    $("discovered-count").textContent = "...";
+    $("discovered-models").innerHTML = '<option value="">Discovering models...</option>';
+    post({ type: "fetch_compat_models", vendor, base_url: url });
+  }
+
+  function setVoiceState(phase, customLabel) {
+    let next = phase || "idle";
+    if (next === "listening" && !state.recordingAudio) next = "idle";
+    state.voicePhase = next;
+    const pill = $("voice-pill");
+    pill.className = "voice-pill";
+    if (next === "listening" && state.recordingAudio) {
+      pill.hidden = true;
+      renderBrain("recording", null);
+    } else if (next === "transcribing") {
+      pill.hidden = false;
+      pill.classList.add("transcribing");
+      pill.textContent = "Transcribing...";
+      renderBrain("transcribing", null);
+    } else if (next === "processing") {
+      pill.hidden = false;
+      pill.classList.add("processing");
+      pill.textContent = "Processing...";
+      renderBrain("running", null);
+    } else if (next === "speaking") {
+      pill.hidden = false;
+      pill.classList.add("speaking");
+      pill.textContent = "Speaking";
+      renderBrain("speaking", null);
+    } else {
+      pill.hidden = true;
+      pill.textContent = "";
+      const fallback = state.running ? "running" : (state.brainStatus || "connected");
+      renderBrain(fallback, null);
+    }
+    if (customLabel) {
+      $("status-text").textContent = customLabel;
+      $("ws-status-text").textContent = customLabel;
+    }
+  }
+
+  function friendlyError(raw) {
+    const s = String(raw || "").trim();
+    const low = s.toLowerCase();
+    if (!s) return { title: "Attention needed", explanation: "The task did not finish cleanly.", raw: "" };
+    if (low.includes("off_target_app") || low.includes("only acts in its target app")) {
+      return {
+        title: "Blocked by Private App Scope",
+        explanation: "This session is locked to a specific Private App, so opening other apps or links outside it is blocked. Switch scope to Whole screen and retry.",
+        raw: s
+      };
+    }
+    if (low.includes("open_not_found")) {
+      return {
+        title: "App or Target Not Found",
+        explanation: "No installed desktop app or Start Menu shortcut matched that name. For websites, include a full address such as https://www.youtube.com.",
+        raw: s
+      };
+    }
+    if (low.includes("guide_mode") || low.includes("guide never acts")) {
+      return {
+        title: "Blocked in Guide Mode",
+        explanation: "Guide mode only answers questions and explains steps without launching apps or clicking. Switch to Drive (or Background for supported apps).",
+        raw: s
+      };
+    }
+    if (low.includes("missing_key") || low.includes("no api key")) {
+      return {
+        title: "API Key Required",
+        explanation: "No API key is saved for the configured provider. Open Settings -> AI Providers to store your key in Windows Credential Manager.",
+        raw: s
+      };
+    }
+    if (low.includes("stopped by user") || low.includes("stopped (esc") || low === "stopped") {
+      return {
+        title: "Stopped Safely",
+        explanation: "Execution was halted at your request and no further input was sent.",
+        raw: s
+      };
+    }
+    if (low.includes("invalid model") || low.includes("model_not_found") || low.includes("http 404") || low.includes("unknown model")) {
+      return {
+        title: "Model Not Available",
+        explanation: "The configured Planner model was rejected by the endpoint. Pick a discovered model in Settings -> AI Providers.",
+        raw: s
+      };
+    }
+    if (low.includes("denied") || low.includes("declined")) {
+      return {
+        title: "Permission Declined",
+        explanation: "The task stopped because the consent or confirmation prompt was declined.",
+        raw: s
+      };
+    }
+    if (low.includes("winhttp") || low.includes("connection failed") || low.includes("timed out") || low.includes("unreachable")) {
+      return {
+        title: "Endpoint Connection Error",
+        explanation: "Could not reach the configured AI server. Verify your network or make sure your local endpoint (such as OmniRoute) is running.",
+        raw: s
+      };
+    }
+    return { title: "Execution Issue", explanation: s, raw: "" };
+  }
+
+  function renderResultBubble(outcome, text) {
+    const el = $("live-say");
+    const msg = String(text || "").trim();
+    if (!msg) {
+      el.style.display = "none";
+      return;
+    }
+    el.className = "say-bubble " + (outcome === "done" ? "done" : outcome === "stopped" ? "stopped" : outcome === "failed" ? "failed" : "");
+    if (outcome === "done" || !outcome) {
+      el.innerHTML = `<span class="result-headline" style="color:var(--ok);">Result</span><span class="result-body">${escapeHtml(msg)}</span>`;
+    } else {
+      const f = friendlyError(msg);
+      const color = outcome === "stopped" ? "var(--warn)" : "var(--danger)";
+      const rawLine = f.raw && f.raw !== f.explanation ? `<span class="result-raw mono">${escapeHtml(f.raw)}</span>` : "";
+      el.innerHTML = `<span class="result-headline" style="color:${color};">${escapeHtml(f.title)}</span><span class="result-body">${escapeHtml(f.explanation)}</span>${rawLine}`;
+    }
+    el.style.display = "block";
+  }
+
   function renderBrain(status, note) {
-    const map = { connected: "Ready", connecting: "Starting...", unreachable: "Offline", running: "Working", recording: "Listening", attention: "Attention" };
-    const text = map[status] || status || "Ready";
-    for (const d of [$("brain-dot"), $("ws-dot")]) d.className = "status-dot " + (status || "");
+    const map = {
+      connected: "Ready",
+      connecting: "Starting...",
+      unreachable: "Offline",
+      running: "Working",
+      recording: "Listening",
+      transcribing: "Transcribing...",
+      speaking: "Speaking",
+      stopped: "Stopped",
+      attention: "Attention"
+    };
+    const effective = (status === "recording" && !state.recordingAudio) ? "connected" : (status || "connected");
+    if (["connected", "connecting", "unreachable", "attention", "stopped"].includes(effective)) {
+      state.brainStatus = effective;
+    }
+    const text = map[effective] || effective || "Ready";
+    for (const d of [$("brain-dot"), $("ws-dot")]) d.className = "status-dot " + effective;
     $("status-text").textContent = text;
     $("ws-status-text").textContent = text;
-    if (status === "unreachable" && note) showToast(note);
+    if (effective === "unreachable" && note) showToast(note);
   }
 
   function renderProviderCards() {
@@ -1548,7 +1868,17 @@
       const cur = $("cfg-provider").value.trim();
       if (!cur.startsWith(vendorId + ":")) $("cfg-provider").value = p.defaultModel;
     }
+    $("test-provider-msg").textContent = "";
     renderProviderCards();
+    const cached = state.discoveredByVendor[vendorId];
+    if (cached && cached.checked) {
+      applyDiscoveredModels(vendorId, cached.baseUrl, cached.models, cached.error);
+    } else if (p.urlField) {
+      maybeRequestLoopbackDiscovery(vendorId);
+    } else {
+      $("discovered-count").textContent = "—";
+      $("discovered-models").innerHTML = '<option value="">Click Test &amp; Discover...</option>';
+    }
   }
 
   function updateProviderCardDetails() {
@@ -1678,12 +2008,40 @@
   function renderSteps(steps) {
     const root = $("live-steps");
     root.innerHTML = "";
-    for (const s of (steps || [])) {
+    const list = steps || [];
+    for (const s of list) {
       const row = document.createElement("div");
       row.className = "step-row step-" + (s.status === "done" ? "done" : s.status === "failed" ? "failed" : "running");
       const badgeCls = s.status === "done" ? "done" : s.status === "failed" ? "failed" : "running";
       row.innerHTML = `<span class="line mono">${escapeHtml(s.line)}</span><span class="badge ${badgeCls}">${escapeHtml(s.status)}${s.detail ? " · " + escapeHtml(s.detail) : ""}</span>`;
       root.appendChild(row);
+    }
+
+    const total = list.length;
+    const doneCount = list.filter((s) => s.status === "done").length;
+    const failCount = list.filter((s) => s.status === "failed").length;
+    const activeStep = list.find((s) => s.status === "running");
+    const lastSettled = [...list].reverse().find((s) => s.status !== "running");
+
+    if (total > 0) {
+      $("live-progress-count").textContent = `${doneCount}/${total} step${total === 1 ? "" : "s"}`;
+      const pct = Math.min(96, Math.max(18, Math.round(((doneCount + failCount) / total) * 100)));
+      if (state.running) $("live-progress-bar").style.width = `${pct}%`;
+    } else {
+      $("live-progress-count").textContent = "Planning";
+    }
+
+    const curBox = $("live-current-action");
+    if (activeStep) {
+      $("live-current-label").textContent = "Current action";
+      $("live-current-text").textContent = activeStep.line;
+      curBox.style.display = "flex";
+    } else if (!state.running && lastSettled && lastSettled.status === "failed") {
+      $("live-current-label").textContent = "Last step";
+      $("live-current-text").textContent = lastSettled.line;
+      curBox.style.display = "flex";
+    } else if (state.running) {
+      curBox.style.display = "none";
     }
   }
 
@@ -1722,7 +2080,12 @@
   function makeHistoryRow(item, compact) {
     const el = document.createElement("div");
     el.className = "hist-item" + (compact ? " compact-item" : "");
-    const badge = item.landed ? '<span class="badge done">Done</span>' : '<span class="badge failed">Attention</span>';
+    const outcome = item.outcome || (item.landed ? "done" : "failed");
+    const badge = outcome === "done"
+      ? '<span class="badge done">Done</span>'
+      : outcome === "stopped"
+        ? '<span class="badge warn">Stopped</span>'
+        : '<span class="badge failed">Failed</span>';
     const when = formatWhen(item.started_ms);
     const meta = [when, item.mode, item.target_app, `${Math.round((item.duration_ms || 0) / 100) / 10}s`].filter(Boolean).join(" · ");
     const stepText = (!compact && item.steps && item.steps.length) ? `${item.steps.length} step(s)` : "";
@@ -1826,6 +2189,12 @@
       const startAt = Math.max(ctx.currentTime + 0.02, state.playNextAt);
       src.start(startAt);
       state.playNextAt = startAt + buf.duration;
+      setVoiceState("speaking");
+      clearTimeout(state.speakingTimer);
+      const msLeft = Math.max(120, Math.ceil((state.playNextAt - ctx.currentTime) * 1000) + 120);
+      state.speakingTimer = setTimeout(() => {
+        if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle");
+      }, msLeft);
     } catch {}
   }
 
@@ -1885,7 +2254,7 @@
       $("wave").hidden = false;
       $("rec-badge").hidden = false;
       $("rec-time").textContent = "0:00";
-      renderBrain("recording", null);
+      setVoiceState("listening");
       state.audioTimer = setInterval(() => {
         state.audioSecs += 1;
         const m = Math.floor(state.audioSecs / 60);
@@ -1916,8 +2285,7 @@
       if (!localStt || merged.length <= state.lastPartialBytes || merged.length < 24000) return;
       state.lastPartialBytes = merged.length;
     } else {
-      $("status-text").textContent = "Transcribing...";
-      $("ws-status-text").textContent = "Transcribing...";
+      setVoiceState("transcribing");
     }
     post({
       type: "transcribe_audio",
@@ -1943,8 +2311,11 @@
     try { state.audioProc?.disconnect(); } catch {}
     try { state.audioCtx?.close(); } catch {}
     try { state.micStream?.getTracks().forEach((t) => t.stop()); } catch {}
-    renderBrain(state.running ? "running" : "connected", null);
-    if (sendAudio && state.audioChunks.length) emitAudioTranscript(true);
+    if (sendAudio && state.audioChunks.length) {
+      emitAudioTranscript(true);
+    } else {
+      setVoiceState(state.running ? "processing" : "idle");
+    }
     state.audioChunks = [];
     state.lastPartialBytes = 0;
   }
@@ -2128,6 +2499,10 @@
     else if (p && p.urlField === "ollama") $("cfg-ollama-url").value = val;
     else if (p && p.urlField === "lmstudio") $("cfg-lmstudio-url").value = val;
   };
+  $("selected-provider-url").onchange = () => {
+    delete state.discoveredByVendor[state.selectedVendor];
+    maybeRequestLoopbackDiscovery(state.selectedVendor);
+  };
   $("cfg-compat-url").oninput = () => { if (state.selectedVendor === "openai-compatible") $("selected-provider-url").value = $("cfg-compat-url").value; };
   $("cfg-ollama-url").oninput = () => { if (state.selectedVendor === "ollama") $("selected-provider-url").value = $("cfg-ollama-url").value; };
   $("cfg-lmstudio-url").oninput = () => { if (state.selectedVendor === "lmstudio") $("selected-provider-url").value = $("cfg-lmstudio-url").value; };
@@ -2292,6 +2667,9 @@
       case "app_launch_tested":
         $("test-app-result").textContent = msg.message || (msg.ok ? msg.resolved_to : "Not resolved");
         break;
+      case "compat_models":
+        applyDiscoveredModels(msg.vendor, msg.base_url, msg.models, msg.error);
+        break;
       case "provider_tested": {
         const caps = msg.capabilities || {};
         $("provider-caps").innerHTML = [
@@ -2304,21 +2682,17 @@
         ].join("");
         $("provider-note").textContent = caps.note || "";
         $("test-provider-msg").textContent = msg.message || "";
-        const sel = $("discovered-models");
-        sel.innerHTML = '<option value="">Choose model...</option>';
-        for (const id of (msg.models || [])) {
-          const o = document.createElement("option");
-          o.value = id; o.textContent = id;
-          sel.appendChild(o);
-        }
-        $("discovered-count").textContent = String((msg.models || []).length);
+        applyDiscoveredModels(msg.vendor, msg.base_url, msg.models, msg.ok ? null : msg.message);
         break;
       }
       case "voice_transcript":
-        renderBrain(state.recordingAudio ? "recording" : (state.running ? "running" : "connected"), null);
+        if (state.recordingAudio) setVoiceState("listening");
+        else if (msg.auto_run && !msg.error && !msg.is_stop) setVoiceState("processing");
+        else setVoiceState(state.running ? "processing" : "idle");
         if (msg.error) { showToast(msg.error); break; }
         if (msg.is_stop) {
           if (state.recordingAudio) stopRecording(false);
+          setVoiceState("idle");
           showToast("Stopped by voice command.");
           break;
         }
@@ -2340,23 +2714,36 @@
         $("live-empty-hint").hidden = true;
         $("live-active-wrap").hidden = false;
         $("live-title").textContent = msg.title;
+        $("live-ctx").textContent = `${msg.mode || "dry-run"} · ${msg.target_app || "Whole screen"}`;
+        $("live-phase").textContent = "Planning action...";
+        $("live-progress-count").textContent = "Starting";
+        $("live-progress-bar").className = "exec-progress-bar";
+        $("live-progress-bar").style.width = "16%";
+        $("live-current-action").style.display = "none";
         $("live-badge").className = "badge running";
         $("live-badge").textContent = "Running";
         $("live-say").style.display = "none";
         $("live-steps").innerHTML = "";
         $("live-log").textContent = "";
         $("live-log-details").open = false;
-        renderBrain("running", null);
+        setVoiceState("processing", "Working");
         break;
       case "status_label":
+        $("live-phase").textContent = msg.label;
         $("status-text").textContent = msg.label;
         $("ws-status-text").textContent = msg.label;
         break;
       case "say":
-        $("live-say").textContent = msg.text;
-        $("live-say").style.display = "block";
+        renderResultBubble(state.running ? "" : "done", msg.text);
         if ($("cfg-speech-out").checked && "speechSynthesis" in window && msg.text) {
-          try { window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg.text)); } catch {}
+          try {
+            window.speechSynthesis.cancel();
+            const utt = new SpeechSynthesisUtterance(msg.text);
+            utt.onstart = () => setVoiceState("speaking");
+            utt.onend = () => { if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle"); };
+            utt.onerror = () => { if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle"); };
+            window.speechSynthesis.speak(utt);
+          } catch {}
         }
         break;
       case "steps_updated":
@@ -2387,7 +2774,7 @@
         }, 1000);
         break;
       }
-      case "task_finished":
+      case "task_finished": {
         state.running = false;
         state.pendingConfirmId = null;
         clearInterval(state.confirmTimerHandle);
@@ -2399,22 +2786,32 @@
         $("btn-ws-stop").hidden = true;
         $("live-empty-hint").hidden = true;
         $("live-active-wrap").hidden = false;
-        $("live-badge").className = "badge " + (msg.landed ? "done" : "failed");
-        $("live-badge").textContent = msg.landed ? "Done" : "Attention needed";
+        const outcome = msg.outcome || (msg.landed ? "done" : "failed");
+        $("live-badge").className = "badge " + (outcome === "done" ? "done" : outcome === "stopped" ? "warn" : "failed");
+        $("live-badge").textContent = outcome === "done" ? "Done" : outcome === "stopped" ? "Stopped" : "Failed";
+        $("live-phase").textContent = outcome === "done" ? "Completed" : outcome === "stopped" ? "Stopped" : "Needs attention";
+        $("live-progress-bar").className = "exec-progress-bar " + outcome;
+        $("live-progress-bar").style.width = "100%";
         $("live-steps").querySelectorAll(".badge.running").forEach((b) => {
-          b.className = "badge " + (msg.landed ? "done" : "failed");
-          b.textContent = msg.landed ? "done" : "stopped";
+          b.className = "badge " + (outcome === "done" ? "done" : outcome === "stopped" ? "warn" : "failed");
+          b.textContent = outcome === "done" ? "done" : outcome === "stopped" ? "stopped" : "failed";
         });
         $("live-steps").querySelectorAll(".step-row.step-running").forEach((r) => {
-          r.className = "step-row " + (msg.landed ? "step-done" : "step-failed");
+          r.className = "step-row " + (outcome === "done" ? "step-done" : "step-failed");
         });
-        if (msg.summary && ($("live-say").style.display === "none" || !msg.landed)) {
-          $("live-say").textContent = msg.summary;
-          $("live-say").style.display = "block";
+        {
+          const rows = $("live-steps").querySelectorAll(".step-row").length;
+          const doneRows = $("live-steps").querySelectorAll(".step-row.step-done").length;
+          $("live-progress-count").textContent = rows ? `${doneRows}/${rows} step${rows === 1 ? "" : "s"}` : (outcome === "done" ? "Completed" : outcome);
         }
-        renderBrain(msg.landed ? "connected" : "attention", null);
+        if (msg.summary && ($("live-say").style.display === "none" || outcome !== "done")) {
+          renderResultBubble(outcome, msg.summary);
+        }
+        if (state.voicePhase === "processing") setVoiceState("idle");
+        renderBrain(outcome === "done" ? "connected" : outcome === "stopped" ? "stopped" : "attention", null);
         renderHistory(msg.history);
         break;
+      }
       case "error_toast":
         showToast(msg.message);
         break;
