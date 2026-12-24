@@ -432,6 +432,47 @@
   .range-row input[type="range"] { flex: 1; accent-color: var(--canopy); height: 20px; padding: 0; border: none; background: transparent; }
   .range-val { font-size: 11.5px; font-weight: 600; color: var(--text-2); min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
   .lang-caps-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+  .live-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--r-md);
+    border: 1px solid rgba(255, 100, 51, 0.30);
+    background: var(--surface-2);
+    box-shadow: var(--top-edge);
+  }
+  .live-panel[hidden] { display: none; }
+  .live-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .live-phase-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
+  .live-phase-dot.connecting, .live-phase-dot.reconnecting { background: var(--warn); animation: pulse 1s infinite; }
+  .live-phase-dot.listening, .live-phase-dot.observing { background: var(--canopy); animation: pulse 0.9s infinite; }
+  .live-phase-dot.thinking { background: #A78BFA; animation: pulse 0.8s infinite; }
+  .live-phase-dot.speaking { background: var(--ok); animation: pulse 0.7s infinite; }
+  .live-phase-dot.interrupted { background: var(--warn); }
+  .live-phase-dot.error { background: var(--danger); }
+  .live-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .live-transcript {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 150px;
+    overflow-y: auto;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .live-tx-row { display: flex; gap: 6px; align-items: baseline; }
+  .live-tx-role { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3); min-width: 44px; flex-shrink: 0; }
+  .live-tx-role.user { color: var(--canopy); }
+  .live-tx-role.agent { color: var(--ok); }
+  .live-steer-row { display: flex; gap: 6px; align-items: center; }
+  .live-steer-row input { flex: 1; height: 28px; }
+  .live-quick-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+  .chip-live { border-color: rgba(255, 100, 51, 0.45); color: var(--canopy); font-weight: 600; }
+  .chip-live.on { background: var(--canopy); border-color: var(--canopy); color: #fff; }
   [data-theme="light"] .voice-pill.transcribing { color: #6D28D9; }
 
   /* ================= EXPANDED HOME DOCK ================= */
@@ -1163,6 +1204,9 @@
         <button class="chip-toggle" id="chip-clear-overlay" title="Clear on-screen overlay drawings (Esc)">
           <span>Clear Overlay</span>
         </button>
+        <button class="chip-toggle chip-live" id="btn-live-toggle" title="Start or stop real-time bidirectional Live mode (Gemini Live)">
+          <span id="btn-live-label">Live</span>
+        </button>
       </div>
     </div>
     <div class="interp-bar" id="interp-bar" hidden>
@@ -1194,6 +1238,44 @@
           <div class="mode-bar">
             <span class="hint" id="mode-desc">Dry-run plans every action safely without clicking or typing.</span>
             <span class="badge" id="live-badge" role="status">Idle</span>
+          </div>
+
+          <!-- Dedicated Kinetic Canopy Live Mode Panel -->
+          <div class="live-panel" id="live-session-panel" hidden>
+            <div class="live-panel-head">
+              <div style="display:flex; align-items:center; gap:7px; min-width:0;">
+                <span class="live-phase-dot" id="live-phase-dot"></span>
+                <strong style="font-size:12.5px;" id="live-phase-title">Live Mode</strong>
+                <span class="badge" id="live-phase-badge">Stopped</span>
+                <span class="muted mono" id="live-provider-label">gemini-live:gemini-live-1</span>
+              </div>
+              <div class="live-controls">
+                <button type="button" class="btn sm" id="btn-live-mute">Mute Mic</button>
+                <button type="button" class="btn sm" id="btn-live-observe">Observe Screen</button>
+                <button type="button" class="btn sm" id="btn-live-interrupt">Interrupt</button>
+                <button type="button" class="btn sm" id="btn-live-reconnect" hidden>Reconnect</button>
+                <button type="button" class="btn sm stop" id="btn-live-stop">Stop Live</button>
+              </div>
+            </div>
+            <div class="hint" id="live-audio-note">Native provider audio (24 kHz) · Local Windows TTS paused during Live to prevent double-speaking · Overlay excluded from capture</div>
+            <div class="banner error" id="live-error-box" style="display:none; padding:6px 10px;">
+              <span id="live-error-text"></span>
+              <button type="button" class="btn sm" id="btn-live-error-settings">Settings</button>
+            </div>
+            <div class="live-transcript" id="live-transcript-box">
+              <span class="muted" id="live-transcript-empty">Transcript appears here once the Live session connects...</span>
+            </div>
+            <div class="live-quick-chips">
+              <button type="button" class="chip-toggle" data-live-steer="Wait.">Wait</button>
+              <button type="button" class="chip-toggle" data-live-steer="Explain what you're doing.">Explain first</button>
+              <button type="button" class="chip-toggle" data-live-steer="Use the other button.">Other button</button>
+              <button type="button" class="chip-toggle" data-live-steer="Stop and show me first.">Show me first</button>
+              <button type="button" class="chip-toggle" data-live-steer="Continue.">Continue</button>
+            </div>
+            <div class="live-steer-row">
+              <input type="text" id="live-steer-input" placeholder="Steer Live mid-task (e.g. 'Don't click that', 'Go back', 'Explain what you're doing')..." />
+              <button type="button" class="btn sm primary" id="btn-live-steer-send">Send</button>
+            </div>
           </div>
 
           <!-- Active or Settled Execution View -->
@@ -1766,6 +1848,15 @@
     waveAnim: null,
     playCtx: null,
     playNextAt: 0,
+    playSources: [],
+    liveActive: false,
+    livePhase: "stopped",
+    liveMuted: false,
+    liveObserving: false,
+    liveMicStream: null,
+    liveAudioCtx: null,
+    liveAudioProc: null,
+    liveTranscript: [],
     voicePhase: "idle",
     speakingTimer: null,
     ttsVoices: [],
@@ -2596,15 +2687,151 @@
       src.buffer = buf;
       src.connect(ctx.destination);
       const startAt = Math.max(ctx.currentTime + 0.02, state.playNextAt);
+      state.playSources.push(src);
+      src.onended = () => {
+        state.playSources = state.playSources.filter((s) => s !== src);
+      };
       src.start(startAt);
       state.playNextAt = startAt + buf.duration;
       setVoiceState("speaking");
       clearTimeout(state.speakingTimer);
       const msLeft = Math.max(120, Math.ceil((state.playNextAt - ctx.currentTime) * 1000) + 120);
       state.speakingTimer = setTimeout(() => {
-        if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle");
+        if (!state.recordingAudio && !state.liveActive) setVoiceState(state.running ? "processing" : "idle");
       }, msLeft);
     } catch {}
+  }
+
+  function clearPlayQueue() {
+    clearTimeout(state.speakingTimer);
+    for (const s of state.playSources) {
+      try { s.stop(); s.disconnect(); } catch {}
+    }
+    state.playSources = [];
+    if (state.playCtx) state.playNextAt = state.playCtx.currentTime;
+  }
+
+  // ================= LIVE MODE (GEMINI LIVE) =================
+  const LIVE_PHASE_LABELS = {
+    connecting: "Connecting",
+    listening: "Listening",
+    observing: "Observing screen",
+    thinking: "Thinking",
+    speaking: "Speaking",
+    interrupted: "Interrupted",
+    reconnecting: "Reconnecting",
+    stopped: "Stopped",
+    error: "Error",
+  };
+
+  function renderLiveStatus(ev) {
+    const phase = ev.phase || "stopped";
+    state.livePhase = phase;
+    state.liveActive = !!ev.active || ["connecting", "reconnecting"].includes(phase);
+    state.liveMuted = !!ev.muted;
+    state.liveObserving = !!ev.observing;
+    $("btn-live-toggle").classList.toggle("on", state.liveActive);
+    $("btn-live-label").textContent = state.liveActive ? "Live ●" : "Live";
+    const showPanel = state.liveActive || phase === "error" || (state.liveTranscript.length > 0 && phase !== "stopped");
+    $("live-session-panel").hidden = !showPanel;
+    $("live-phase-dot").className = "live-phase-dot " + phase;
+    const label = phase === "reconnecting" && ev.reconnect_attempt
+      ? `Reconnecting (${ev.reconnect_attempt}/3)`
+      : (LIVE_PHASE_LABELS[phase] || phase);
+    $("live-phase-badge").textContent = label;
+    $("live-phase-badge").className = "badge " + (phase === "error" ? "failed" : phase === "speaking" ? "done" : phase === "interrupted" || phase === "reconnecting" ? "warn" : "running");
+    $("live-provider-label").textContent = ev.provider || "gemini-live:gemini-live-1";
+    $("btn-live-mute").textContent = state.liveMuted ? "Unmute Mic" : "Mute Mic";
+    $("btn-live-observe").textContent = state.liveObserving ? "Stop Observing" : "Observe Screen";
+    $("btn-live-observe").classList.toggle("primary", state.liveObserving);
+    $("btn-live-reconnect").hidden = !(phase === "error" || (phase === "stopped" && ev.error));
+    if (ev.error) {
+      $("live-error-text").textContent = ev.error;
+      $("live-error-box").style.display = "flex";
+    } else {
+      $("live-error-box").style.display = "none";
+    }
+    if (ev.active && !state.liveMicStream) {
+      startLiveMic();
+    } else if (!state.liveActive) {
+      stopLiveMic();
+      clearPlayQueue();
+    }
+  }
+
+  function appendLiveTranscript(role, text, isFinal) {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const emptyEl = $("live-transcript-empty");
+    if (emptyEl) emptyEl.hidden = true;
+    const last = state.liveTranscript[state.liveTranscript.length - 1];
+    if (last && last.role === role && !last.isFinal) {
+      last.text = clean;
+      last.isFinal = !!isFinal;
+    } else {
+      state.liveTranscript.push({ role, text: clean, isFinal: !!isFinal });
+      if (state.liveTranscript.length > 40) state.liveTranscript.shift();
+    }
+    const box = $("live-transcript-box");
+    box.innerHTML = state.liveTranscript.map((m) =>
+      `<div class="live-tx-row"><span class="live-tx-role ${m.role === "user" ? "user" : "agent"}">${m.role === "user" ? "You" : "Live"}</span><span>${escapeHtml(m.text)}</span></div>`
+    ).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function startLiveMic() {
+    if (state.liveMicStream) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("live-error-text").textContent = "Microphone unavailable in this WebView. You can still steer Live by typing below.";
+      $("live-error-box").style.display = "flex";
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      proc.onaudioprocess = (e) => {
+        if (!state.liveActive || state.liveMuted) return;
+        const pcm = resampleTo24kInt16(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+        post({ type: "live_audio_chunk", pcm_b64: bytesToBase64(pcm) });
+      };
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      src.connect(proc);
+      proc.connect(mute);
+      mute.connect(ctx.destination);
+      state.liveMicStream = stream;
+      state.liveAudioCtx = ctx;
+      state.liveAudioProc = proc;
+    } catch (err) {
+      $("live-error-text").textContent = "Microphone permission denied (" + (err?.name || "error") + "). Type below to steer Live.";
+      $("live-error-box").style.display = "flex";
+    }
+  }
+
+  function stopLiveMic() {
+    try { state.liveAudioProc?.disconnect(); } catch {}
+    try { state.liveAudioCtx?.close(); } catch {}
+    try { state.liveMicStream?.getTracks().forEach((t) => t.stop()); } catch {}
+    state.liveAudioProc = null;
+    state.liveAudioCtx = null;
+    state.liveMicStream = null;
+  }
+
+  function startLiveSession() {
+    state.liveTranscript = [];
+    $("live-transcript-box").innerHTML = '<span class="muted" id="live-transcript-empty">Transcript appears here once the Live session connects...</span>';
+    setView("home");
+    post({
+      type: "start_live",
+      provider: state.config?.live_provider || "gemini-live:gemini-live-1",
+      mode: state.mode,
+      target_app: state.scope === "private" ? $("app-select").value : null,
+      drive_consented: state.driveConsented,
+      observe_screen: false,
+      speak: state.config?.live_speak !== false,
+    });
   }
 
   function drawWaveFrame() {
@@ -2871,6 +3098,50 @@
     saveAllSettings();
   };
   if ($("chip-clear-overlay")) $("chip-clear-overlay").onclick = () => post({ type: "clear_overlay" });
+  $("btn-live-toggle").onclick = () => {
+    if (state.liveActive) post({ type: "stop_live" });
+    else startLiveSession();
+  };
+  $("btn-live-stop").onclick = () => post({ type: "stop_live" });
+  $("btn-live-reconnect").onclick = startLiveSession;
+  $("btn-live-error-settings").onclick = () => { setView("settings"); setSettingsTab("providers"); };
+  $("btn-live-mute").onclick = () => {
+    const next = !state.liveMuted;
+    state.liveMuted = next;
+    $("btn-live-mute").textContent = next ? "Unmute Mic" : "Mute Mic";
+    post({ type: "live_set_muted", muted: next });
+  };
+  $("btn-live-observe").onclick = () => {
+    const next = !state.liveObserving;
+    if (next) {
+      askDestructive(
+        "Enable Live Screen Observation?",
+        state.scope === "private"
+          ? `Stream frames of only "${$("app-select").value || "selected app"}" (≤1 fps, Wingsuit overlay excluded) to the Live provider?`
+          : "Stream adaptive screen frames (≤1 fps, Wingsuit overlay excluded) to Gemini Live? You can stop anytime.",
+        "Start Observing",
+        () => post({ type: "live_set_observe_screen", enabled: true })
+      );
+      return;
+    }
+    post({ type: "live_set_observe_screen", enabled: false });
+  };
+  $("btn-live-interrupt").onclick = () => {
+    clearPlayQueue();
+    post({ type: "live_interrupt" });
+  };
+  $("btn-live-steer-send").onclick = () => {
+    const txt = $("live-steer-input").value.trim();
+    if (!txt) return;
+    $("live-steer-input").value = "";
+    post({ type: "live_send_text", text: txt });
+  };
+  $("live-steer-input").onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("btn-live-steer-send").click(); }
+  };
+  document.querySelectorAll("[data-live-steer]").forEach((btn) => {
+    btn.onclick = () => post({ type: "live_send_text", text: btn.dataset.liveSteer });
+  });
   $("btn-stop-speech").onclick = () => post({ type: "stop_speech" });
   $("cfg-stt").addEventListener("input", updateSttLangCaps);
   $("cfg-stt-language").onchange = updateSttLangCaps;
@@ -3328,6 +3599,15 @@
         break;
       case "voice_out_audio":
         if (msg.pcm_b64) playPcm24k(msg.pcm_b64);
+        break;
+      case "live_audio_clear":
+        clearPlayQueue();
+        break;
+      case "live_status_changed":
+        renderLiveStatus(msg);
+        break;
+      case "live_transcript_updated":
+        appendLiveTranscript(msg.role, msg.text, !!msg.is_final);
         break;
       case "task_started":
         state.running = true;

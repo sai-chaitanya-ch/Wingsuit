@@ -38,6 +38,8 @@ pub struct ClientConfig {
     pub owner_token: Option<String>,
     /// Advertise the `draw` capability when the native overlay is active.
     pub draw: bool,
+    /// Advertise `live` and `voice.out` when running a Live session.
+    pub live: bool,
 }
 
 impl ClientConfig {
@@ -52,6 +54,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
             draw: false,
+            live: false,
         }
     }
 }
@@ -287,6 +290,36 @@ impl<T: Transport> Client<T> {
         self.send(ev::MEMORY_SET, &json!({ "text": capped }))
     }
 
+    /// Start a real-time Live session (`live.start`).
+    pub fn live_start(&mut self, provider: Option<&str>, speak: bool) -> Result<(), String> {
+        self.send(
+            ev::LIVE_START,
+            &LiveStart {
+                provider: provider.map(str::to_string),
+                speak: Some(speak),
+            },
+        )
+    }
+
+    /// Stop the active Live session (`live.stop`).
+    pub fn live_stop(&mut self) -> Result<(), String> {
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// Stream one PCM16 24 kHz mono microphone chunk into the active Live session.
+    pub fn send_audio_in(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        let msg = media::encode(MediaKind::AudioIn, self.now(), self.seq, pcm);
+        self.t.send_binary(msg)
+    }
+
+    /// Send an emergency escape NACK (`computer.input.nack { scope: "escape" }`) ending both tasks and Live.
+    pub fn send_escape_nack(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_NACK, &json!({ "scope": "escape" }))
+    }
+
     fn preview_for_confirm(&self, cmd_id: Option<&str>) -> Option<ConfirmPreview> {
         let id = cmd_id?;
         let (target, frame_seq) = self.pending_targets.get(id)?;
@@ -380,6 +413,10 @@ impl<T: Transport> Client<T> {
         }
         if self.cfg.draw {
             capabilities.push(CAPABILITY_DRAW.to_string());
+        }
+        if self.cfg.live {
+            capabilities.push(CAPABILITY_LIVE.to_string());
+            capabilities.push(CAPABILITY_VOICE_OUT.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -667,7 +704,12 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::InkDraw(_) | BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::InkDraw(_)
+            | BrainEvent::LiveState(_)
+            | BrainEvent::LiveTranscript(_)
+            | BrainEvent::LiveActivity(_)
+            | BrainEvent::TaskUpdated(_)
+            | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -1318,5 +1360,88 @@ mod tests {
         .unwrap();
         let _ = brain.recv(Duration::from_millis(50));
         assert_eq!(*anchors.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
+    fn live_session_events_audio_in_and_stop_work() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+
+        let mut cfg = ClientConfig::new("wingsuit-windows/0.3");
+        cfg.live = true;
+        let (client_t, mut brain) = mem_pair();
+        let mut c = Client::new(cfg, client_t, fakes::backends(None).0);
+
+        c.live_start(Some("gemini-live:gemini-live-1"), true).unwrap();
+        let Some(Incoming::Text(start_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected live.start");
+        };
+        assert!(start_msg.contains("\"type\":\"live.start\""), "{start_msg}");
+        assert!(start_msg.contains("gemini-live:gemini-live-1"), "{start_msg}");
+        assert!(start_msg.contains("\"speak\":true"), "{start_msg}");
+
+        c.send_audio_in(&[1u8; 64]).unwrap();
+        let Some(Incoming::Binary(bin)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected binary AudioIn");
+        };
+        let (kind, _, _, payload) = media::decode(&bin).unwrap();
+        assert_eq!(kind, MediaKind::AudioIn);
+        assert_eq!(payload.len(), 64);
+
+        brain
+            .send_text(encode(
+                ev::LIVE_STATE,
+                None,
+                0.1,
+                1,
+                &LiveState {
+                    on: true,
+                    provider: Some("gemini-live:gemini-live-1".into()),
+                    fps: Some(1.0),
+                    audio_rate: Some(24000),
+                    error: None,
+                },
+            ))
+            .unwrap();
+        let ev = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev, Some(BrainEvent::LiveState(s)) if s.on && s.fps == Some(1.0)));
+
+        brain
+            .send_text(encode(
+                ev::LIVE_TRANSCRIPT,
+                None,
+                0.2,
+                2,
+                &LiveTranscript {
+                    role: "agent".into(),
+                    text: "I see Notepad open.".into(),
+                    r#final: Some(true),
+                },
+            ))
+            .unwrap();
+        let ev2 = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev2, Some(BrainEvent::LiveTranscript(t)) if t.role == "agent" && t.r#final == Some(true)));
+
+        brain
+            .send_text(encode(
+                ev::LIVE_ACTIVITY,
+                None,
+                0.3,
+                3,
+                &LiveActivity {
+                    who: "agent".into(),
+                    active: false,
+                    interrupted: Some(true),
+                },
+            ))
+            .unwrap();
+        let ev3 = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev3, Some(BrainEvent::LiveActivity(a)) if a.interrupted == Some(true)));
+
+        c.live_stop().unwrap();
+        let Some(Incoming::Text(stop_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected live.stop");
+        };
+        assert!(stop_msg.contains("\"type\":\"live.stop\""), "{stop_msg}");
     }
 }

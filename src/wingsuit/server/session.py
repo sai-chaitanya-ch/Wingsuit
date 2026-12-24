@@ -807,6 +807,11 @@ class Session:
                     # brain could not transcribe (`speech_fallback`): handled
                     # as speech, with the pointer from its input.audio.end.
                     await self.heard(d["text"])
+                elif self.live is not None and not replay:
+                    # Route typed messages directly into the active Live session
+                    # so mid-task steering ("Wait.", "Don't click that.", etc.)
+                    # interrupts/steers cleanly without starting a competing planner.
+                    await self.live.send_user_text(d["text"])
                 else:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed

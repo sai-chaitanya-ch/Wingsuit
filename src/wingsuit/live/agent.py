@@ -250,6 +250,60 @@ def act_failed(status: str) -> bool:
     return outcome.startswith(_ACT_FAIL)
 
 
+def classify_steering(text: str) -> str:
+    """Classify a mid-task Live user message (voice or typed) cleanly.
+
+    Returns one of:
+    - ``"stop"``: pause/cancel active actions & speech while keeping the Live session open.
+    - ``"continue"``: resume after a spoken/typed pause (never bypasses Drive confirmation).
+    - ``"explain"``: interrupt pending clicks and ask the model to explain first.
+    - ``"steer"``: interrupt stale actions and forward the new instruction to the Live model.
+    - ``"normal"``: ordinary conversational message or question during Live.
+    """
+    low = " ".join((text or "").strip().lower().rstrip(".!?,;").split())
+    if not low:
+        return "normal"
+    if is_stop(low) or low in {
+        "wait",
+        "hold on",
+        "pause",
+        "stop and show me first",
+        "show me first",
+        "ruko",
+        "ek minute",
+    }:
+        return "stop"
+    if low in {"continue", "go ahead", "carry on", "resume", "aage badho"}:
+        return "continue"
+    if any(
+        p in low
+        for p in (
+            "explain what you're doing",
+            "explain what you are doing",
+            "what are you doing",
+            "why are you doing",
+            "stop and explain",
+            "kya kar rahe ho",
+        )
+    ):
+        return "explain"
+    if any(
+        p in low
+        for p in (
+            "don't click",
+            "do not click",
+            "wrong button",
+            "other button",
+            "use the other",
+            "go back",
+            "not that one",
+            "no, ",
+        )
+    ):
+        return "steer"
+    return "normal"
+
+
 class LiveAgent:
     def __init__(
         self,
@@ -555,6 +609,47 @@ class LiveAgent:
         self.trace.append({"t": round(s.clock.now(), 3), "spoken_stop": True})
         await s.emit("live.activity", who="agent", active=False, interrupted=True)
         await s.stop()
+
+    async def send_user_text(self, text: str) -> str:
+        """Send typed text into the active Live session with mid-task steering.
+
+        Never bypasses safety gates, Drive confirmation, or Private App isolation.
+        Returns the steering classification (`stop`, `continue`, `explain`, `steer`, `normal`).
+        """
+        cleaned = (text or "").strip()
+        if not cleaned or self.closed:
+            return "normal"
+        kind = classify_steering(cleaned)
+        s = self.s
+        await s.emit("live.transcript", role="user", text=cleaned[-400:], final=True)
+        self.trace.append({"t": round(s.clock.now(), 3), "user_text": cleaned[-200:], "steering": kind})
+        if kind == "stop":
+            await self._spoken_stop()
+            return kind
+        if kind == "continue":
+            self.heard_stop = False
+            await self.backend.send_text(cleaned)
+            return kind
+        if kind in {"explain", "steer"}:
+            self.heard_stop = False
+            for cid, task in list(self._tool_tasks.items()):
+                if not task.done():
+                    self._barged.add(cid)
+                    task.cancel()
+            self.playing_until = NOT_PLAYING
+            self.agent_text = ""
+            self.metrics.interrupts += 1
+            await s.emit("live.activity", who="agent", active=False, interrupted=True)
+            prefix = (
+                "The user paused actions and asked you to explain first (do not click or type yet): "
+                if kind == "explain"
+                else "The user corrected your current action mid-task. Do not repeat the interrupted action: "
+            )
+            await self.backend.send_text(prefix + cleaned)
+            return kind
+        self.heard_stop = False
+        await self.backend.send_text(cleaned)
+        return kind
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:

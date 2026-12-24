@@ -99,6 +99,14 @@ pub struct AppConfig {
     pub app_notes: bool,
     #[serde(default = "default_true")]
     pub overlay_enabled: bool,
+    #[serde(default = "default_live_provider")]
+    pub live_provider: String,
+    #[serde(default = "default_true")]
+    pub live_speak: bool,
+}
+
+fn default_live_provider() -> String {
+    "gemini-live:gemini-live-1".to_string()
 }
 
 impl Default for AppConfig {
@@ -129,6 +137,8 @@ impl Default for AppConfig {
             confirm_app_launch: false,
             app_notes: true,
             overlay_enabled: true,
+            live_provider: default_live_provider(),
+            live_speak: true,
         }
     }
 }
@@ -405,6 +415,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.stt_language = normalize_stt_language(&s);
                     }
                 }
+                "live_provider" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.live_provider = s;
+                    }
+                }
                 "drive_allowed" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.drive_allowed = b;
@@ -518,6 +533,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.overlay_enabled = b;
                     }
                 }
+                "live_speak" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.live_speak = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -544,7 +564,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut header_lines: Vec<String> = Vec::new();
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
-    let managed_root = ["provider", "decider", "stt", "stt_language", "drive_allowed", "app_notes"];
+    let managed_root = ["provider", "decider", "stt", "stt_language", "live_provider", "drive_allowed", "app_notes"];
     let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
     let managed_ui = [
         "hotkey",
@@ -562,6 +582,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         "app_launch_enabled",
         "confirm_app_launch",
         "overlay_enabled",
+        "live_speak",
     ];
     for line in existing.lines() {
         let trimmed = line.trim();
@@ -617,6 +638,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("app_launch_enabled = {}", cfg.app_launch_enabled));
         dst.push(format!("confirm_app_launch = {}", cfg.confirm_app_launch));
         dst.push(format!("overlay_enabled = {}", cfg.overlay_enabled));
+        dst.push(format!("live_speak = {}", cfg.live_speak));
         *wrote = true;
     };
 
@@ -683,6 +705,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     out.push(format!("decider = {}", format_toml_string(&cfg.decider)));
     out.push(format!("stt = {}", format_toml_string(&cfg.stt)));
     out.push(format!("stt_language = {}", format_toml_string(&norm_lang)));
+    out.push(format!("live_provider = {}", format_toml_string(&cfg.live_provider)));
     out.push(format!("drive_allowed = {}", cfg.drive_allowed));
     out.push(format!("app_notes = {}", cfg.app_notes));
     for l in header_lines {
@@ -816,6 +839,8 @@ mod tests {
         cfg.tts_rate_pct = 250; // clamps to 200
         cfg.tts_volume = 120; // clamps to 100
         cfg.overlay_enabled = false;
+        cfg.live_provider = "gemini-live:gemini-4-live".into();
+        cfg.live_speak = false;
         save_config_to(&path, &cfg).unwrap();
 
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -829,6 +854,8 @@ mod tests {
         assert!(saved.contains("tts_rate_pct = 200"), "{saved}");
         assert!(saved.contains("tts_volume = 100"), "{saved}");
         assert!(saved.contains("overlay_enabled = false"), "{saved}");
+        assert!(saved.contains("live_provider = \"gemini-live:gemini-4-live\""), "{saved}");
+        assert!(saved.contains("live_speak = false"), "{saved}");
         assert!(saved.contains("[windows_ui]"), "{saved}");
         let reloaded = load_config_from(&path);
         assert_eq!(reloaded.openai_compatible_base_url, "http://localhost:20128/v1");
@@ -841,6 +868,8 @@ mod tests {
         assert_eq!(reloaded.tts_rate_pct, 200);
         assert_eq!(reloaded.tts_volume, 100);
         assert!(!reloaded.overlay_enabled);
+        assert_eq!(reloaded.live_provider, "gemini-live:gemini-4-live");
+        assert!(!reloaded.live_speak);
 
         // Clearing removes only openai-compatible while preserving other [base_urls].
         cfg.openai_compatible_base_url = String::new();

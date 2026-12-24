@@ -191,6 +191,35 @@ pub enum UiCommand {
     SetOverlayInteractive {
         interactive: bool,
     },
+    StartLive {
+        #[serde(default)]
+        provider: Option<String>,
+        mode: String,
+        target_app: Option<String>,
+        drive_consented: bool,
+        #[serde(default)]
+        observe_screen: bool,
+        #[serde(default = "default_live_speak_true")]
+        speak: bool,
+    },
+    StopLive,
+    LiveAudioChunk {
+        pcm_b64: String,
+    },
+    LiveSendText {
+        text: String,
+    },
+    LiveSetMuted {
+        muted: bool,
+    },
+    LiveSetObserveScreen {
+        enabled: bool,
+    },
+    LiveInterrupt,
+}
+
+fn default_live_speak_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -327,6 +356,24 @@ pub enum UiEvent {
         interactive: bool,
         item_count: usize,
     },
+    LiveStatusChanged {
+        phase: String,
+        provider: String,
+        active: bool,
+        muted: bool,
+        observing: bool,
+        speak: bool,
+        fps: Option<f64>,
+        audio_rate: Option<u32>,
+        reconnect_attempt: u32,
+        error: Option<String>,
+    },
+    LiveTranscriptUpdated {
+        role: String,
+        text: String,
+        is_final: bool,
+    },
+    LiveAudioClear,
     ErrorToast {
         message: String,
     },
@@ -340,6 +387,12 @@ pub struct SharedControls {
     hotkeys: Mutex<HotkeysState>,
     tts: Mutex<Option<Arc<crate::tts::TtsController>>>,
     overlay: Mutex<Option<win::overlay::OverlayHandle>>,
+    pub live_stop_requested: AtomicBool,
+    pub live_mic_muted: AtomicBool,
+    pub live_observe_screen: AtomicBool,
+    pub live_interrupt_requested: AtomicBool,
+    live_audio_q: Mutex<std::collections::VecDeque<Vec<u8>>>,
+    live_text_q: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl Default for SharedControls {
@@ -352,11 +405,61 @@ impl Default for SharedControls {
             hotkeys: Mutex::new(HotkeysState::default()),
             tts: Mutex::new(None),
             overlay: Mutex::new(None),
+            live_stop_requested: AtomicBool::new(false),
+            live_mic_muted: AtomicBool::new(false),
+            live_observe_screen: AtomicBool::new(false),
+            live_interrupt_requested: AtomicBool::new(false),
+            live_audio_q: Mutex::new(std::collections::VecDeque::new()),
+            live_text_q: Mutex::new(std::collections::VecDeque::new()),
         }
     }
 }
 
 impl SharedControls {
+    pub fn push_live_audio(&self, pcm: Vec<u8>) {
+        if self.live_mic_muted.load(Ordering::SeqCst) || pcm.is_empty() {
+            return;
+        }
+        let mut q = self.live_audio_q.lock().unwrap_or_else(|e| e.into_inner());
+        while q.len() >= 64 {
+            q.pop_front();
+        }
+        q.push_back(pcm);
+    }
+
+    pub fn drain_live_audio(&self) -> Vec<Vec<u8>> {
+        self.live_audio_q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect()
+    }
+
+    pub fn push_live_text(&self, text: String) {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut q = self.live_text_q.lock().unwrap_or_else(|e| e.into_inner());
+        while q.len() >= 16 {
+            q.pop_front();
+        }
+        q.push_back(trimmed);
+    }
+
+    pub fn drain_live_text(&self) -> Vec<String> {
+        self.live_text_q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect()
+    }
+
+    pub fn clear_live_queues(&self) {
+        self.live_audio_q.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.live_text_q.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub fn set_overlay(&self, ov: win::overlay::OverlayHandle) {
         *self.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(ov);
     }
@@ -446,8 +549,39 @@ impl WorkerHandle {
             UiCommand::StopTask => {
                 self.shared.stop_speech();
                 self.shared.clear_overlay();
+                self.shared.live_stop_requested.store(true, Ordering::SeqCst);
+                self.shared.live_observe_screen.store(false, Ordering::SeqCst);
+                self.shared.clear_live_queues();
                 self.shared.stop_requested.store(true, Ordering::SeqCst);
                 self.shared.cancel_prompts();
+            }
+            UiCommand::StopLive => {
+                self.shared.stop_speech();
+                self.shared.live_stop_requested.store(true, Ordering::SeqCst);
+                self.shared.live_observe_screen.store(false, Ordering::SeqCst);
+                self.shared.clear_live_queues();
+                self.shared.cancel_prompts();
+            }
+            UiCommand::LiveAudioChunk { pcm_b64 } => {
+                if let Ok(bytes) = b64_decode(&pcm_b64) {
+                    self.shared.push_live_audio(bytes);
+                }
+            }
+            UiCommand::LiveSendText { text } => {
+                self.shared.push_live_text(text);
+            }
+            UiCommand::LiveSetMuted { muted } => {
+                self.shared.live_mic_muted.store(muted, Ordering::SeqCst);
+                if muted {
+                    self.shared.live_audio_q.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
+            }
+            UiCommand::LiveSetObserveScreen { enabled } => {
+                self.shared.live_observe_screen.store(enabled, Ordering::SeqCst);
+            }
+            UiCommand::LiveInterrupt => {
+                self.shared.stop_speech();
+                self.shared.live_interrupt_requested.store(true, Ordering::SeqCst);
             }
             UiCommand::StopSpeech => {
                 self.shared.stop_speech();
@@ -582,7 +716,82 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                 | UiCommand::TestVoice { .. }
                 | UiCommand::ClearOverlay
                 | UiCommand::SetOverlayEnabled { .. }
-                | UiCommand::SetOverlayInteractive { .. } => {}
+                | UiCommand::SetOverlayInteractive { .. }
+                | UiCommand::StopLive
+                | UiCommand::LiveAudioChunk { .. }
+                | UiCommand::LiveSendText { .. }
+                | UiCommand::LiveSetMuted { .. }
+                | UiCommand::LiveSetObserveScreen { .. }
+                | UiCommand::LiveInterrupt => {}
+                UiCommand::StartLive {
+                    provider,
+                    mode,
+                    target_app,
+                    drive_consented,
+                    observe_screen,
+                    speak,
+                } => {
+                    if running_w.load(Ordering::SeqCst) {
+                        notify(UiEvent::LiveStatusChanged {
+                            phase: "error".into(),
+                            provider: provider.unwrap_or_default(),
+                            active: false,
+                            muted: false,
+                            observing: false,
+                            speak,
+                            fps: None,
+                            audio_rate: None,
+                            reconnect_attempt: 0,
+                            error: Some("Stop the active task before starting Live mode.".into()),
+                        });
+                        continue;
+                    }
+                    shared_w.stop_requested.store(false, Ordering::SeqCst);
+                    shared_w.live_stop_requested.store(false, Ordering::SeqCst);
+                    shared_w.live_interrupt_requested.store(false, Ordering::SeqCst);
+                    shared_w.live_mic_muted.store(false, Ordering::SeqCst);
+                    shared_w.live_observe_screen.store(observe_screen, Ordering::SeqCst);
+                    shared_w.clear_live_queues();
+                    running_w.store(true, Ordering::SeqCst);
+                    let app_cfg = load_app_config();
+                    let live_spec = provider
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| app_cfg.live_provider.clone());
+                    let res = run_live_session(
+                        &live_spec,
+                        &mode,
+                        target_app.as_deref(),
+                        drive_consented,
+                        speak,
+                        &mut brain_hold,
+                        &shared_w,
+                        &notify,
+                    );
+                    running_w.store(false, Ordering::SeqCst);
+                    shared_w.live_observe_screen.store(false, Ordering::SeqCst);
+                    shared_w.clear_live_queues();
+                    shared_w.cancel_prompts();
+                    if let Err(err) = res {
+                        let phase = if shared_w.live_stop_requested.load(Ordering::SeqCst) {
+                            "stopped"
+                        } else {
+                            "error"
+                        };
+                        notify(UiEvent::LiveAudioClear);
+                        notify(UiEvent::LiveStatusChanged {
+                            phase: phase.into(),
+                            provider: live_spec,
+                            active: false,
+                            muted: false,
+                            observing: false,
+                            speak,
+                            fps: None,
+                            audio_rate: None,
+                            reconnect_attempt: 0,
+                            error: if phase == "stopped" { None } else { Some(err) },
+                        });
+                    }
+                }
                 UiCommand::SaveSettings(settings) => {
                     let SaveSettingsPayload {
                         provider,
@@ -725,6 +934,8 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         confirm_app_launch: next_confirm_launch,
                         app_notes: prev_cfg.app_notes,
                         overlay_enabled: next_overlay_enabled,
+                        live_provider: prev_cfg.live_provider,
+                        live_speak: prev_cfg.live_speak,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
@@ -1294,6 +1505,457 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Only real bidirectional audio+video Live providers are offered in the Windows UI picker.
+/// OpenAI-compatible, Ollama, DeepSeek, and Anthropic chat endpoints are intentionally excluded.
+pub fn is_supported_live_provider(spec: &str) -> bool {
+    let trimmed = spec.trim().to_ascii_lowercase();
+    matches!(
+        trimmed.as_str(),
+        "gemini-live:gemini-live-1" | "gemini-live:gemini-4-live" | "gemini-live" | "gemini:gemini-live-1"
+    )
+}
+
+/// True when the configured STT keeps voice strictly on this computer (Live must refuse then).
+pub fn is_local_voice_stt(stt: &str) -> bool {
+    let s = stt.trim().to_ascii_lowercase();
+    s.starts_with("whisper-local")
+        || s.starts_with("parakeet:")
+        || s.starts_with("canary:")
+        || s.starts_with("whisper:")
+}
+
+/// Only reconnect on transient transport drops — never on user stop, auth errors, or policy refusals.
+pub fn should_reconnect_live(error: &str, user_stopped: bool, attempt: u32, max_attempts: u32) -> bool {
+    if user_stopped || attempt >= max_attempts {
+        return false;
+    }
+    let low = error.to_ascii_lowercase();
+    let fatal = [
+        "no gemini api key",
+        "no openai api key",
+        "invalid api key",
+        "api key",
+        "401",
+        "403",
+        "unauthorized",
+        "forbidden",
+        "permission",
+        "consent",
+        "declined",
+        "voice stays on",
+        "refused",
+        "unknown live provider",
+        "drive mode requires",
+    ];
+    !fatal.iter().any(|k| low.contains(k))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_live_session(
+    live_spec: &str,
+    mode_str: &str,
+    target_app: Option<&str>,
+    drive_consented: bool,
+    speak: bool,
+    brain_hold: &mut Option<brain::Ensured>,
+    shared: &Arc<SharedControls>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) -> Result<(), String> {
+    if !is_supported_live_provider(live_spec) {
+        return Err(format!(
+            "Provider '{live_spec}' does not support real-time Live audio+video. Choose Gemini Live (gemini-live:gemini-live-1)."
+        ));
+    }
+    let app_cfg = load_app_config();
+    if is_local_voice_stt(&app_cfg.stt) {
+        return Err(format!(
+            "Voice stays on this computer ({}) — Live mode would stream audio to the cloud provider and is disabled.",
+            app_cfg.stt
+        ));
+    }
+    let mode = Mode::parse(mode_str).ok_or_else(|| format!("Unsupported mode: {mode_str}"))?;
+    if mode == Mode::Drive && !drive_consented {
+        return Err("Drive mode requires explicit confirmation before starting Live.".into());
+    }
+    if mode == Mode::Background && target_app.is_none_or(|a| a.trim().is_empty()) {
+        return Err("Background mode needs a target app selected.".into());
+    }
+
+    let emit_status = |phase: &str, active: bool, fps: Option<f64>, rate: Option<u32>, attempt: u32, err: Option<String>| {
+        notify(UiEvent::LiveStatusChanged {
+            phase: phase.into(),
+            provider: live_spec.into(),
+            active,
+            muted: shared.live_mic_muted.load(Ordering::SeqCst),
+            observing: shared.live_observe_screen.load(Ordering::SeqCst),
+            speak,
+            fps,
+            audio_rate: rate,
+            reconnect_attempt: attempt,
+            error: err,
+        });
+    };
+
+    emit_status("connecting", false, None, None, 0, None);
+    ensure_brain(brain_hold, notify)?;
+    let brain_url = brain_hold
+        .as_ref()
+        .map(|b| b.url.clone())
+        .unwrap_or_else(|| DEFAULT_BRAIN_URL.to_string());
+    let owner_token = brain_hold.as_ref().and_then(|b| b.owner_token.clone());
+
+    // Explicit disclosure before opening mic or screen stream to the Live provider.
+    let lookup_base = |vendor: &str| lookup_configured_base_url(vendor, &app_cfg);
+    let mut recipients = Vec::new();
+    if let Some(r) = disclosure::recipient(live_spec, &lookup_base) {
+        recipients.push(r);
+    }
+    recipients.extend(disclosure::brain_recipient(&brain_url));
+    let shared_d = Arc::clone(shared);
+    let notify_d = Arc::clone(notify);
+    let mut gate = consent::Gate::new(
+        consent::default_path(),
+        false,
+        Box::new(move |prompt| {
+            let (tx, rx) = mpsc::channel::<bool>();
+            *shared_d.pending_disclosure.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+            notify_d(UiEvent::DisclosureNeeded {
+                prompt: prompt.to_string(),
+            });
+            loop {
+                if shared_d.live_stop_requested.load(Ordering::SeqCst)
+                    || shared_d.stop_requested.load(Ordering::SeqCst)
+                {
+                    return None;
+                }
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(true) => return Some("y".to_string()),
+                    Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                }
+            }
+        }),
+    );
+    gate.check(&recipients, &mut |line| {
+        notify(UiEvent::LogLine { line });
+    })?;
+
+    const MAX_LIVE_RECONNECTS: u32 = 3;
+    let mut attempt: u32 = 0;
+
+    'reconnect: loop {
+        if shared.live_stop_requested.load(Ordering::SeqCst) || shared.stop_requested.load(Ordering::SeqCst) {
+            emit_status("stopped", false, None, None, attempt, None);
+            return Ok(());
+        }
+        let target_name = target_app.map(str::trim).filter(|s| !s.is_empty());
+        let target = target_name.map(win::find_target).transpose()?;
+        let is_private_scope = target.is_some();
+        let scope = match (target_name, target) {
+            (Some(name), Some(binding)) => {
+                let backends_tmp = win::backends(Some(binding), mode == Mode::Background)?;
+                let display = wingsuit_client_core::privacy::private_display(
+                    binding,
+                    &backends_tmp.capture.displays(),
+                    &backends_tmp.capture.windows(),
+                )
+                .unwrap_or(1);
+                CaptureScope::Private {
+                    display,
+                    binding,
+                    name: name.to_string(),
+                }
+            }
+            _ => CaptureScope::FullScreen { display: 1 },
+        };
+        let overlay_opt = shared.overlay();
+        let overlay_active = app_cfg.overlay_enabled && overlay_opt.as_ref().is_some_and(|o| o.is_available());
+        let backends = win::backends_with_opener(target, mode == Mode::Background, app_cfg.app_launch_enabled)?;
+        let monitor = win::monitor::Monitor::start()?;
+        let transport = match WsTransport::connect(&brain_url, Duration::from_secs(10)) {
+            Ok(t) => t,
+            Err(e) => {
+                if should_reconnect_live(&e, shared.live_stop_requested.load(Ordering::SeqCst), attempt, MAX_LIVE_RECONNECTS) {
+                    attempt += 1;
+                    emit_status("reconnecting", false, None, None, attempt, Some(e));
+                    std::thread::sleep(Duration::from_secs(1u64 << (attempt - 1)));
+                    continue 'reconnect;
+                }
+                return Err(e);
+            }
+        };
+
+        let mut cfg = ClientConfig::new(CLIENT_NAME);
+        cfg.mode = mode;
+        cfg.scope = scope;
+        cfg.drive_consent = mode == Mode::Drive && drive_consented;
+        cfg.confirm_open = app_cfg.confirm_app_launch;
+        cfg.owner_token = owner_token.clone();
+        cfg.draw = overlay_active;
+        cfg.live = true;
+
+        let mut client = Client::new(cfg, transport, backends);
+        if let Some(ov_draw) = overlay_opt.clone() {
+            client.set_overlay_handler(Box::new(move |dispatch| {
+                let clip_rect = if dispatch.is_private {
+                    dispatch.mapping.map(|m| crate::overlay::OverlayRect {
+                        x: m.region[0],
+                        y: m.region[1],
+                        w: m.region[2],
+                        h: m.region[3],
+                    })
+                } else {
+                    None
+                };
+                ov_draw.apply_draw_line(
+                    &dispatch.cmd_id,
+                    &dispatch.raw,
+                    dispatch.mapping.as_ref(),
+                    dispatch.element_rect,
+                    clip_rect,
+                )?;
+                Ok(serde_json::json!({ "via": "overlay" }))
+            }));
+        }
+        let mon = Arc::new(Mutex::new(monitor));
+        let mon_poll = Arc::clone(&mon);
+        client.set_user_monitor(Box::new(move || {
+            mon_poll.lock().unwrap_or_else(|e| e.into_inner()).drain()
+        }));
+        let shared_c = Arc::clone(shared);
+        let notify_c = Arc::clone(notify);
+        let mon_confirm = Arc::clone(&mon);
+        client.set_confirm_preview_handler(Box::new(move |req, preview| {
+            if shared_c.live_stop_requested.load(Ordering::SeqCst)
+                || shared_c.stop_requested.load(Ordering::SeqCst)
+            {
+                return false;
+            }
+            let preview_data_url = preview.and_then(|(jpeg_bytes, tx, ty)| {
+                build_confirm_preview_data_url(jpeg_bytes, *tx, *ty)
+            });
+            let (tx, rx) = mpsc::channel::<bool>();
+            *shared_c.pending_confirm.lock().unwrap_or_else(|e| e.into_inner()) = Some((req.confirm_id.clone(), tx));
+            notify_c(UiEvent::ConfirmNeeded {
+                confirm_id: req.confirm_id.clone(),
+                summary: req.summary.clone(),
+                countdown_s: req.countdown_s,
+                preview_data_url,
+                settle_ms: 400,
+            });
+            let deadline = Instant::now() + Duration::from_secs_f64(req.countdown_s.max(30.0));
+            let mut kill = wingsuit_client_core::safety::KillSwitch::new();
+            loop {
+                if shared_c.live_stop_requested.load(Ordering::SeqCst)
+                    || shared_c.stop_requested.load(Ordering::SeqCst)
+                    || Instant::now() >= deadline
+                {
+                    return false;
+                }
+                for ev in mon_confirm.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+                    if matches!(
+                        ev.kind,
+                        wingsuit_client_core::safety::UserEventKind::KeyDown { escape: true }
+                    ) && kill.on_escape(ev.t)
+                    {
+                        shared_c.live_stop_requested.store(true, Ordering::SeqCst);
+                        return false;
+                    }
+                }
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(ans) => return ans,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+                }
+            }
+        }));
+
+        client.start(Duration::from_secs(10))?;
+        client.live_start(Some(live_spec), speak)?;
+
+        let mut live_on = false;
+        let mut live_fps: f64 = 1.0;
+        let mut live_audio_rate: Option<u32> = None;
+        let mut last_frame = Instant::now() - Duration::from_secs(5);
+        let mut last_observing = shared.live_observe_screen.load(Ordering::SeqCst);
+        let mut current_phase = "connecting".to_string();
+
+        let drop_reason: Option<String> = loop {
+            if shared.live_stop_requested.load(Ordering::SeqCst) || shared.stop_requested.load(Ordering::SeqCst) {
+                let _ = client.live_stop();
+                break None;
+            }
+            if shared.live_interrupt_requested.swap(false, Ordering::SeqCst) {
+                notify(UiEvent::LiveAudioClear);
+                let _ = client.send_text("Wait.");
+                current_phase = "interrupted".into();
+                emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+            }
+            if matches!(client.poll_user()?, Decision::KillAll) {
+                let _ = client.send_escape_nack();
+                let _ = client.live_stop();
+                if let Some(ov) = overlay_opt.as_ref() {
+                    ov.clear_all();
+                }
+                break None;
+            }
+            // Stream mic audio chunks immediately when unmuted.
+            let mut audio_err: Option<String> = None;
+            for chunk in shared.drain_live_audio() {
+                if let Err(e) = client.send_audio_in(&chunk) {
+                    audio_err = Some(e);
+                    break;
+                }
+            }
+            if let Some(e) = audio_err {
+                break Some(e);
+            }
+            // Route typed steering messages directly into the active Live session.
+            for msg in shared.drain_live_text() {
+                let _ = client.send_text(&msg);
+                current_phase = "thinking".into();
+                emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+            }
+            // Respect explicit screen observation toggle and adaptive FPS pacing.
+            let observing_now = shared.live_observe_screen.load(Ordering::SeqCst);
+            if observing_now != last_observing {
+                last_observing = observing_now;
+                if live_on {
+                    current_phase = if observing_now { "observing" } else { "listening" }.into();
+                    emit_status(&current_phase, true, Some(live_fps), live_audio_rate, attempt, None);
+                }
+            }
+            if live_on && observing_now {
+                let min_gap = Duration::from_secs_f64((1.0 / live_fps.max(0.2)).max(0.4));
+                if last_frame.elapsed() >= min_gap {
+                    let _ = client.capture_once();
+                    last_frame = Instant::now();
+                }
+            }
+
+            let ev = match client.pump(Duration::from_millis(30)) {
+                Ok(e) => e,
+                Err(e) => break Some(e),
+            };
+            // Provider-native 24 kHz audio out (suppresses local WinRT TTS to avoid double-speaking).
+            if speak {
+                let chunks = client.take_voice_out();
+                if !chunks.is_empty() {
+                    if current_phase != "speaking" {
+                        current_phase = "speaking".into();
+                        emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+                    }
+                    for chunk in chunks {
+                        notify(UiEvent::VoiceOutAudio {
+                            pcm_b64: b64_encode(&chunk),
+                        });
+                    }
+                }
+            } else {
+                let _ = client.take_voice_out();
+            }
+
+            if let Some(event) = ev {
+                match event {
+                    BrainEvent::LiveState(st) => {
+                        if st.on {
+                            live_on = true;
+                            attempt = 0;
+                            live_fps = st.fps.unwrap_or(1.0);
+                            live_audio_rate = st.audio_rate;
+                            current_phase = if shared.live_observe_screen.load(Ordering::SeqCst) {
+                                "observing"
+                            } else {
+                                "listening"
+                            }
+                            .into();
+                            emit_status(&current_phase, true, Some(live_fps), live_audio_rate, 0, None);
+                        } else if let Some(err) = st.error {
+                            break Some(err);
+                        } else {
+                            break None;
+                        }
+                    }
+                    BrainEvent::LiveTranscript(tx) => {
+                        notify(UiEvent::LiveTranscriptUpdated {
+                            role: tx.role,
+                            text: tx.text,
+                            is_final: tx.r#final.unwrap_or(false),
+                        });
+                    }
+                    BrainEvent::LiveActivity(act) => {
+                        if act.interrupted == Some(true) {
+                            notify(UiEvent::LiveAudioClear);
+                            current_phase = "interrupted".into();
+                            emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+                        } else if act.who == "user" && act.active {
+                            notify(UiEvent::LiveAudioClear);
+                            current_phase = "listening".into();
+                            emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+                        } else if act.who == "user" && !act.active {
+                            current_phase = "thinking".into();
+                            emit_status(&current_phase, live_on, Some(live_fps), live_audio_rate, attempt, None);
+                        }
+                    }
+                    BrainEvent::SafetyStarted(s) => {
+                        if let Some(ov) = overlay_opt.as_ref()
+                            && let Some((gx, gy, region)) = client.pending_target_global(Some(&s.cmd_id))
+                        {
+                            let clip = if is_private_scope {
+                                region.map(|r| crate::overlay::OverlayRect {
+                                    x: r[0],
+                                    y: r[1],
+                                    w: r[2],
+                                    h: r[3],
+                                })
+                            } else {
+                                None
+                            };
+                            ov.set_cursor(Some(crate::overlay::CursorCompanion {
+                                x: gx,
+                                y: gy,
+                                label: None,
+                                color: crate::overlay::COLOR_CANOPY,
+                                clip_rect: clip,
+                            }));
+                        }
+                    }
+                    BrainEvent::SafetyFinished(s) => {
+                        if (s.withdrawn == Some(true) || s.outcome.as_deref() == Some("block"))
+                            && let Some(ov) = overlay_opt.as_ref()
+                        {
+                            ov.set_cursor(None);
+                        }
+                    }
+                    BrainEvent::Error(e) => {
+                        notify(UiEvent::LogLine {
+                            line: format!("live error {}: {}", e.code, e.message),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        };
+
+        notify(UiEvent::LiveAudioClear);
+        if let Some(ov) = overlay_opt.as_ref() {
+            ov.clear_all();
+        }
+        let Some(err) = drop_reason else {
+            emit_status("stopped", false, None, None, 0, None);
+            return Ok(());
+        };
+        if should_reconnect_live(&err, shared.live_stop_requested.load(Ordering::SeqCst), attempt, MAX_LIVE_RECONNECTS) {
+            attempt += 1;
+            emit_status("reconnecting", false, None, None, attempt, Some(err));
+            std::thread::sleep(Duration::from_secs(1u64 << (attempt - 1)));
+            continue 'reconnect;
+        }
+        return Err(err);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_task(
     text: &str,
     mode_str: &str,
@@ -3424,5 +4086,44 @@ mod tests {
             determine_outcome_kind(failed.0, "stopped", std::slice::from_ref(&fail_step), None),
             "failed"
         );
+    }
+
+    #[test]
+    fn live_provider_capability_local_guard_and_reconnect_rules() {
+        assert!(is_supported_live_provider("gemini-live:gemini-live-1"));
+        assert!(is_supported_live_provider("gemini-live:gemini-4-live"));
+        assert!(!is_supported_live_provider("openai-compatible:gpt-4o"));
+        assert!(!is_supported_live_provider("ollama:llama3"));
+        assert!(!is_supported_live_provider("deepseek:deepseek-chat"));
+        assert!(!is_supported_live_provider("anthropic:claude-sonnet-4-5"));
+        assert!(!is_supported_live_provider("fake:fixture"));
+
+        assert!(is_local_voice_stt("whisper-local:whisper-1"));
+        assert!(is_local_voice_stt("parakeet:v3"));
+        assert!(is_local_voice_stt("canary:180m-flash"));
+        assert!(is_local_voice_stt("whisper:small"));
+        assert!(!is_local_voice_stt("openai:gpt-4o-mini-transcribe"));
+
+        assert!(should_reconnect_live("WebSocket closed unexpectedly", false, 0, 3));
+        assert!(!should_reconnect_live("WebSocket closed unexpectedly", true, 0, 3));
+        assert!(!should_reconnect_live("WebSocket closed unexpectedly", false, 3, 3));
+        assert!(!should_reconnect_live("no Gemini API key", false, 0, 3));
+        assert!(!should_reconnect_live("HTTP 401 unauthorized", false, 0, 3));
+        assert!(!should_reconnect_live("Voice stays on this computer", false, 0, 3));
+
+        // Bounded audio queue + mute suppression + steering queue.
+        let shared = SharedControls::default();
+        for i in 0..80 {
+            shared.push_live_audio(vec![i as u8; 16]);
+        }
+        assert_eq!(shared.drain_live_audio().len(), 64);
+        shared.live_mic_muted.store(true, Ordering::SeqCst);
+        shared.push_live_audio(vec![1; 16]);
+        assert!(shared.drain_live_audio().is_empty());
+        shared.push_live_text("  Wait.  ".into());
+        assert_eq!(shared.drain_live_text(), vec!["Wait."]);
+        shared.push_live_text("Go back.".into());
+        shared.clear_live_queues();
+        assert!(shared.drain_live_text().is_empty());
     }
 }
