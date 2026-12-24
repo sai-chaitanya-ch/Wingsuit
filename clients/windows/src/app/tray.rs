@@ -61,7 +61,7 @@ const IDM_SETTINGS: usize = 1003;
 const IDM_HISTORY: usize = 1004;
 const IDM_QUIT: usize = 1005;
 
-const PILL_W: i32 = 620;
+const PILL_W: i32 = 640;
 const PILL_H: i32 = 64;
 const MIN_PILL_W: i32 = 460;
 const MIN_PILL_H: i32 = 56;
@@ -77,7 +77,12 @@ enum HostAction {
     HideToTray,
     QuitApp,
     StartDrag,
-    DragMove,
+    DragMove {
+        #[serde(default)]
+        dx: Option<i32>,
+        #[serde(default)]
+        dy: Option<i32>,
+    },
     EndDrag,
     ToggleMaximize,
     ResetPosition,
@@ -278,7 +283,7 @@ pub fn run() -> Result<(), String> {
                     let _ = PostMessageW(Some(hwnd), WM_APP_QUIT, WPARAM(0), LPARAM(0));
                 },
                 HostAction::StartDrag => start_window_drag(hwnd),
-                HostAction::DragMove => drag_window_move(hwnd),
+                HostAction::DragMove { dx, dy } => drag_window_move(hwnd, dx, dy),
                 HostAction::EndDrag => end_window_drag(hwnd),
                 HostAction::ToggleMaximize => toggle_maximize(hwnd),
                 HostAction::ResetPosition => reset_window_position(hwnd),
@@ -416,7 +421,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let mut rc = RECT::default();
             if unsafe { GetClientRect(hwnd, &mut rc) }.is_ok() {
                 let dark = STATE.with(|s| s.borrow().as_ref().is_none_or(|st| st.dark_mode));
-                let rgb = COLORREF(if dark { 0x001A_1614 } else { 0x00F9_F7F6 });
+                let rgb = COLORREF(if dark { 0x0010_0D0C } else { 0x00F2_F5F5 });
                 unsafe {
                     let brush = CreateSolidBrush(rgb);
                     let _ = FillRect(hdc, &rc, brush);
@@ -958,7 +963,7 @@ fn start_window_drag(hwnd: HWND) {
     }
 }
 
-fn drag_window_move(hwnd: HWND) {
+fn drag_window_move(hwnd: HWND, req_dx: Option<i32>, req_dy: Option<i32>) {
     // SAFETY: reads OS physical button state so a missed pointerup never leaves drag latched.
     let left_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
     if !left_down || unsafe { IsZoomed(hwnd).as_bool() } {
@@ -977,14 +982,18 @@ fn drag_window_move(hwnd: HWND) {
     let Some((cx, cy, wx, wy)) = origin else {
         return;
     };
-    let mut cur = POINT::default();
-    // SAFETY: valid cursor & owned `hwnd`.
-    if unsafe { GetCursorPos(&mut cur) }.is_ok() {
-        let nx = wx + (cur.x - cx);
-        let ny = wy + (cur.y - cy);
-        unsafe {
-            let _ = SetWindowPos(hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    let (nx, ny) = if let (Some(dx), Some(dy)) = (req_dx, req_dy) {
+        (wx + dx, wy + dy)
+    } else {
+        let mut cur = POINT::default();
+        if unsafe { GetCursorPos(&mut cur) }.is_err() {
+            return;
         }
+        (wx + (cur.x - cx), wy + (cur.y - cy))
+    };
+    // SAFETY: valid owned `hwnd`.
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
@@ -1097,7 +1106,7 @@ fn apply_window_chrome(hwnd: HWND, dark_mode: bool) {
     // DWMWA_BORDER_COLOR = 34
     let dark_val: i32 = if dark_mode { 1 } else { 0 };
     let round_val: i32 = 2;
-    let border: COLORREF = COLORREF(if dark_mode { 0x003A_3532 } else { 0x00E0_DCD8 });
+    let border: COLORREF = COLORREF(if dark_mode { 0x002B_2522 } else { 0x00DC_E0E2 });
     // SAFETY: standard DWM attributes; ignored harmlessly on older builds.
     unsafe {
         let _ = DwmSetWindowAttribute(

@@ -415,8 +415,8 @@ mod tests {
     #[test]
     fn resolves_registered_app_shortcut_folder_and_urls() {
         let cat = sample_catalog();
-        let home = PathBuf::from(r"C:\Users\demo");
-        let is_dir = |p: &Path| p == Path::new(r"C:\Users\demo\Downloads") || p == Path::new(r"C:\Projects");
+        let home = PathBuf::from(r"C:\Home\demo");
+        let is_dir = |p: &Path| p == Path::new(r"C:\Home\demo\Downloads") || p == Path::new(r"C:\Projects");
 
         let brave = resolve_with_catalog("brave", &cat, Some(&home), is_dir).unwrap();
         assert_eq!(brave.protocol_kind(), "app");
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn rejects_unknown_apps_dangerous_shells_schemes_and_injections() {
         let cat = sample_catalog();
-        let home = PathBuf::from(r"C:\Users\demo");
+        let home = PathBuf::from(r"C:\Home\demo");
         let no_dir = |_: &Path| false;
 
         assert_eq!(
