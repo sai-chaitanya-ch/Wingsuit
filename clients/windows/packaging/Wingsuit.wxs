@@ -4,8 +4,8 @@
   Toolset 5 and its UI extension, built by build-msi.ps1, which stages the
   files and passes the three variables below.
   Per-machine install into Program Files; bin\ goes on PATH. A Start menu
-  entry "Wingsuit" runs wingsuit.cmd, which starts the brain and asks for
-  tasks. The installer shows the license, progress, and a last page that says
+  entry "Wingsuit" runs bin\wingsuit-app.exe (the system-tray and floating
+  launcher desktop app; wingsuit.cmd remains staged as a legacy CLI launcher). The installer shows the license, progress, and a last page that says
   where Wingsuit went and how to start it. Apps and features lists it.
 
   Built on the public msi job, which also installs it, checks the Start menu
@@ -43,9 +43,9 @@
     </Component>
 
     <!-- The Start menu entry, for all users (ProgramMenuFolder is the common
-         Start menu in a per-machine install). cmd.exe runs the launcher, so
-         no new program ships for it. A shortcut's component needs a registry
-         key path under HKCU (ICE43), as in WiX's own Start menu example. -->
+         Start menu in a per-machine install), targeting wingsuit-app.exe.
+         A shortcut's component needs a registry key path under HKCU (ICE43),
+         as in WiX's own Start menu example. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuEntry" Guid="EF7D82AE-4F66-488A-A05B-C7110109AFD5">
         <Shortcut Id="WingsuitStart"

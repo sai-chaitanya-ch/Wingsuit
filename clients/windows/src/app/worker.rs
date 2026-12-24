@@ -135,6 +135,26 @@ pub enum UiCommand {
     DeleteKey {
         account: String,
     },
+    LoadNotesAndMemory,
+    AddAppNote {
+        app: String,
+        text: String,
+    },
+    RemoveAppNoteLine {
+        app: String,
+        text: String,
+    },
+    RemoveAppNotes {
+        app: String,
+    },
+    ClearAllAppNotes,
+    SetAppNotesEnabled {
+        enabled: bool,
+    },
+    SaveSessionMemory {
+        text: String,
+    },
+    ResetSessionMemory,
     ClearHistory,
 }
 
@@ -234,6 +254,15 @@ pub enum UiEvent {
         confirm_id: String,
         summary: String,
         countdown_s: f64,
+        preview_data_url: Option<String>,
+        settle_ms: u64,
+    },
+    NotesAndMemoryUpdated {
+        app_notes_enabled: bool,
+        apps: serde_json::Map<String, serde_json::Value>,
+        memory: String,
+        message: Option<String>,
+        error: Option<String>,
     },
     TaskFinished {
         landed: bool,
@@ -248,6 +277,7 @@ pub enum UiEvent {
 
 pub struct SharedControls {
     pub stop_requested: AtomicBool,
+    pub memory_clear_pending: AtomicBool,
     pending_disclosure: Mutex<Option<mpsc::Sender<bool>>>,
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
     hotkeys: Mutex<HotkeysState>,
@@ -257,6 +287,7 @@ impl Default for SharedControls {
     fn default() -> Self {
         Self {
             stop_requested: AtomicBool::new(false),
+            memory_clear_pending: AtomicBool::new(false),
             pending_disclosure: Mutex::new(None),
             pending_confirm: Mutex::new(None),
             hotkeys: Mutex::new(HotkeysState::default()),
@@ -317,6 +348,10 @@ impl WorkerHandle {
             UiCommand::RespondConfirm { confirm_id, approved } => {
                 self.shared.resolve_confirm(&confirm_id, approved);
             }
+            UiCommand::ResetSessionMemory => {
+                self.shared.memory_clear_pending.store(true, Ordering::SeqCst);
+                let _ = self.cmd_tx.send(UiCommand::ResetSessionMemory);
+            }
             other => {
                 let _ = self.cmd_tx.send(other);
             }
@@ -335,6 +370,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
     std::thread::spawn(move || {
         // Dedicated MTA COM apartment for UIA and WGC capture.
         let win_ok = win::init();
+        let uia_ready = win_ok.is_ok();
         let mut brain_hold: Option<brain::Ensured> = None;
 
         if let Err(e) = &win_ok {
@@ -352,6 +388,8 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         Ok(n) => ("connected".to_string(), n),
                         Err(e) => ("unreachable".to_string(), Some(e)),
                     };
+                    let hotkeys = shared_w.get_hotkeys_state();
+                    write_windows_readiness(&cfg, uia_ready, &status, &hotkeys);
                     notify(UiEvent::Bootstrap {
                         config: Box::new(cfg.clone()),
                         keys: creds::statuses(),
@@ -360,7 +398,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         brain_status: status,
                         brain_note: bnote,
                         drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
-                        hotkeys: shared_w.get_hotkeys_state(),
+                        hotkeys,
                     });
                     maybe_discover_loopback_models(&cfg, &notify);
                 }
@@ -477,6 +515,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         window_height: next_h,
                         app_launch_enabled: next_app_launch,
                         confirm_app_launch: next_confirm_launch,
+                        app_notes: prev_cfg.app_notes,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
@@ -513,6 +552,13 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             format!("Settings saved, but brain restart failed: {e}")
                         }
                     };
+                    let hotkeys_now = shared_w.get_hotkeys_state();
+                    let b_status = if brain_hold.is_some() {
+                        "connected"
+                    } else {
+                        "unreachable"
+                    };
+                    write_windows_readiness(&cfg, uia_ready, b_status, &hotkeys_now);
                     notify(UiEvent::SettingsSaved {
                         config: cfg.clone(),
                         keys: creds::statuses(),
@@ -678,6 +724,12 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         }
                     };
                     let saved_cfg = load_app_config();
+                    write_windows_readiness(
+                        &saved_cfg,
+                        uia_ready,
+                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        &shared_w.get_hotkeys_state(),
+                    );
                     notify(UiEvent::SettingsSaved {
                         config: saved_cfg.clone(),
                         keys: creds::statuses(),
@@ -710,6 +762,12 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         }
                     };
                     let saved_cfg = load_app_config();
+                    write_windows_readiness(
+                        &saved_cfg,
+                        uia_ready,
+                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        &shared_w.get_hotkeys_state(),
+                    );
                     notify(UiEvent::SettingsSaved {
                         config: saved_cfg.clone(),
                         keys: creds::statuses(),
@@ -717,6 +775,93 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     });
                     if matches!(account.as_str(), "OPENAI_COMPATIBLE_API_KEY" | "OLLAMA_API_KEY") {
                         maybe_discover_loopback_models(&saved_cfg, &notify);
+                    }
+                }
+                UiCommand::LoadNotesAndMemory => {
+                    notify(load_notes_and_memory_event(None));
+                }
+                UiCommand::AddAppNote { app, text } => {
+                    let ev = run_notes_cli(&["add", "--", app.trim(), text.trim()], "Note saved locally.");
+                    notify(ev);
+                }
+                UiCommand::RemoveAppNoteLine { app, text } => {
+                    let ev = run_notes_cli(&["remove-line", "--", app.trim(), text.trim()], "Note removed.");
+                    notify(ev);
+                }
+                UiCommand::RemoveAppNotes { app } => {
+                    let ev = run_notes_cli(&["remove", "--", app.trim()], "App notes removed.");
+                    notify(ev);
+                }
+                UiCommand::ClearAllAppNotes => {
+                    let ev = run_notes_cli(&["clear"], "All per-app notes cleared.");
+                    notify(ev);
+                }
+                UiCommand::SetAppNotesEnabled { enabled } => {
+                    let mut cfg = load_app_config();
+                    cfg.app_notes = enabled;
+                    let err = config::config_path()
+                        .ok_or_else(|| "Cannot determine config path.".to_string())
+                        .and_then(|p| config::save_config_to(&p, &cfg))
+                        .err();
+                    write_windows_readiness(
+                        &cfg,
+                        uia_ready,
+                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        &shared_w.get_hotkeys_state(),
+                    );
+                    notify(load_notes_and_memory_event(if err.is_some() {
+                        None
+                    } else {
+                        Some(if enabled {
+                            "Per-app notes enabled for future tasks."
+                        } else {
+                            "Per-app notes disabled; existing notes stay saved locally."
+                        })
+                    }));
+                    if let Some(e) = err {
+                        notify(UiEvent::ErrorToast { message: e });
+                    }
+                }
+                UiCommand::SaveSessionMemory { text } => {
+                    let res = config::session_memory_path()
+                        .ok_or_else(|| "Cannot determine data folder.".to_string())
+                        .and_then(|p| config::save_session_memory_to(&p, &text));
+                    match res {
+                        Ok(saved) => {
+                            let cfg = load_app_config();
+                            let apps = query_notes_apps().unwrap_or_default();
+                            notify(UiEvent::NotesAndMemoryUpdated {
+                                app_notes_enabled: cfg.app_notes,
+                                apps,
+                                memory: saved,
+                                message: Some("Session memory saved locally (never logged).".into()),
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                        }
+                    }
+                }
+                UiCommand::ResetSessionMemory => {
+                    let res = config::session_memory_path()
+                        .ok_or_else(|| "Cannot determine data folder.".to_string())
+                        .and_then(|p| config::save_session_memory_to(&p, ""));
+                    let cfg = load_app_config();
+                    let apps = query_notes_apps().unwrap_or_default();
+                    match res {
+                        Ok(_) => {
+                            notify(UiEvent::NotesAndMemoryUpdated {
+                                app_notes_enabled: cfg.app_notes,
+                                apps,
+                                memory: String::new(),
+                                message: Some("Session memory reset (local file and active context cleared).".into()),
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                        }
                     }
                 }
                 UiCommand::ClearHistory => {
@@ -1008,20 +1153,25 @@ fn run_task(
         mon_poll.lock().unwrap_or_else(|e| e.into_inner()).drain()
     }));
 
-    // Interactive confirmation dialog handler.
+    // Interactive confirmation dialog handler with 240x108 target crop preview and 400ms settle guard.
     let shared_c = Arc::clone(shared);
     let notify_c = Arc::clone(notify);
     let mon_confirm = Arc::clone(&monitor);
-    client.set_confirm_handler(Box::new(move |req| {
+    client.set_confirm_preview_handler(Box::new(move |req, preview| {
         if shared_c.stop_requested.load(Ordering::SeqCst) {
             return false;
         }
+        let preview_data_url = preview.and_then(|(jpeg_bytes, tx, ty)| {
+            build_confirm_preview_data_url(jpeg_bytes, *tx, *ty)
+        });
         let (tx, rx) = mpsc::channel::<bool>();
         *shared_c.pending_confirm.lock().unwrap_or_else(|e| e.into_inner()) = Some((req.confirm_id.clone(), tx));
         notify_c(UiEvent::ConfirmNeeded {
             confirm_id: req.confirm_id.clone(),
             summary: req.summary.clone(),
             countdown_s: req.countdown_s,
+            preview_data_url,
+            settle_ms: 400,
         });
         let deadline = Instant::now() + Duration::from_secs_f64(req.countdown_s.max(30.0));
         let mut kill = wingsuit_client_core::safety::KillSwitch::new();
@@ -1052,6 +1202,14 @@ fn run_task(
         status: "connected".into(),
         note: Some(created.brain.clone()),
     });
+
+    // Send user-configured local session memory (never logged) as untrusted planner context.
+    if let Some(mem_path) = config::session_memory_path() {
+        let mem_text = config::load_session_memory_from(&mem_path);
+        if !mem_text.is_empty() {
+            let _ = client.set_memory(&mem_text);
+        }
+    }
 
     // Enforce ~/.wingsuit/client-consent.json disclosure prompt before sending the first frame.
     let speech_out_enabled = app_cfg.speech_output;
@@ -1104,6 +1262,9 @@ fn run_task(
             outcome = "stopped".into();
             summary = "Stopped by user".into();
             break;
+        }
+        if shared.memory_clear_pending.swap(false, Ordering::SeqCst) {
+            let _ = client.set_memory("");
         }
         if started.elapsed() >= budget {
             let _ = client.stop_by_user();
@@ -2260,6 +2421,235 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
             capabilities: caps,
             message: msg,
         }
+    }
+}
+
+fn build_confirm_preview_data_url(jpeg_bytes: &[u8], target_x: f64, target_y: f64) -> Option<String> {
+    let codec = win::jpeg::Jpeg::new().ok()?;
+    let decoded = codec.decode(jpeg_bytes).ok()?;
+    let cropped = crate::frame::crop_preview(
+        &decoded,
+        target_x,
+        target_y,
+        crate::frame::CONFIRM_PREVIEW_W,
+        crate::frame::CONFIRM_PREVIEW_H,
+    );
+    let out_jpeg = codec.encode(&cropped).ok()?;
+    Some(format!("data:image/jpeg;base64,{}", b64_encode(&out_jpeg)))
+}
+
+fn rfc3339_utc_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Howard Hinnant civil_from_days algorithm (zero dependencies).
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
+}
+
+fn write_windows_readiness(cfg: &AppConfig, uia_ready: bool, brain_status: &str, hotkeys: &HotkeysState) {
+    let Some(path) = config::readiness_path() else {
+        return;
+    };
+    let app_path = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "wingsuit-app.exe".into());
+    let vendor = cfg.provider.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+    let model_key = if let Some(acc) = vendor_key_account(&vendor) {
+        let present = creds::statuses()
+            .into_iter()
+            .any(|k| k.account == acc && (k.in_credential_manager || k.in_env));
+        if present { "saved" } else { "missing" }
+    } else {
+        "not-needed"
+    };
+    let talk_shortcut_problem = if hotkeys.launcher.state == "unavailable" {
+        Some(hotkeys.launcher.message.clone())
+    } else if hotkeys.voice.state == "unavailable" {
+        Some(hotkeys.voice.message.clone())
+    } else {
+        None
+    };
+    let capture_ready = win::capture::WinCapture::new(None).is_ok();
+    let mut problems = Vec::new();
+    if !capture_ready {
+        problems.push("Windows.Graphics.Capture unavailable in this session.".into());
+    }
+    if !uia_ready {
+        problems.push("UI Automation initialization failed.".into());
+    }
+    if model_key == "missing" {
+        problems.push("Active cloud provider API key is missing.".into());
+    }
+    if let Some(ref p) = talk_shortcut_problem {
+        problems.push(p.clone());
+    }
+    let report = config::ReadinessReport {
+        version: 1,
+        platform: "windows".into(),
+        checked_at: rfc3339_utc_now(),
+        app_path,
+        capture_ready,
+        uia_ready,
+        microphone: "not-asked".into(),
+        brain_status: brain_status.to_string(),
+        provider: cfg.provider.clone(),
+        model_key: model_key.into(),
+        app_notes_enabled: cfg.app_notes,
+        talk_shortcut_problem,
+        problems,
+    };
+    let _ = config::write_readiness_to(&path, &report);
+}
+
+fn query_notes_apps() -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let Some((python, isolated)) = resolve_python_for_stt() else {
+        return Err("Per-app notes require the bundled Python brain or WINGSUIT_PYTHON.".into());
+    };
+    let mut cmd = Command::new(&python);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if isolated {
+        cmd.arg("-I");
+    }
+    cmd.args(["-B", "-m", "wingsuit.cli", "notes", "--json", "list"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd.output().map_err(|e| format!("Cannot read app notes: {e}"))?;
+    let val: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|_| "Invalid JSON from app notes store.".to_string())?;
+    let apps = val
+        .get("apps")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+        let msg = val
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Could not read app notes.");
+        return Err(msg.to_string());
+    }
+    Ok(apps)
+}
+
+fn run_notes_cli(sub_args: &[&str], ok_msg: &str) -> UiEvent {
+    let cfg = load_app_config();
+    let memory = config::session_memory_path()
+        .map(|p| config::load_session_memory_from(&p))
+        .unwrap_or_default();
+    let Some((python, isolated)) = resolve_python_for_stt() else {
+        return UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps: serde_json::Map::new(),
+            memory,
+            message: None,
+            error: Some("Per-app notes require the bundled Python brain or WINGSUIT_PYTHON.".into()),
+        };
+    };
+    let mut cmd = Command::new(&python);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if isolated {
+        cmd.arg("-I");
+    }
+    cmd.args(["-B", "-m", "wingsuit.cli", "notes", "--json"]);
+    cmd.args(sub_args);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let output = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            return UiEvent::NotesAndMemoryUpdated {
+                app_notes_enabled: cfg.app_notes,
+                apps: serde_json::Map::new(),
+                memory,
+                message: None,
+                error: Some(format!("Cannot update app notes: {e}")),
+            };
+        }
+    };
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps: serde_json::Map::new(),
+            memory,
+            message: None,
+            error: Some("Invalid response from app notes store.".into()),
+        };
+    };
+    let apps = val
+        .get("apps")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if ok {
+        UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps,
+            memory,
+            message: Some(ok_msg.to_string()),
+            error: None,
+        }
+    } else {
+        let err = val
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Could not update app notes.")
+            .to_string();
+        UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps,
+            memory,
+            message: None,
+            error: Some(err),
+        }
+    }
+}
+
+fn load_notes_and_memory_event(message: Option<&str>) -> UiEvent {
+    let cfg = load_app_config();
+    let memory = config::session_memory_path()
+        .map(|p| config::load_session_memory_from(&p))
+        .unwrap_or_default();
+    match query_notes_apps() {
+        Ok(apps) => UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps,
+            memory,
+            message: message.map(str::to_string),
+            error: None,
+        },
+        Err(e) => UiEvent::NotesAndMemoryUpdated {
+            app_notes_enabled: cfg.app_notes,
+            apps: serde_json::Map::new(),
+            memory,
+            message: None,
+            error: Some(e),
+        },
     }
 }
 

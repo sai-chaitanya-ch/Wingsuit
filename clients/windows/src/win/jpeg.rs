@@ -5,11 +5,13 @@ use std::mem::ManuallyDrop;
 
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, IWICBitmapFrameEncode,
-    IWICImagingFactory, WICBitmapEncoderNoCache,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGRA,
+    IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, IPropertyBag2, PROPBAG2};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_R4};
 use windows::core::{GUID, PWSTR, w};
 
@@ -94,6 +96,55 @@ impl Jpeg {
                 return Err("jpeg: encoder wrote no JPEG".into());
             }
             Ok(out)
+        }
+    }
+
+    pub fn decode(&self, bytes: &[u8]) -> Result<Bgra, String> {
+        if bytes.len() < 4 || bytes[..2] != [0xFF, 0xD8] {
+            return Err("jpeg: input is not a JPEG".into());
+        }
+        // SAFETY: allocates a moveable HGLOBAL stream holding JPEG bytes, freed automatically by CreateStreamOnHGlobal(true).
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| format!("jpeg: alloc: {e}"))?;
+            let ptr = GlobalLock(hmem);
+            if ptr.is_null() {
+                return Err("jpeg: lock failed".into());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+            let _ = GlobalUnlock(hmem);
+            let stream = CreateStreamOnHGlobal(hmem, true).map_err(err("stream"))?;
+            let decoder = self
+                .factory
+                .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+                .map_err(err("decoder"))?;
+            let frame = decoder.GetFrame(0).map_err(err("get frame"))?;
+            let converter = self.factory.CreateFormatConverter().map_err(err("converter"))?;
+            converter
+                .Initialize(
+                    &frame,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .map_err(err("convert"))?;
+            let mut w = 0u32;
+            let mut h = 0u32;
+            converter.GetSize(&mut w, &mut h).map_err(err("size"))?;
+            if w == 0 || h == 0 || w.saturating_mul(h) > 16_000_000 {
+                return Err("jpeg: invalid decoded dimensions".into());
+            }
+            let stride = w * 4;
+            let mut data = vec![0u8; (stride as usize) * (h as usize)];
+            converter
+                .CopyPixels(std::ptr::null(), stride, &mut data)
+                .map_err(err("copy pixels"))?;
+            Ok(Bgra {
+                width: w,
+                height: h,
+                data,
+            })
         }
     }
 }

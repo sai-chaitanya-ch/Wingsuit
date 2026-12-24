@@ -7,7 +7,7 @@
   installs the MSI silently and checks:
   - Apps and features lists Wingsuit (an uninstall entry named Wingsuit, with
     its version and the uninstall command);
-  - the Start menu entry "Wingsuit" points at wingsuit.cmd in the install folder;
+  - the Start menu entry "Wingsuit" points at bin\wingsuit-app.exe in the install folder;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
   - bin\ is on the machine PATH, and wingsuit-brain.cmd and wingsuit-windows.exe

@@ -237,10 +237,11 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The launchers: wingsuit.cmd (the Start menu entry) starts the brain through
+# The launchers: wingsuit.cmd (legacy CLI dry-run launcher) starts the brain through
 # wingsuit-brain.cmd and asks for tasks; bin\wingsuit-brain.cmd runs that one
-# from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
-# new program ships. Written with CRLF line ends: cmd can miss a `goto` label
+# from PATH, which holds only bin\ (public #1105). The Start menu entry targets
+# bin\wingsuit-app.exe. cmd.exe runs the .cmd launchers, so no new program ships.
+# Written with CRLF line ends: cmd can miss a `goto` label
 # in a file with LF only, whatever the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
 foreach ($Launcher in @("wingsuit.cmd", "wingsuit-brain.cmd", "bin\wingsuit-brain.cmd")) {

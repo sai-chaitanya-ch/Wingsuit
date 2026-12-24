@@ -5,7 +5,7 @@
 //! capture unless the user picks Private mode, confirmations denied by a
 //! client without UI, Esc twice stops everything.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -89,7 +89,15 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 /// Interactive confirmation handler used by GUI clients (`ConfirmRequest`).
 pub type ConfirmHandler = Box<dyn FnMut(&ConfirmRequest) -> bool + Send>;
 
+/// Optional visual target preview accompanying a `ConfirmRequest`:
+/// `(jpeg_bytes, target_x_px, target_y_px)` in the captured frame's coordinate space.
+pub type ConfirmPreview = (Vec<u8>, f64, f64);
+
+/// Enriched confirmation handler receiving an optional cropped target preview frame.
+pub type ConfirmPreviewHandler = Box<dyn FnMut(&ConfirmRequest, Option<&ConfirmPreview>) -> bool + Send>;
+
 const KEEP_FRAMES: usize = 16;
+const KEEP_PREVIEW_FRAMES: usize = 6;
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -132,6 +140,8 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    preview_frames: VecDeque<(u32, Vec<u8>)>,
+    pending_targets: HashMap<String, (Target, Option<u32>)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
@@ -149,6 +159,7 @@ pub struct Client<T: Transport> {
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
     confirm_handler: Option<ConfirmHandler>,
+    confirm_preview_handler: Option<ConfirmPreviewHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -171,6 +182,8 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            preview_frames: VecDeque::new(),
+            pending_targets: HashMap::new(),
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -182,6 +195,7 @@ impl<T: Transport> Client<T> {
             stopped: false,
             monitor: None,
             confirm_handler: None,
+            confirm_preview_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -201,6 +215,49 @@ impl<T: Transport> Client<T> {
 
     pub fn set_confirm_handler(&mut self, handler: ConfirmHandler) {
         self.confirm_handler = Some(handler);
+        self.confirm_preview_handler = None;
+    }
+
+    pub fn set_confirm_preview_handler(&mut self, handler: ConfirmPreviewHandler) {
+        self.confirm_preview_handler = Some(handler);
+        self.confirm_handler = None;
+    }
+
+    /// Update or clear (`""`) the active brain session's in-memory context (`memory.set`).
+    /// Clearing also drops earlier task history inside the brain session.
+    pub fn set_memory(&mut self, text: &str) -> Result<(), String> {
+        let capped: String = text.trim().chars().take(2000).collect();
+        self.send(ev::MEMORY_SET, &json!({ "text": capped }))
+    }
+
+    fn preview_for_confirm(&self, cmd_id: Option<&str>) -> Option<ConfirmPreview> {
+        let id = cmd_id?;
+        let (target, frame_seq) = self.pending_targets.get(id)?;
+        let jpeg = match frame_seq {
+            Some(seq) => self
+                .preview_frames
+                .iter()
+                .rev()
+                .find(|(s, _)| *s == *seq)
+                .map(|(_, bytes)| bytes),
+            None => self.preview_frames.back().map(|(_, bytes)| bytes),
+        }?;
+        Some((jpeg.clone(), target.x, target.y))
+    }
+
+    fn ask_confirm(&mut self, req: &ConfirmRequest) -> bool {
+        if self.stopped {
+            return false;
+        }
+        let preview = self.preview_for_confirm(req.cmd_id.as_deref());
+        let ok = if let Some(handler) = self.confirm_preview_handler.as_mut() {
+            handler(req, preview.as_ref())
+        } else if let Some(handler) = self.confirm_handler.as_mut() {
+            handler(req)
+        } else {
+            self.cfg.confirm == ConfirmPolicy::Approve
+        };
+        ok && !self.stopped
     }
 
     /// Stop an active run explicitly from UI Stop / Tray without needing Esc twice.
@@ -405,6 +462,10 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
+        self.preview_frames.push_back((seq, frame.jpeg));
+        while self.preview_frames.len() > KEEP_PREVIEW_FRAMES {
+            self.preview_frames.pop_front();
+        }
         if let Some(target) = self.binding() {
             self.send_table(target, seq, plan.region, size)?;
         }
@@ -489,18 +550,22 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            BrainEvent::SafetyStarted(s) => {
+                if let Some(target) = s.target {
+                    self.pending_targets.insert(s.cmd_id.clone(), (target, s.frame_seq));
+                }
+            }
+            BrainEvent::SafetyFinished(s) => {
+                if s.withdrawn == Some(true) || s.outcome.as_deref() == Some("block") {
+                    self.pending_targets.remove(&s.cmd_id);
+                }
+            }
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = if self.stopped {
-                    false
-                } else if let Some(handler) = self.confirm_handler.as_mut() {
-                    handler(r) && !self.stopped
-                } else {
-                    self.cfg.confirm == ConfirmPolicy::Approve
-                };
+                let approved = self.ask_confirm(r);
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -557,6 +622,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.pending_targets.remove(&c.cmd_id);
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -736,13 +802,7 @@ impl<T: Transport> Client<T> {
                 summary: format!("Launch application or open target: \"{}\"", name.trim()),
                 countdown_s: 60.0,
             };
-            let approved = if self.stopped {
-                false
-            } else if let Some(handler) = self.confirm_handler.as_mut() {
-                handler(&req) && !self.stopped
-            } else {
-                self.cfg.confirm == ConfirmPolicy::Approve
-            };
+            let approved = self.ask_confirm(&req);
             self.log.push(format!("confirm {:?}: {}", approved, req.summary));
             if !approved {
                 return Err("bad_command: application launch denied by user".into());
@@ -979,5 +1039,100 @@ mod tests {
             panic!("expected reply2");
         };
         assert!(reply2.contains("\"approved\":false"), "{reply2}");
+    }
+
+    #[test]
+    fn confirm_preview_matches_safety_started_target_and_set_memory_emits() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+        use std::sync::{Arc, Mutex};
+
+        let (transport, mut brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("test"), transport, fakes::backends(None).0);
+        let seen = Arc::new(Mutex::new(Vec::<(String, Option<(Vec<u8>, f64, f64)>)>::new()));
+        let seen_cb = Arc::clone(&seen);
+        c.set_confirm_preview_handler(Box::new(move |req, preview| {
+            seen_cb.lock().unwrap().push((req.confirm_id.clone(), preview.cloned()));
+            true
+        }));
+
+        // Populate preview_frames with a synthetic JPEG for seq 1.
+        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0x01, 0x02]));
+
+        brain
+            .send_text(encode(
+                ev::SAFETY_STARTED,
+                None,
+                0.0,
+                1,
+                &SafetyEvent {
+                    cmd_id: "cmd-7".into(),
+                    risk: None,
+                    outcome: None,
+                    reason: None,
+                    target: Some(Target {
+                        x: 120.0,
+                        y: 64.0,
+                        display: Some(1),
+                    }),
+                    frame_seq: Some(1),
+                    withdrawn: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+
+        brain
+            .send_text(encode(
+                ev::CONFIRM_REQUEST,
+                None,
+                0.1,
+                2,
+                &ConfirmRequest {
+                    confirm_id: "cf-7".into(),
+                    cmd_id: Some("cmd-7".into()),
+                    summary: "click delete".into(),
+                    countdown_s: 30.0,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let _ = brain.recv(Duration::from_millis(50)).unwrap();
+
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "cf-7");
+        let (jpeg, tx, ty) = got[0].1.clone().expect("expected target preview");
+        assert_eq!(jpeg, vec![0xFF, 0xD8, 0x01, 0x02]);
+        assert_eq!((tx, ty), (120.0, 64.0));
+
+        // Withdrawn safety event clears pending target.
+        brain
+            .send_text(encode(
+                ev::SAFETY_FINISHED,
+                None,
+                0.2,
+                3,
+                &SafetyEvent {
+                    cmd_id: "cmd-7".into(),
+                    risk: None,
+                    outcome: Some("block".into()),
+                    reason: None,
+                    target: None,
+                    frame_seq: None,
+                    withdrawn: Some(true),
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(!c.pending_targets.contains_key("cmd-7"));
+
+        // set_memory emits memory.set.
+        c.set_memory("  prefer dark mode  ").unwrap();
+        let Some(Incoming::Text(mem_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected memory.set");
+        };
+        assert!(mem_msg.contains("\"type\":\"memory.set\""), "{mem_msg}");
+        assert!(mem_msg.contains("prefer dark mode"), "{mem_msg}");
     }
 }

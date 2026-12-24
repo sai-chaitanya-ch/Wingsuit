@@ -768,7 +768,9 @@ def cmd_doctor(args) -> int:
     perms = _perm_checks()
     for name, status, why in perms:
         print_report(why, first=f"  {name:<17} {status:<14} ", rest=" " * 32)
-    app_lines, app_fixes, has_app = ([], [], False) if sys.platform != "darwin" else app_status.check()
+    app_lines, app_fixes, has_app = (
+        ([], [], False) if sys.platform not in ("darwin", "win32") else app_status.check()
+    )
     if app_lines:
         print()
         for line in app_lines:
@@ -1591,6 +1593,9 @@ def build_parser() -> argparse.ArgumentParser:
     na.add_argument("text")
     nr = nsub.add_parser("remove", help="forget every note for an app")
     nr.add_argument("app")
+    nrl = nsub.add_parser("remove-line", help="forget one note line for an app")
+    nrl.add_argument("app")
+    nrl.add_argument("text")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
     return p
@@ -1645,6 +1650,12 @@ def cmd_notes(args) -> int:
                     print(f"no notes for {args.app.strip()}")
                     return 1
                 print(f"removed the notes for {app}")
+            case "remove-line":
+                app = store.remove_line(args.app, args.text)
+                if app is None:
+                    print(f"no matching note for {args.app.strip()}")
+                    return 1
+                print(f"removed one note for {app}")
             case "clear":
                 store.clear()
                 print("removed all app notes")
@@ -1684,6 +1695,10 @@ def _notes_json(args, cfg, store) -> int:
                 out["app"] = store.remove(args.app)
                 if out["app"] is None:
                     out.update(ok=False, error=f"no notes for {args.app.strip()}")
+            case "remove-line":
+                out["app"] = store.remove_line(args.app, args.text)
+                if out["app"] is None:
+                    out.update(ok=False, error=f"no matching note for {args.app.strip()}")
             case "clear":
                 store.clear()
     except AppNotesError as exc:

@@ -655,6 +655,64 @@
   .result-headline { display: block; font-size: 12px; font-weight: 650; margin-bottom: 3px; }
   .result-body { display: block; font-size: 12px; color: var(--text-1); }
   .result-raw { display: block; font-size: 11px; color: var(--text-3); margin-top: 4px; }
+  .result-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  .confirm-preview-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 8px;
+    border-radius: var(--r-sm);
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+  }
+  .confirm-preview-wrap img {
+    width: 240px;
+    height: 108px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 100, 51, 0.4);
+    background: #0C0D10;
+    display: block;
+  }
+
+  .mem-input {
+    width: 100%;
+    min-height: 76px;
+    max-height: 160px;
+    padding: 8px 10px;
+    border-radius: var(--r-xs);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--text-1);
+    font-size: 12px;
+    line-height: 1.45;
+    resize: vertical;
+    outline: none;
+  }
+  .mem-input:focus { border-color: var(--canopy); box-shadow: 0 0 0 2px var(--canopy-soft); }
+  .notes-list { display: flex; flex-direction: column; gap: 6px; }
+  .note-group {
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .note-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-2);
+    padding: 3px 0;
+    border-top: 1px solid var(--line);
+  }
+  .note-line span { min-width: 0; overflow-wrap: anywhere; }
 
   .timeline {
     display: flex;
@@ -917,7 +975,7 @@
   .modal-backdrop.open { display: flex; }
   .modal {
     width: 100%;
-    max-width: 440px;
+    max-width: 480px;
     background: var(--surface-1);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-lg);
@@ -1420,6 +1478,43 @@
                   <button class="btn sm primary" id="btn-save-key">Save Key</button>
                 </div>
               </div>
+
+              <div class="sec-block">
+                <div class="sec-head">
+                  <h3>Per-App Notes</h3>
+                  <button class="btn sm" id="btn-clear-notes">Clear All Notes</button>
+                </div>
+                <label class="check-row"><input type="checkbox" id="cfg-app-notes" checked /> Include per-app notes when that app is active (never overrides safety rules or confirmations)</label>
+                <div class="hint">Stored locally in <span class="mono">~/.wingsuit/app-notes.json</span> (owner-only, shared with <span class="mono">wingsuit notes</span>). Up to 10 apps, 5 notes each, 200 chars per line. Never put secrets or API keys here.</div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="note-app-input">App Name</label>
+                    <input type="text" id="note-app-input" placeholder="e.g. Notepad, Chrome, Outlook" />
+                  </div>
+                  <div class="field">
+                    <label for="note-text-input">Instruction Note</label>
+                    <div style="display:flex; gap:6px;">
+                      <input type="text" id="note-text-input" maxlength="200" placeholder="e.g. Sign emails with Best, Sam" />
+                      <button class="btn sm primary" id="btn-add-note">Add</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="hint" id="notes-msg" style="display:none;"></div>
+                <div class="notes-list" id="notes-list"></div>
+              </div>
+
+              <div class="sec-block">
+                <div class="sec-head">
+                  <h3>Session Memory</h3>
+                  <span class="mono hint" id="mem-count">0 / 2000</span>
+                </div>
+                <div class="hint">Optional local context persisted in <span class="mono">~/.wingsuit/session-memory.txt</span> and sent only as untrusted planner context. Never written to run logs or Credential Manager. Resetting also clears active brain memory and earlier-task context.</div>
+                <textarea class="mem-input" id="session-memory-input" maxlength="2000" placeholder="Optional preferences (e.g. I prefer concise summaries; never store passwords or keys here)"></textarea>
+                <div style="display:flex; gap:6px; justify-content:flex-end;">
+                  <button class="btn sm" id="btn-reset-memory">Reset Memory</button>
+                  <button class="btn sm primary" id="btn-save-memory">Save Memory</button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1463,17 +1558,36 @@
 </div>
 
 <!-- ACTION CONFIRMATION MODAL -->
-<div class="modal-backdrop" id="modal-confirm">
+<div class="modal-backdrop" id="modal-confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-heading">
   <div class="modal">
     <div class="row-between">
-      <h3>Action Confirmation Needed</h3>
+      <h3 id="confirm-heading">Action Confirmation Needed</h3>
       <span class="badge warn" id="confirm-timer">60s</span>
+    </div>
+    <div class="confirm-preview-wrap" id="confirm-preview-wrap" hidden>
+      <img id="confirm-preview" width="240" height="108" alt="Cropped preview of the intended target on screen" />
+      <span class="hint" id="confirm-settle-note">Confirm target inside the orange ring</span>
     </div>
     <p id="confirm-summary" style="font-size:12.5px; color:var(--text-2); white-space:pre-wrap;"></p>
     <div class="countdown-bar"><i id="confirm-bar"></i></div>
+    <div style="display:flex; gap:8px; justify-content:space-between; align-items:center;">
+      <span class="hint" id="confirm-kbd-hint" style="white-space:nowrap;"><span class="kbd">Ctrl+Shift+Enter</span> · <span class="kbd">Esc</span> denies</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="confirm-deny">Deny &amp; Stop</button>
+        <button class="btn primary" id="confirm-allow" disabled>Settling...</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- DESTRUCTIVE ACTION CONFIRMATION MODAL -->
+<div class="modal-backdrop" id="modal-destructive" role="dialog" aria-modal="true" aria-labelledby="destructive-title">
+  <div class="modal">
+    <h3 id="destructive-title">Confirm Action</h3>
+    <p id="destructive-body" style="font-size:12.5px; color:var(--text-2); white-space:pre-wrap;"></p>
     <div style="display:flex; gap:8px; justify-content:flex-end;">
-      <button class="btn" id="confirm-deny">Deny &amp; Stop</button>
-      <button class="btn primary" id="confirm-allow">Allow</button>
+      <button class="btn" id="destructive-cancel">Cancel</button>
+      <button class="btn stop" id="destructive-confirm">Delete</button>
     </div>
   </div>
 </div>
@@ -1519,6 +1633,9 @@
     selectedVendor: "openrouter",
     pendingConfirmId: null,
     confirmTimerHandle: null,
+    confirmSettleHandle: null,
+    confirmSettled: false,
+    destructiveCb: null,
     recordingTarget: null,
     recordingAudio: false,
     micDownAt: 0,
@@ -1601,6 +1718,7 @@
     document.querySelectorAll(".settings-pane").forEach((p) => {
       p.classList.toggle("active", p.id === "stab-" + tab);
     });
+    if (tab === "safety") post({ type: "load_notes_and_memory" });
   }
 
   function setMode(m) {
@@ -1743,64 +1861,115 @@
   function friendlyError(raw) {
     const s = String(raw || "").trim();
     const low = s.toLowerCase();
-    if (!s) return { title: "Attention needed", explanation: "The task did not finish cleanly.", raw: "" };
+    if (!s) return { title: "Attention needed", explanation: "The task did not finish cleanly.", raw: "", actions: [] };
     if (low.includes("off_target_app") || low.includes("only acts in its target app")) {
       return {
         title: "Blocked by Private App Scope",
         explanation: "This session is locked to a specific Private App, so opening other apps or links outside it is blocked. Switch scope to Whole screen and retry.",
-        raw: s
+        raw: s,
+        actions: [
+          { id: "switch_screen", label: "Switch to Whole screen", primary: true },
+          { id: "edit_retry", label: "Edit & Retry" }
+        ]
       };
     }
     if (low.includes("open_not_found")) {
       return {
         title: "App or Target Not Found",
         explanation: "No installed desktop app or Start Menu shortcut matched that name. For websites, include a full address such as https://www.youtube.com.",
-        raw: s
+        raw: s,
+        actions: [
+          { id: "open_integrations", label: "Check App in Settings", primary: true },
+          { id: "edit_retry", label: "Edit & Retry" }
+        ]
       };
     }
     if (low.includes("guide_mode") || low.includes("guide never acts")) {
       return {
         title: "Blocked in Guide Mode",
-        explanation: "Guide mode only answers questions and explains steps without launching apps or clicking. Switch to Drive (or Background for supported apps).",
-        raw: s
+        explanation: "Guide mode only answers questions and explains steps without launching apps or clicking. Switch to Background (or Drive after consent) to act.",
+        raw: s,
+        actions: [
+          { id: "switch_bg", label: "Switch to Background", primary: true },
+          { id: "switch_dry", label: "Switch to Dry-run" }
+        ]
       };
     }
     if (low.includes("missing_key") || low.includes("no api key")) {
       return {
         title: "API Key Required",
         explanation: "No API key is saved for the configured provider. Open Settings -> AI Providers to store your key in Windows Credential Manager.",
-        raw: s
+        raw: s,
+        actions: [{ id: "open_providers", label: "Open AI Providers", primary: true }]
       };
     }
     if (low.includes("stopped by user") || low.includes("stopped (esc") || low === "stopped") {
       return {
         title: "Stopped Safely",
         explanation: "Execution was halted at your request and no further input was sent.",
-        raw: s
+        raw: s,
+        actions: [{ id: "edit_retry", label: "Edit & Retry" }]
       };
     }
     if (low.includes("invalid model") || low.includes("model_not_found") || low.includes("http 404") || low.includes("unknown model")) {
       return {
         title: "Model Not Available",
         explanation: "The configured Planner model was rejected by the endpoint. Pick a discovered model in Settings -> AI Providers.",
-        raw: s
+        raw: s,
+        actions: [{ id: "open_providers", label: "Choose Model", primary: true }]
       };
     }
     if (low.includes("denied") || low.includes("declined")) {
       return {
         title: "Permission Declined",
         explanation: "The task stopped because the consent or confirmation prompt was declined.",
-        raw: s
+        raw: s,
+        actions: [{ id: "edit_retry", label: "Edit & Retry" }]
       };
     }
     if (low.includes("winhttp") || low.includes("connection failed") || low.includes("timed out") || low.includes("unreachable")) {
       return {
         title: "Endpoint Connection Error",
         explanation: "Could not reach the configured AI server. Verify your network or make sure your local endpoint (such as OmniRoute) is running.",
-        raw: s
+        raw: s,
+        actions: [{ id: "open_providers", label: "Open Provider Settings", primary: true }]
       };
     }
-    return { title: "Execution Issue", explanation: s, raw: "" };
+    return {
+      title: "Execution Issue",
+      explanation: s,
+      raw: "",
+      actions: [{ id: "edit_retry", label: "Edit & Retry" }]
+    };
+  }
+
+  function runRecoveryAction(actionId) {
+    switch (actionId) {
+      case "switch_screen":
+        setScope("screen");
+        $("task-input").focus();
+        break;
+      case "switch_dry":
+        setMode("dry-run");
+        $("task-input").focus();
+        break;
+      case "switch_bg":
+        setMode("background");
+        $("task-input").focus();
+        break;
+      case "open_providers":
+        setView("settings");
+        setSettingsTab("providers");
+        break;
+      case "open_integrations":
+        setView("settings");
+        setSettingsTab("integrations");
+        break;
+      case "edit_retry":
+        setView("home");
+        $("task-input").focus();
+        break;
+    }
   }
 
   function renderResultBubble(outcome, text) {
@@ -1817,7 +1986,13 @@
       const f = friendlyError(msg);
       const color = outcome === "stopped" ? "var(--warn)" : "var(--danger)";
       const rawLine = f.raw && f.raw !== f.explanation ? `<span class="result-raw mono">${escapeHtml(f.raw)}</span>` : "";
-      el.innerHTML = `<span class="result-headline" style="color:${color};">${escapeHtml(f.title)}</span><span class="result-body">${escapeHtml(f.explanation)}</span>${rawLine}`;
+      const actionsHtml = (f.actions || []).length
+        ? `<div class="result-actions">${f.actions.map((a) => `<button type="button" class="btn sm${a.primary ? " primary" : ""}" data-recovery="${escapeHtml(a.id)}">${escapeHtml(a.label)}</button>`).join("")}</div>`
+        : "";
+      el.innerHTML = `<span class="result-headline" style="color:${color};">${escapeHtml(f.title)}</span><span class="result-body">${escapeHtml(f.explanation)}</span>${rawLine}${actionsHtml}`;
+      el.querySelectorAll("[data-recovery]").forEach((btn) => {
+        btn.onclick = () => runRecoveryAction(btn.dataset.recovery);
+      });
     }
     el.style.display = "block";
   }
@@ -1960,6 +2135,7 @@
     $("cfg-remember-size").checked = cfg.remember_window_size !== false;
     $("cfg-app-launch").checked = cfg.app_launch_enabled !== false;
     $("cfg-confirm-launch").checked = !!cfg.confirm_app_launch;
+    if ($("cfg-app-notes")) $("cfg-app-notes").checked = cfg.app_notes !== false;
     applyTheme(cfg.theme || "system");
 
     $("chip-voice-autorun").classList.toggle("on", !!cfg.voice_auto_run);
@@ -2605,22 +2781,153 @@
   $("disclosure-decline").onclick = () => { $("modal-disclosure").classList.remove("open"); post({ type: "respond_disclosure", accepted: false }); };
   $("drive-enable").onclick = () => { state.driveConsented = true; $("modal-drive").classList.remove("open"); setMode("drive"); };
   $("drive-cancel").onclick = () => { $("modal-drive").classList.remove("open"); setMode("dry-run"); };
-  $("confirm-allow").onclick = () => {
-    clearInterval(state.confirmTimerHandle);
-    $("modal-confirm").classList.remove("open");
-    if (state.pendingConfirmId) {
-      post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: true });
-      state.pendingConfirmId = null;
+  function askDestructive(title, body, confirmLabel, onConfirm) {
+    $("destructive-title").textContent = title;
+    $("destructive-body").textContent = body;
+    $("destructive-confirm").textContent = confirmLabel || "Delete";
+    state.destructiveCb = onConfirm;
+    $("modal-destructive").classList.add("open");
+  }
+
+  function closeDestructive() {
+    state.destructiveCb = null;
+    $("modal-destructive").classList.remove("open");
+  }
+
+  function renderNotesAndMemory(msg) {
+    if ($("cfg-app-notes")) $("cfg-app-notes").checked = msg.app_notes_enabled !== false;
+    const memEl = $("session-memory-input");
+    if (memEl && typeof msg.memory === "string") {
+      memEl.value = msg.memory;
+      $("mem-count").textContent = `${memEl.value.length} / 2000`;
     }
-  };
-  $("confirm-deny").onclick = () => {
+    const nmsg = $("notes-msg");
+    if (msg.error) {
+      nmsg.style.display = "block";
+      nmsg.style.color = "var(--danger)";
+      nmsg.textContent = msg.error;
+    } else if (msg.message) {
+      nmsg.style.display = "block";
+      nmsg.style.color = "var(--ok)";
+      nmsg.textContent = msg.message;
+    } else {
+      nmsg.style.display = "none";
+    }
+    const root = $("notes-list");
+    root.innerHTML = "";
+    const entries = Object.entries(msg.apps || {});
+    if (!entries.length) {
+      root.innerHTML = '<div class="hint">No per-app notes stored yet.</div>';
+      return;
+    }
+    for (const [app, lines] of entries) {
+      const grp = document.createElement("div");
+      grp.className = "note-group";
+      const head = document.createElement("div");
+      head.className = "row-between";
+      head.innerHTML = `<strong style="font-size:12px;">${escapeHtml(app)}</strong><button type="button" class="btn sm">Remove App</button>`;
+      head.querySelector("button").onclick = () => {
+        askDestructive(
+          `Remove notes for ${app}?`,
+          `This deletes all ${(lines || []).length} local note(s) for ${app} from ~/.wingsuit/app-notes.json.`,
+          "Remove App Notes",
+          () => post({ type: "remove_app_notes", app })
+        );
+      };
+      grp.appendChild(head);
+      for (const line of (lines || [])) {
+        const row = document.createElement("div");
+        row.className = "note-line";
+        row.innerHTML = `<span>${escapeHtml(line)}</span><button type="button" class="btn sm">Remove</button>`;
+        row.querySelector("button").onclick = () => post({ type: "remove_app_note_line", app, text: line });
+        grp.appendChild(row);
+      }
+      root.appendChild(grp);
+    }
+  }
+
+  function approveConfirmIfSettled() {
+    if (!state.pendingConfirmId || !state.confirmSettled) return;
     clearInterval(state.confirmTimerHandle);
+    clearTimeout(state.confirmSettleHandle);
+    $("modal-confirm").classList.remove("open");
+    post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: true });
+    state.pendingConfirmId = null;
+    state.confirmSettled = false;
+  }
+
+  function denyConfirm() {
+    clearInterval(state.confirmTimerHandle);
+    clearTimeout(state.confirmSettleHandle);
     $("modal-confirm").classList.remove("open");
     if (state.pendingConfirmId) {
       post({ type: "respond_confirm", confirm_id: state.pendingConfirmId, approved: false });
       state.pendingConfirmId = null;
     }
+    state.confirmSettled = false;
+  }
+
+  $("destructive-cancel").onclick = closeDestructive;
+  $("destructive-confirm").onclick = () => {
+    const fn = state.destructiveCb;
+    closeDestructive();
+    if (fn) fn();
   };
+
+  $("cfg-app-notes").onchange = () => post({ type: "set_app_notes_enabled", enabled: $("cfg-app-notes").checked });
+  $("btn-add-note").onclick = () => {
+    const app = $("note-app-input").value.trim();
+    const text = $("note-text-input").value.trim();
+    if (!app || !text) {
+      $("notes-msg").style.display = "block";
+      $("notes-msg").style.color = "var(--warn)";
+      $("notes-msg").textContent = "Enter both an app name and a note instruction.";
+      return;
+    }
+    post({ type: "add_app_note", app, text });
+    $("note-text-input").value = "";
+  };
+  $("btn-clear-notes").onclick = () => {
+    askDestructive(
+      "Clear all per-app notes?",
+      "This permanently deletes ~/.wingsuit/app-notes.json for all apps on this computer.",
+      "Clear All Notes",
+      () => post({ type: "clear_all_app_notes" })
+    );
+  };
+  $("session-memory-input").oninput = () => {
+    $("mem-count").textContent = `${$("session-memory-input").value.length} / 2000`;
+  };
+  $("btn-save-memory").onclick = () => post({ type: "save_session_memory", text: $("session-memory-input").value });
+  $("btn-reset-memory").onclick = () => {
+    askDestructive(
+      "Reset session memory?",
+      "This deletes ~/.wingsuit/session-memory.txt and clears the active brain session's memory and earlier-task context.",
+      "Reset Memory",
+      () => post({ type: "reset_session_memory" })
+    );
+  };
+
+  $("confirm-allow").onclick = approveConfirmIfSettled;
+  $("confirm-deny").onclick = denyConfirm;
+
+  window.addEventListener("keydown", (e) => {
+    if (state.recordingTarget) return;
+    if ($("modal-destructive").classList.contains("open")) {
+      if (e.key === "Escape") { e.preventDefault(); closeDestructive(); }
+      return;
+    }
+    if (!$("modal-confirm").classList.contains("open")) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      denyConfirm();
+    } else if (e.key === "Enter" && e.ctrlKey && e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      approveConfirmIfSettled();
+    }
+  }, true);
 
   window.chrome.webview.addEventListener("message", (event) => {
     const msg = event.data;
@@ -2633,6 +2940,10 @@
         renderHistory(msg.history);
         renderBrain(msg.brain_status, msg.brain_note);
         renderHotkeys(msg.hotkeys);
+        post({ type: "load_notes_and_memory" });
+        break;
+      case "notes_and_memory_updated":
+        renderNotesAndMemory(msg);
         break;
       case "window_state":
         state.maximized = !!msg.maximized;
@@ -2760,11 +3071,36 @@
       case "confirm_needed": {
         setView("home");
         state.pendingConfirmId = msg.confirm_id;
+        state.confirmSettled = false;
+        clearInterval(state.confirmTimerHandle);
+        clearTimeout(state.confirmSettleHandle);
         $("confirm-summary").textContent = msg.summary;
+        const pWrap = $("confirm-preview-wrap");
+        const pImg = $("confirm-preview");
+        if (msg.preview_data_url) {
+          pImg.src = msg.preview_data_url;
+          pWrap.hidden = false;
+          $("confirm-settle-note").textContent = "Settling target preview...";
+        } else {
+          pImg.removeAttribute("src");
+          pWrap.hidden = true;
+        }
+        const allowBtn = $("confirm-allow");
+        allowBtn.disabled = true;
+        allowBtn.textContent = "Settling...";
+        const settleMs = Math.max(400, Number(msg.settle_ms || 400));
+        state.confirmSettleHandle = setTimeout(() => {
+          if (state.pendingConfirmId !== msg.confirm_id) return;
+          state.confirmSettled = true;
+          allowBtn.disabled = false;
+          allowBtn.textContent = "Allow";
+          if (msg.preview_data_url) {
+            $("confirm-settle-note").textContent = "Target ready inside the orange ring";
+          }
+        }, settleMs);
         $("modal-confirm").classList.add("open");
         const total = Math.max(10, Math.round(msg.countdown_s || 60));
         let rem = total;
-        clearInterval(state.confirmTimerHandle);
         $("confirm-timer").textContent = `${rem}s`;
         $("confirm-bar").style.width = "100%";
         state.confirmTimerHandle = setInterval(() => {
@@ -2777,7 +3113,9 @@
       case "task_finished": {
         state.running = false;
         state.pendingConfirmId = null;
+        state.confirmSettled = false;
         clearInterval(state.confirmTimerHandle);
+        clearTimeout(state.confirmSettleHandle);
         $("modal-disclosure").classList.remove("open");
         $("modal-confirm").classList.remove("open");
         $("btn-run").disabled = false;

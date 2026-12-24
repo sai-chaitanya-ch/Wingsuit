@@ -35,15 +35,15 @@ def status(**over):
     return base
 
 
-def write(home, data):
-    path = app_status.status_path(home)
+def write(home, data, platform="darwin"):
+    path = app_status.status_path(home, platform=platform)
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(data) if not isinstance(data, str) else data)
     return path
 
 
 def test_all_allowed_reports_ok_and_no_fix(tmp_path):
-    lines, fixes = app_status.report(status(), None, now=NOW)
+    lines, fixes = app_status.report(status(), None, now=NOW, platform="darwin")
     assert fixes == []
     assert "recorded by the app 3 min ago, /Applications/Wingsuit.app" in lines[0]
     assert any(line.split() == ["Screen", "Recording", "ok"] for line in lines)
@@ -52,7 +52,7 @@ def test_all_allowed_reports_ok_and_no_fix(tmp_path):
 
 def test_missing_grants_name_wingsuit_not_the_terminal():
     s = status(screen_recording=False, accessibility=False, microphone="denied")
-    lines, fixes = app_status.report(s, None, now=NOW)
+    lines, fixes = app_status.report(s, None, now=NOW, platform="darwin")
     text = "\n".join(fixes)
     assert len(fixes) == 3
     assert "Screen Recording is off for Wingsuit" in text
@@ -63,7 +63,9 @@ def test_missing_grants_name_wingsuit_not_the_terminal():
 
 
 def test_talk_shortcut_problem_is_a_fix():
-    _, fixes = app_status.report(status(talk_shortcut_problem="⌥Space is already used by another app."), None, now=NOW)
+    _, fixes = app_status.report(
+        status(talk_shortcut_problem="⌥Space is already used by another app."), None, now=NOW, platform="darwin"
+    )
     assert fixes == [
         "Wingsuit.app's talk shortcut does not work: ⌥Space is already used by another app. "
         "Pick another in Wingsuit > Settings > Shortcuts."
@@ -71,7 +73,7 @@ def test_talk_shortcut_problem_is_a_fix():
 
 
 def test_mic_not_asked_is_not_a_problem():
-    lines, fixes = app_status.report(status(microphone="not-asked"), None, now=NOW)
+    lines, fixes = app_status.report(status(microphone="not-asked"), None, now=NOW, platform="darwin")
     assert fixes == []
     assert any("not asked yet" in line for line in lines)
 
@@ -80,17 +82,17 @@ def test_installed_app_without_a_check_says_to_open_it_once(tmp_path, monkeypatc
     monkeypatch.setattr(
         app_status, "APP_PLACES", (tmp_path / "nowhere/Wingsuit.app", Path("Applications/Wingsuit.app"))
     )
-    assert app_status.installed_app(tmp_path) is None
+    assert app_status.installed_app(tmp_path, platform="darwin") is None
     app = tmp_path / "Applications" / "Wingsuit.app"
     app.mkdir(parents=True)
-    assert app_status.installed_app(tmp_path) == app
-    lines, fixes = app_status.report(None, app, now=NOW)
+    assert app_status.installed_app(tmp_path, platform="darwin") == app
+    lines, fixes = app_status.report(None, app, now=NOW, platform="darwin")
     assert "no check recorded yet" in lines[0]
     assert "open -a Wingsuit" in fixes[0] and "belong to this terminal, not to Wingsuit.app" in fixes[0]
 
 
 def test_no_app_and_no_check_is_cli_only():
-    lines, fixes = app_status.report(None, None, now=NOW)
+    lines, fixes = app_status.report(None, None, now=NOW, platform="darwin")
     assert fixes == [] and "CLI only" in lines[0]
 
 
@@ -103,7 +105,7 @@ def test_unreadable_or_foreign_files_are_ignored(tmp_path, bad):
 
 def test_check_reads_the_file_from_home(tmp_path):
     write(tmp_path, status(screen_recording=False))
-    lines, fixes, has_app = app_status.check(tmp_path, now=NOW)
+    lines, fixes, has_app = app_status.check(tmp_path, now=NOW, platform="darwin")
     assert has_app
     assert len(fixes) == 1 and "Screen Recording" in fixes[0]
 
@@ -185,3 +187,57 @@ def test_all_good_line():
     assert cli.all_good_line(False, True).startswith("All good. Try a safe dry run: wingsuit run")
     assert "wingsuit run" not in cli.all_good_line(True, False)
     assert cli.all_good_line(True, True).endswith(cli.CLI_TRY)
+
+
+def win_status(**over):
+    base = {
+        "version": 1,
+        "platform": "windows",
+        "checked_at": "2027-01-15T07:57:00Z",
+        "app_path": r"C:\Program Files\Wingsuit\bin\wingsuit-app.exe",
+        "capture_ready": True,
+        "uia_ready": True,
+        "microphone": "not-asked",
+        "brain_status": "connected",
+        "provider": "openrouter:anthropic/claude-haiku-5.5",
+        "model_key": "saved",
+        "app_notes_enabled": True,
+        "problems": [],
+    }
+    base.update(over)
+    return base
+
+
+def test_windows_readiness_ok_and_problems(tmp_path):
+    p = app_status.status_path(tmp_path, platform="win32")
+    assert p == tmp_path / "AppData/Local/Wingsuit/readiness.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps(win_status()), encoding="utf-8")
+    loaded = app_status.read_status(p)
+    assert loaded is not None and loaded["platform"] == "windows"
+    lines, fixes = app_status.report(loaded, None, now=NOW, platform="win32")
+    assert fixes == []
+    text = "\n".join(lines)
+    assert "Wingsuit for Windows readiness" in text
+    assert "Screen capture" in text and "UI Automation" in text
+
+    bad = win_status(
+        capture_ready=False,
+        uia_ready=False,
+        microphone="denied",
+        model_key="missing",
+        talk_shortcut_problem="Ctrl+Alt+Space was occupied",
+    )
+    _, fixes = app_status.report(bad, None, now=NOW, platform="win32")
+    joined = "\n".join(fixes)
+    assert "Windows.Graphics.Capture" in joined
+    assert "UI Automation" in joined
+    assert "Microphone access is blocked" in joined
+    assert "Windows Credential Manager" in joined
+    assert "Ctrl+Alt+Space was occupied" in joined
+
+
+def test_windows_readiness_rejects_bad_schema(tmp_path):
+    p = tmp_path / "readiness.json"
+    p.write_text(json.dumps(win_status(capture_ready="yes")), encoding="utf-8")
+    assert app_status.read_status(p) is None

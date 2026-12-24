@@ -9,6 +9,7 @@ use wingsuit_client_core::consent;
 use super::hotkey::{DEFAULT_HOTKEY, DEFAULT_VOICE_HOTKEY};
 
 const MAX_HISTORY: usize = 100;
+pub const MAX_SESSION_MEMORY_CHARS: usize = 2000;
 pub const DEFAULT_OPENAI_COMPATIBLE_BASE_URL: &str = "http://localhost:8000/v1";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 pub const DEFAULT_LMSTUDIO_BASE_URL: &str = "http://localhost:1234/v1";
@@ -78,6 +79,8 @@ pub struct AppConfig {
     pub app_launch_enabled: bool,
     #[serde(default)]
     pub confirm_app_launch: bool,
+    #[serde(default = "default_true")]
+    pub app_notes: bool,
 }
 
 impl Default for AppConfig {
@@ -102,6 +105,7 @@ impl Default for AppConfig {
             window_height: DEFAULT_WINDOW_HEIGHT,
             app_launch_enabled: true,
             confirm_app_launch: false,
+            app_notes: true,
         }
     }
 }
@@ -246,6 +250,72 @@ pub fn history_path() -> Option<PathBuf> {
     Some(consent::home_dir()?.join(".wingsuit").join("ui-history.json"))
 }
 
+pub fn session_memory_path() -> Option<PathBuf> {
+    Some(consent::home_dir()?.join(".wingsuit").join("session-memory.txt"))
+}
+
+pub fn readiness_path() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(local).join("Wingsuit").join("readiness.json"));
+    }
+    Some(
+        consent::home_dir()?
+            .join("AppData")
+            .join("Local")
+            .join("Wingsuit")
+            .join("readiness.json"),
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReadinessReport {
+    pub version: u32,
+    pub platform: String,
+    pub checked_at: String,
+    pub app_path: String,
+    pub capture_ready: bool,
+    pub uia_ready: bool,
+    pub microphone: String,
+    pub brain_status: String,
+    pub provider: String,
+    pub model_key: String,
+    pub app_notes_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk_shortcut_problem: Option<String>,
+    pub problems: Vec<String>,
+}
+
+pub fn write_readiness_to(path: &Path, report: &ReadinessReport) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        consent::create_private_dir(parent).map_err(|e| format!("cannot create readiness folder: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(report).map_err(|e| format!("serialize readiness: {e}"))?;
+    std::fs::write(path, json).map_err(|e| format!("write readiness: {e}"))
+}
+
+pub fn load_session_memory_from(path: &Path) -> String {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    text.trim().chars().take(MAX_SESSION_MEMORY_CHARS).collect()
+}
+
+pub fn save_session_memory_to(path: &Path, text: &str) -> Result<String, String> {
+    let capped: String = text.trim().chars().take(MAX_SESSION_MEMORY_CHARS).collect();
+    if capped.is_empty() {
+        match std::fs::remove_file(path) {
+            Ok(()) => return Ok(String::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+            Err(e) => return Err(format!("cannot clear session memory: {e}")),
+        }
+    }
+    if let Some(parent) = path.parent() {
+        consent::create_private_dir(parent).map_err(|e| format!("cannot create data folder: {e}"))?;
+    }
+    std::fs::write(path, &capped).map_err(|e| format!("cannot save session memory: {e}"))?;
+    Ok(capped)
+}
+
 pub fn load_config_from(path: &Path) -> AppConfig {
     let mut cfg = AppConfig::default();
     let Ok(text) = std::fs::read_to_string(path) else {
@@ -286,6 +356,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                 "drive_allowed" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.drive_allowed = b;
+                    }
+                }
+                "app_notes" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.app_notes = b;
                     }
                 }
                 _ => {}
@@ -394,7 +469,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut header_lines: Vec<String> = Vec::new();
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
-    let managed_root = ["provider", "decider", "stt", "drive_allowed"];
+    let managed_root = ["provider", "decider", "stt", "drive_allowed", "app_notes"];
     let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
     let managed_ui = [
         "hotkey",
@@ -525,6 +600,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     out.push(format!("decider = {}", format_toml_string(&cfg.decider)));
     out.push(format!("stt = {}", format_toml_string(&cfg.stt)));
     out.push(format!("drive_allowed = {}", cfg.drive_allowed));
+    out.push(format!("app_notes = {}", cfg.app_notes));
     for l in header_lines {
         if !(out.last().is_some_and(|x| x.is_empty()) && l.trim().is_empty()) {
             out.push(l);
@@ -710,6 +786,51 @@ mod tests {
         let items = load_history_from(&path);
         assert_eq!(items.len(), MAX_HISTORY);
         assert_eq!(items[0].id, format!("t-{}", MAX_HISTORY + 4));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn readiness_and_session_memory_round_trip_and_clear() {
+        let dir = std::env::temp_dir().join(format!("wingsuit-mem-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let rpath = dir.join("readiness.json");
+        let rep = ReadinessReport {
+            version: 1,
+            platform: "windows".into(),
+            checked_at: "2026-12-24T15:00:00Z".into(),
+            app_path: r"C:\Program Files\Wingsuit\bin\wingsuit-app.exe".into(),
+            capture_ready: true,
+            uia_ready: true,
+            microphone: "not-asked".into(),
+            brain_status: "connected".into(),
+            provider: "fake:demo".into(),
+            model_key: "not-needed".into(),
+            app_notes_enabled: true,
+            talk_shortcut_problem: None,
+            problems: vec![],
+        };
+        write_readiness_to(&rpath, &rep).unwrap();
+        let raw = std::fs::read_to_string(&rpath).unwrap();
+        assert!(raw.contains("\"platform\": \"windows\""), "{raw}");
+        assert!(!raw.to_ascii_lowercase().contains("api_key"), "{raw}");
+
+        let mpath = dir.join("session-memory.txt");
+        let long = "a".repeat(MAX_SESSION_MEMORY_CHARS + 50);
+        let saved = save_session_memory_to(&mpath, &long).unwrap();
+        assert_eq!(saved.len(), MAX_SESSION_MEMORY_CHARS);
+        assert_eq!(load_session_memory_from(&mpath).len(), MAX_SESSION_MEMORY_CHARS);
+        save_session_memory_to(&mpath, "   ").unwrap();
+        assert!(!mpath.exists());
+        assert_eq!(load_session_memory_from(&mpath), "");
+
+        let cpath = dir.join("config.toml");
+        let mut cfg = AppConfig::default();
+        assert!(cfg.app_notes);
+        cfg.app_notes = false;
+        save_config_to(&cpath, &cfg).unwrap();
+        assert!(!load_config_from(&cpath).app_notes);
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

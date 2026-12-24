@@ -15,6 +15,92 @@ pub struct Bgra {
 /// can put its pixel coordinates in a different space than the sent frame
 /// (and the brain refuses frames over 16 MP).
 pub const MAX_EDGE: u32 = 1920;
+pub const CONFIRM_PREVIEW_W: u32 = 240;
+pub const CONFIRM_PREVIEW_H: u32 = 108;
+
+/// Extract a centered target preview crop (e.g. 240x108) around `(target_x, target_y)`
+/// in frame pixel coordinates, padding out-of-bounds areas with dark canvas (#0C0D10),
+/// and draw a Canopy orange (#FF6433) reticle ring around the intended click target.
+pub fn crop_preview(src: &Bgra, target_x: f64, target_y: f64, out_w: u32, out_h: u32) -> Bgra {
+    let w = out_w.max(1);
+    let h = out_h.max(1);
+    let mut data = vec![0u8; (w as usize) * (h as usize) * 4];
+    for px in data.chunks_exact_mut(4) {
+        // BGRA for #0C0D10
+        px[0] = 0x10;
+        px[1] = 0x0D;
+        px[2] = 0x0C;
+        px[3] = 0xFF;
+    }
+    let tx = target_x.round() as i64;
+    let ty = target_y.round() as i64;
+    let half_w = (w / 2) as i64;
+    let half_h = (h / 2) as i64;
+    let mut x0 = tx - half_w;
+    let mut y0 = ty - half_h;
+    if src.width > w {
+        x0 = x0.clamp(0, (src.width - w) as i64);
+    } else {
+        x0 = tx - half_w;
+    }
+    if src.height > h {
+        y0 = y0.clamp(0, (src.height - h) as i64);
+    } else {
+        y0 = ty - half_h;
+    }
+
+    for oy in 0..h {
+        let sy = y0 + oy as i64;
+        if sy < 0 || sy >= src.height as i64 {
+            continue;
+        }
+        for ox in 0..w {
+            let sx = x0 + ox as i64;
+            if sx < 0 || sx >= src.width as i64 {
+                continue;
+            }
+            let si = ((sy as usize) * (src.width as usize) + (sx as usize)) * 4;
+            let di = ((oy as usize) * (w as usize) + (ox as usize)) * 4;
+            data[di..di + 3].copy_from_slice(&src.data[si..si + 3]);
+            data[di + 3] = 255;
+        }
+    }
+
+    // Draw a crisp target ring + center dot at the exact target coordinate inside the crop.
+    let cx = (tx - x0) as f64;
+    let cy = (ty - y0) as f64;
+    for oy in 0..h {
+        for ox in 0..w {
+            let dx = ox as f64 - cx;
+            let dy = oy as f64 - cy;
+            let d = (dx * dx + dy * dy).sqrt();
+            let di = ((oy as usize) * (w as usize) + (ox as usize)) * 4;
+            if (12.0..=15.0).contains(&d) {
+                // Canopy orange #FF6433 in BGR
+                data[di] = 0x33;
+                data[di + 1] = 0x64;
+                data[di + 2] = 0xFF;
+                data[di + 3] = 0xFF;
+            } else if (15.0..=16.5).contains(&d) || (10.5..12.0).contains(&d) {
+                // Dark halo for contrast on bright backgrounds
+                data[di] = 0x10;
+                data[di + 1] = 0x0D;
+                data[di + 2] = 0x0C;
+                data[di + 3] = 0xFF;
+            } else if d <= 2.2 {
+                data[di] = 0x33;
+                data[di + 1] = 0x64;
+                data[di + 2] = 0xFF;
+                data[di + 3] = 0xFF;
+            }
+        }
+    }
+    Bgra {
+        width: w,
+        height: h,
+        data,
+    }
+}
 
 /// Scale down until neither edge is over `max_edge` (box filter, aspect kept).
 pub fn fit(src: Bgra, max_edge: u32) -> Bgra {
@@ -631,5 +717,23 @@ mod tests {
         assert_eq!(img.px(1, 1), &[0, 0, 0, 255]);
         assert_eq!(img.px(2, 2), &[0, 0, 0, 255]);
         assert_eq!(img.px(3, 2), &[10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn crop_preview_centers_clamps_and_draws_canopy_ring() {
+        let img = solid(400, 300, [40, 80, 120]);
+        let preview = crop_preview(&img, 200.0, 150.0, CONFIRM_PREVIEW_W, CONFIRM_PREVIEW_H);
+        assert_eq!((preview.width, preview.height), (240, 108));
+        // Far corner keeps background pixel.
+        assert_eq!(preview.px(2, 2), &[40, 80, 120, 255]);
+        // Center dot and ring (radius ~13px) are Canopy orange (#FF6433 -> BGR 0x33,0x64,0xFF).
+        assert_eq!(preview.px(120, 54), &[0x33, 0x64, 0xFF, 0xFF]);
+        assert_eq!(preview.px(133, 54), &[0x33, 0x64, 0xFF, 0xFF]);
+
+        // Edge target clamps cleanly within image bounds.
+        let edge = crop_preview(&img, 10.0, 8.0, CONFIRM_PREVIEW_W, CONFIRM_PREVIEW_H);
+        assert_eq!((edge.width, edge.height), (240, 108));
+        assert_eq!(edge.px(10, 8), &[0x33, 0x64, 0xFF, 0xFF]);
+        assert_eq!(edge.px(238, 106), &[40, 80, 120, 255]);
     }
 }

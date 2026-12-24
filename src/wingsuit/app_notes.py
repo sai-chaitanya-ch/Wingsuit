@@ -244,6 +244,28 @@ class AppNotes:
             self._write(notes)
         return stored, notes[stored]
 
+    def remove_line(self, app: str, line: str) -> str | None:
+        """Forget one exact note line for `app`; deletes the app entry when empty.
+        Returns the stored app name, or None when the app or note was absent."""
+        if not app_key(app) or not isinstance(line, str):
+            return None
+        target_line = line.strip()
+        with self._locked():
+            notes = self._read()
+            stored = next((a for a in notes if app_key(a) == app_key(app)), None)
+            if stored is None:
+                return None
+            existing = notes[stored]
+            if target_line not in existing:
+                return None
+            kept = [item for item in existing if item != target_line]
+            if kept:
+                notes[stored] = kept
+            else:
+                del notes[stored]
+            self._write(notes)
+        return stored
+
     def remove(self, app: str) -> str | None:
         """Forget every note for `app`; returns its stored name, or None when
         it had none."""

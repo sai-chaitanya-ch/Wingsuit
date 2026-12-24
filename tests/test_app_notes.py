@@ -537,3 +537,22 @@ def test_versionless_app_notes_can_still_be_edited(store):
     store.path.write_text(json.dumps({"apps": {"Mail": ["First"]}}), encoding="utf-8")
 
     assert store.add("Mail", "Second") == ("Mail", ["First", "Second"])
+
+
+def test_remove_single_note_line_and_cli_json(store, cli):
+    store.add("Mail", "First note")
+    store.add("Mail", "Second note")
+    assert store.remove_line("mail.app", "First note") == "Mail"
+    assert store.all() == {"Mail": ["Second note"]}
+    assert store.remove_line("Mail", "Missing") is None
+    assert store.remove_line("Mail", "Second note") == "Mail"
+    assert not store.path.exists()
+
+    assert cli("--json", "add", "Notepad", "Line A")[0] == 0
+    assert cli("--json", "add", "Notepad", "Line B")[0] == 0
+    code, out, _ = cli("--json", "remove-line", "notepad.exe", "Line A")
+    got = json.loads(out)
+    assert code == 0 and got["ok"] and got["app"] == "Notepad" and got["apps"] == {"Notepad": ["Line B"]}
+    code, out, _ = cli("--json", "remove-line", "Notepad", "Nonexistent")
+    got = json.loads(out)
+    assert code == 1 and not got["ok"] and got["apps"] == {"Notepad": ["Line B"]}
