@@ -81,6 +81,10 @@ LANGUAGE_PROMPT = """
 Language: the user speaks {name}. Read the task and what they say in {name}. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and say, done and label text is in {name}.
 """
 
+HINGLISH_LANGUAGE_PROMPT = """
+Language: the user speaks Hinglish (Hindi mixed with English in Roman/Latin script). Read the task in Hinglish or Hindi. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and say, done and label text is in natural Roman-script Hinglish (never translate away names or technical terms).
+"""
+
 
 # Small models asked to draw a picture often answer "I can't draw". They can:
 # mouse drags draw in any canvas, paint app, whiteboard or diagram. A
@@ -238,8 +242,10 @@ Your own drawings (orange outlines, arrows, numbered badges, labels and cards wi
 def _language_hint(language: str) -> str:
     if not language:
         return ""
-    from ..audio.stt import language_name
+    from ..audio.stt import is_hinglish, language_name
 
+    if is_hinglish(language):
+        return HINGLISH_LANGUAGE_PROMPT
     return LANGUAGE_PROMPT.format(name=language_name(language))
 
 

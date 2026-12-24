@@ -40,6 +40,52 @@ pub struct ProviderCapabilities {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SaveSettingsPayload {
+    pub provider: String,
+    pub decider: String,
+    pub stt: String,
+    pub drive_allowed: bool,
+    #[serde(default)]
+    pub openai_compatible_base_url: String,
+    #[serde(default)]
+    pub ollama_base_url: String,
+    #[serde(default)]
+    pub lmstudio_base_url: String,
+    #[serde(default)]
+    pub whisper_local_base_url: String,
+    #[serde(default)]
+    pub hotkey: Option<String>,
+    #[serde(default)]
+    pub voice_hotkey: Option<String>,
+    #[serde(default)]
+    pub voice_auto_run: bool,
+    #[serde(default)]
+    pub speech_output: bool,
+    #[serde(default)]
+    pub stt_language: Option<String>,
+    #[serde(default)]
+    pub tts_voice: Option<String>,
+    #[serde(default)]
+    pub tts_rate_pct: Option<u32>,
+    #[serde(default)]
+    pub tts_volume: Option<u32>,
+    #[serde(default)]
+    pub theme: Option<String>,
+    #[serde(default)]
+    pub always_on_top: Option<bool>,
+    #[serde(default)]
+    pub remember_window_size: Option<bool>,
+    #[serde(default)]
+    pub window_width: Option<i32>,
+    #[serde(default)]
+    pub window_height: Option<i32>,
+    #[serde(default)]
+    pub app_launch_enabled: Option<bool>,
+    #[serde(default)]
+    pub confirm_app_launch: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiCommand {
     Init,
@@ -66,42 +112,7 @@ pub enum UiCommand {
         confirm_id: String,
         approved: bool,
     },
-    SaveSettings {
-        provider: String,
-        decider: String,
-        stt: String,
-        drive_allowed: bool,
-        #[serde(default)]
-        openai_compatible_base_url: String,
-        #[serde(default)]
-        ollama_base_url: String,
-        #[serde(default)]
-        lmstudio_base_url: String,
-        #[serde(default)]
-        whisper_local_base_url: String,
-        #[serde(default)]
-        hotkey: Option<String>,
-        #[serde(default)]
-        voice_hotkey: Option<String>,
-        #[serde(default)]
-        voice_auto_run: bool,
-        #[serde(default)]
-        speech_output: bool,
-        #[serde(default)]
-        theme: Option<String>,
-        #[serde(default)]
-        always_on_top: Option<bool>,
-        #[serde(default)]
-        remember_window_size: Option<bool>,
-        #[serde(default)]
-        window_width: Option<i32>,
-        #[serde(default)]
-        window_height: Option<i32>,
-        #[serde(default)]
-        app_launch_enabled: Option<bool>,
-        #[serde(default)]
-        confirm_app_launch: Option<bool>,
-    },
+    SaveSettings(Box<SaveSettingsPayload>),
     SaveWindowSize {
         width: i32,
         height: i32,
@@ -156,6 +167,21 @@ pub enum UiCommand {
     },
     ResetSessionMemory,
     ClearHistory,
+    ListVoices,
+    SpeakText {
+        text: String,
+    },
+    StopSpeech,
+    TestVoice {
+        #[serde(default)]
+        voice_id: String,
+        #[serde(default)]
+        rate_pct: Option<u32>,
+        #[serde(default)]
+        volume: Option<u32>,
+        #[serde(default)]
+        language: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,6 +251,22 @@ pub enum UiEvent {
         auto_run: bool,
         local: bool,
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interpreted: Option<serde_json::Value>,
+        #[serde(default)]
+        transliterated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    VoicesList {
+        voices: Vec<crate::tts::VoiceInfo>,
+        error: Option<String>,
+    },
+    SpeechStateChanged {
+        state: String,
+        voice: Option<String>,
+        warning: Option<String>,
+        error: Option<String>,
     },
     VoiceOutAudio {
         pcm_b64: String,
@@ -281,6 +323,7 @@ pub struct SharedControls {
     pending_disclosure: Mutex<Option<mpsc::Sender<bool>>>,
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
     hotkeys: Mutex<HotkeysState>,
+    tts: Mutex<Option<Arc<crate::tts::TtsController>>>,
 }
 
 impl Default for SharedControls {
@@ -291,11 +334,30 @@ impl Default for SharedControls {
             pending_disclosure: Mutex::new(None),
             pending_confirm: Mutex::new(None),
             hotkeys: Mutex::new(HotkeysState::default()),
+            tts: Mutex::new(None),
         }
     }
 }
 
 impl SharedControls {
+    pub fn set_tts(&self, tts: Arc<crate::tts::TtsController>) {
+        *self.tts.lock().unwrap_or_else(|e| e.into_inner()) = Some(tts);
+    }
+
+    pub fn stop_speech(&self) {
+        if let Some(tts) = self.tts.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            tts.stop();
+        }
+    }
+
+    pub fn speak_text(&self, text: &str, cfg: &AppConfig) {
+        if let Some(tts) = self.tts.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            let rate = f64::from(config::clamp_tts_rate_pct(cfg.tts_rate_pct)) / 100.0;
+            let vol = config::clamp_tts_volume(cfg.tts_volume);
+            tts.speak(text, &cfg.tts_voice, &cfg.stt_language, rate, vol);
+        }
+    }
+
     pub fn set_hotkeys_state(&self, state: HotkeysState) {
         *self.hotkeys.lock().unwrap_or_else(|e| e.into_inner()) = state;
     }
@@ -339,8 +401,41 @@ impl WorkerHandle {
     pub fn dispatch(&self, cmd: UiCommand) {
         match cmd {
             UiCommand::StopTask => {
+                self.shared.stop_speech();
                 self.shared.stop_requested.store(true, Ordering::SeqCst);
                 self.shared.cancel_prompts();
+            }
+            UiCommand::StopSpeech => {
+                self.shared.stop_speech();
+            }
+            UiCommand::SpeakText { text } => {
+                let cfg = load_app_config();
+                self.shared.speak_text(&text, &cfg);
+            }
+            UiCommand::TestVoice {
+                voice_id,
+                rate_pct,
+                volume,
+                language,
+            } => {
+                let mut cfg = load_app_config();
+                if !voice_id.trim().is_empty() {
+                    cfg.tts_voice = voice_id;
+                }
+                if let Some(r) = rate_pct {
+                    cfg.tts_rate_pct = config::clamp_tts_rate_pct(r);
+                }
+                if let Some(v) = volume {
+                    cfg.tts_volume = config::clamp_tts_volume(v);
+                }
+                if let Some(l) = language {
+                    cfg.stt_language = config::normalize_stt_language(&l);
+                }
+                let sample = match cfg.stt_language.as_str() {
+                    "hi" | "hi-Latn" => "Namaste! Wingsuit voice output ready hai.",
+                    _ => "Wingsuit native Windows voice output is ready.",
+                };
+                self.shared.speak_text(sample, &cfg);
             }
             UiCommand::RespondDisclosure { accepted } => {
                 self.shared.resolve_disclosure(accepted);
@@ -366,6 +461,16 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
     let shared_w = Arc::clone(&shared);
     let running_w = Arc::clone(&running);
     let notify = Arc::new(notify);
+    let notify_tts = Arc::clone(&notify);
+    let tts_ctrl = Arc::new(win::tts::start_controller(Arc::new(move |ev| {
+        notify_tts(UiEvent::SpeechStateChanged {
+            state: ev.state.as_str().to_string(),
+            voice: ev.voice,
+            warning: ev.warning,
+            error: ev.error,
+        });
+    })));
+    shared.set_tts(tts_ctrl);
 
     std::thread::spawn(move || {
         // Dedicated MTA COM apartment for UIA and WGC capture.
@@ -405,27 +510,40 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                 UiCommand::RefreshApps => {
                     notify(UiEvent::AppsList { apps: shareable_apps() });
                 }
-                UiCommand::SaveSettings {
-                    provider,
-                    decider,
-                    stt,
-                    drive_allowed,
-                    openai_compatible_base_url,
-                    ollama_base_url,
-                    lmstudio_base_url,
-                    whisper_local_base_url,
-                    hotkey: requested_hotkey,
-                    voice_hotkey: requested_voice_hotkey,
-                    voice_auto_run,
-                    speech_output,
-                    theme: requested_theme,
-                    always_on_top: requested_on_top,
-                    remember_window_size: requested_remember_size,
-                    window_width: requested_win_w,
-                    window_height: requested_win_h,
-                    app_launch_enabled: requested_app_launch,
-                    confirm_app_launch: requested_confirm_launch,
-                } => {
+                UiCommand::ListVoices => match win::tts::list_installed_voices() {
+                    Ok(voices) => notify(UiEvent::VoicesList { voices, error: None }),
+                    Err(e) => notify(UiEvent::VoicesList {
+                        voices: Vec::new(),
+                        error: Some(e),
+                    }),
+                },
+                UiCommand::StopSpeech | UiCommand::SpeakText { .. } | UiCommand::TestVoice { .. } => {}
+                UiCommand::SaveSettings(settings) => {
+                    let SaveSettingsPayload {
+                        provider,
+                        decider,
+                        stt,
+                        drive_allowed,
+                        openai_compatible_base_url,
+                        ollama_base_url,
+                        lmstudio_base_url,
+                        whisper_local_base_url,
+                        hotkey: requested_hotkey,
+                        voice_hotkey: requested_voice_hotkey,
+                        voice_auto_run,
+                        speech_output,
+                        stt_language: requested_stt_language,
+                        tts_voice: requested_tts_voice,
+                        tts_rate_pct: requested_tts_rate_pct,
+                        tts_volume: requested_tts_volume,
+                        theme: requested_theme,
+                        always_on_top: requested_on_top,
+                        remember_window_size: requested_remember_size,
+                        window_width: requested_win_w,
+                        window_height: requested_win_h,
+                        app_launch_enabled: requested_app_launch,
+                        confirm_app_launch: requested_confirm_launch,
+                    } = *settings;
                     let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
                         Ok(u) => u,
@@ -495,10 +613,27 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     let next_app_launch = requested_app_launch.unwrap_or(prev_cfg.app_launch_enabled);
                     let next_confirm_launch = requested_confirm_launch.unwrap_or(prev_cfg.confirm_app_launch);
                     let prefs_changed = next_theme != prev_cfg.theme || next_on_top != prev_cfg.always_on_top;
+                    let next_stt_language = requested_stt_language
+                        .as_deref()
+                        .map(config::normalize_stt_language)
+                        .unwrap_or_else(|| prev_cfg.stt_language.clone());
+                    let next_tts_voice = requested_tts_voice
+                        .map(|s| s.trim().to_string())
+                        .unwrap_or_else(|| prev_cfg.tts_voice.clone());
+                    let next_tts_rate_pct = config::clamp_tts_rate_pct(
+                        requested_tts_rate_pct.unwrap_or(prev_cfg.tts_rate_pct),
+                    );
+                    let next_tts_volume = config::clamp_tts_volume(
+                        requested_tts_volume.unwrap_or(prev_cfg.tts_volume),
+                    );
+                    if !speech_output {
+                        shared_w.stop_speech();
+                    }
                     let cfg = AppConfig {
                         provider: provider.trim().to_string(),
                         decider: decider.trim().to_string(),
                         stt: stt.trim().to_string(),
+                        stt_language: next_stt_language,
                         drive_allowed,
                         openai_compatible_base_url: compat_url,
                         ollama_base_url: ollama_url,
@@ -508,6 +643,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         voice_hotkey: next_voice_hotkey.clone(),
                         voice_auto_run,
                         speech_output,
+                        tts_voice: next_tts_voice,
+                        tts_rate_pct: next_tts_rate_pct,
+                        tts_volume: next_tts_volume,
                         theme: next_theme.clone(),
                         always_on_top: next_on_top,
                         remember_window_size: next_remember,
@@ -892,6 +1030,12 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     drive_consented,
                 } => {
                     let out = transcribe_audio_pcm(&pcm_b64, is_final, auto_run, &shared_w, &notify);
+                    let is_guide_intent = out
+                        .interpreted
+                        .as_ref()
+                        .and_then(|v| v.get("kind"))
+                        .and_then(|v| v.as_str())
+                        == Some("guide");
                     let run_text = if out.error.is_none()
                         && out.is_final
                         && out.auto_run
@@ -902,7 +1046,13 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     } else {
                         None
                     };
+                    let effective_mode = if is_guide_intent {
+                        "guide".to_string()
+                    } else {
+                        mode
+                    };
                     if out.is_stop {
+                        shared_w.stop_speech();
                         shared_w.stop_requested.store(true, Ordering::SeqCst);
                         shared_w.cancel_prompts();
                     }
@@ -913,6 +1063,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         auto_run: out.auto_run,
                         local: out.local,
                         error: out.error,
+                        interpreted: out.interpreted,
+                        transliterated: out.transliterated,
+                        note: out.note,
                     });
                     if let Some(text) = run_text
                         && !running_w.load(Ordering::SeqCst)
@@ -921,7 +1074,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         running_w.store(true, Ordering::SeqCst);
                         let result = run_task(
                             &text,
-                            &mode,
+                            &effective_mode,
                             target_app.as_deref(),
                             drive_consented,
                             &mut brain_hold,
@@ -1325,6 +1478,9 @@ fn run_task(
                 BrainEvent::Say(s) => {
                     saw_say = true;
                     summary = s.text.clone();
+                    if speech_out_enabled {
+                        shared.speak_text(&s.text, &app_cfg);
+                    }
                     notify(UiEvent::Say { text: s.text });
                 }
                 BrainEvent::Commands(batch) => {
@@ -1589,6 +1745,9 @@ struct TranscriptOutcome {
     auto_run: bool,
     local: bool,
     error: Option<String>,
+    interpreted: Option<serde_json::Value>,
+    transliterated: bool,
+    note: Option<String>,
 }
 
 fn transcribe_audio_pcm(
@@ -1626,6 +1785,9 @@ fn transcribe_audio_pcm_with(
         auto_run: false,
         local: true,
         error: Some(msg),
+        interpreted: None,
+        transliterated: false,
+        note: None,
     };
 
     let pcm = match b64_decode(pcm_b64) {
@@ -1640,6 +1802,9 @@ fn transcribe_audio_pcm_with(
             auto_run: false,
             local: true,
             error: None,
+            interpreted: None,
+            transliterated: false,
+            note: None,
         };
     }
 
@@ -1687,8 +1852,11 @@ fn transcribe_audio_pcm_with(
         cmd.arg("-I");
     }
     cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--stt"])
-        .arg(&app_cfg.stt)
-        .stdin(Stdio::piped())
+        .arg(&app_cfg.stt);
+    if !app_cfg.stt_language.trim().is_empty() {
+        cmd.args(["--stt-language", app_cfg.stt_language.trim()]);
+    }
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (k, v) in creds::brain_env() {
@@ -1733,6 +1901,9 @@ fn transcribe_audio_pcm_with(
         auto_run,
         local: val.get("local").and_then(|v| v.as_bool()).unwrap_or(false),
         error: None,
+        interpreted: val.get("interpreted").cloned(),
+        transliterated: val.get("transliterated").and_then(|v| v.as_bool()).unwrap_or(false),
+        note: val.get("note").and_then(|v| v.as_str()).map(str::to_string),
     }
 }
 
@@ -2862,6 +3033,45 @@ mod tests {
         );
         assert!(stop_out.error.is_none(), "unexpected error: {:?}", stop_out.error);
         assert!(stop_out.is_stop);
+
+        // 4b. Hinglish Roman stop word and Devanagari transliteration + interpretation flow through worker.
+        let hinglish_stop_cfg = AppConfig {
+            stt: "fake:ruko".into(),
+            stt_language: "hi-Latn".into(),
+            ..Default::default()
+        };
+        let h_stop = transcribe_audio_pcm_with(
+            &pcm,
+            true,
+            true,
+            &hinglish_stop_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(h_stop.error.is_none(), "unexpected error: {:?}", h_stop.error);
+        assert!(h_stop.is_stop);
+
+        let hinglish_open_cfg = AppConfig {
+            stt: "fake:notepad kholo".into(),
+            stt_language: "hi-Latn".into(),
+            ..Default::default()
+        };
+        let long_pcm = b64_encode(&vec![1u8; 48000]);
+        let h_open = transcribe_audio_pcm_with(
+            &long_pcm,
+            true,
+            false,
+            &hinglish_open_cfg,
+            Some(tmp_consent.as_path()),
+            &shared,
+            &notify,
+        );
+        assert!(h_open.error.is_none(), "unexpected error: {:?}", h_open.error);
+        assert_eq!(
+            h_open.interpreted.as_ref().and_then(|v| v.get("english")).and_then(|v| v.as_str()),
+            Some("open notepad")
+        );
 
         // 5. Cloud STT prompts DisclosureNeeded and aborts if declined.
         let cloud_cfg = AppConfig {

@@ -390,6 +390,48 @@
     border-color: rgba(52, 211, 153, 0.35);
     color: var(--ok);
   }
+  .voice-pill.stopped {
+    background: var(--warn-soft);
+    border-color: rgba(251, 191, 36, 0.35);
+    color: var(--warn);
+  }
+  .voice-pill.error {
+    background: var(--err-soft);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: var(--err);
+  }
+  .stop-speak-btn {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 999px;
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    background: var(--ok-soft);
+    color: var(--ok);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .stop-speak-btn:hover { background: var(--err-soft); border-color: var(--err); color: var(--err); }
+  .interp-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid rgba(255, 100, 51, 0.32);
+    background: var(--canopy-soft);
+    font-size: 11.5px;
+    color: var(--text);
+  }
+  .interp-bar[hidden] { display: none; }
+  .interp-bar .interp-text { min-width: 0; flex: 1; }
+  .interp-bar .interp-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .range-row { display: flex; align-items: center; gap: 8px; }
+  .range-row input[type="range"] { flex: 1; accent-color: var(--canopy); height: 20px; padding: 0; border: none; background: transparent; }
+  .range-val { font-size: 11.5px; font-weight: 600; color: var(--text-2); min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+  .lang-caps-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
   [data-theme="light"] .voice-pill.transcribing { color: #6D28D9; }
 
   /* ================= EXPANDED HOME DOCK ================= */
@@ -1080,7 +1122,8 @@
       <canvas id="wave" hidden></canvas>
       <span class="rec-chip" id="rec-badge" role="status" hidden><i></i><span id="rec-time">0:00</span></span>
       <span class="voice-pill" id="voice-pill" role="status" hidden></span>
-      <button class="icon-btn mic-btn" id="btn-mic" title="Hold for Push-to-Talk or click to toggle voice">
+      <button type="button" class="stop-speak-btn" id="btn-stop-speech" hidden title="Stop speaking immediately (Esc or click mic)">Stop Speaking</button>
+      <button class="icon-btn mic-btn" id="btn-mic" title="Hold for Push-to-Talk or click to toggle voice (interrupts speech)">
         <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.6" y="2" width="4.8" height="7.5" rx="2.4"/><path d="M3.5 7.8a4.5 4.5 0 0 0 9 0M8 12.3v2M5.8 14.3h4.4"/></svg>
       </button>
     </div>
@@ -1114,9 +1157,17 @@
         <button class="chip-toggle" id="chip-voice-autorun" title="Edit transcript before running, or run automatically">
           <span id="chip-voice-autorun-label">Voice: Edit first</span>
         </button>
-        <button class="chip-toggle" id="chip-speech-out" title="Speak replies aloud when supported">
+        <button class="chip-toggle" id="chip-speech-out" title="Speak replies aloud using native Windows TTS">
           <span id="chip-speech-out-label">Speech Out: Off</span>
         </button>
+      </div>
+    </div>
+    <div class="interp-bar" id="interp-bar" hidden>
+      <span class="interp-text" id="interp-text"></span>
+      <div class="interp-actions">
+        <button type="button" class="btn sm" id="btn-interp-english" hidden>Use English</button>
+        <button type="button" class="btn sm" id="btn-interp-edit">Edit</button>
+        <button type="button" class="btn sm" id="btn-interp-cancel">Cancel</button>
       </div>
     </div>
   </section>
@@ -1333,6 +1384,22 @@
                     <input type="text" id="cfg-whisper-url" placeholder="http://127.0.0.1:8178/v1" />
                   </div>
                 </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="cfg-stt-language">Spoken Language (<span class="mono">stt_language</span>)</label>
+                    <select id="cfg-stt-language">
+                      <option value="">Auto detect</option>
+                      <option value="en">English (en)</option>
+                      <option value="hi">Hindi — Devanagari (hi)</option>
+                      <option value="hi-Latn">Hinglish — Roman Hindi (hi-Latn)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label>Backend Language Support</label>
+                    <div class="lang-caps-row" id="stt-lang-caps"></div>
+                  </div>
+                </div>
+                <div class="hint" id="stt-lang-note"></div>
                 <div class="setting-row">
                   <div class="setting-label">
                     <strong>Auto-run Voice Transcript</strong>
@@ -1342,11 +1409,48 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-label">
-                    <strong>Speech Output</strong>
-                    <span class="hint">Read spoken replies aloud when audio or browser speech is available</span>
+                    <strong>Speech Output (Native Windows TTS)</strong>
+                    <span class="hint">Read spoken replies aloud via Windows SpeechSynthesizer (OneCore voices) — instant cancel on Esc, Stop, or mic barge-in</span>
                   </div>
                   <input type="checkbox" id="cfg-speech-out" style="accent-color:var(--canopy); width:15px; height:15px;" />
                 </div>
+                <div class="field">
+                  <label for="cfg-tts-voice">Installed Windows Voice</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <select id="cfg-tts-voice" style="flex:1;">
+                      <option value="">System default voice</option>
+                    </select>
+                    <button type="button" class="btn sm" id="btn-refresh-voices" title="Reload installed Windows voices">Refresh</button>
+                    <button type="button" class="btn sm primary" id="btn-test-voice">Test Voice</button>
+                    <button type="button" class="btn sm" id="btn-test-stop">Stop</button>
+                  </div>
+                  <div class="hint" id="tts-status-note">State: Idle</div>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="cfg-tts-rate">Speech Rate</label>
+                    <div class="range-row">
+                      <input type="range" id="cfg-tts-rate" min="50" max="200" step="5" value="100" />
+                      <span class="range-val" id="cfg-tts-rate-val">1.00×</span>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="cfg-tts-volume">Speech Volume</label>
+                    <div class="range-row">
+                      <input type="range" id="cfg-tts-volume" min="0" max="100" step="5" value="100" />
+                      <span class="range-val" id="cfg-tts-volume-val">100%</span>
+                    </div>
+                  </div>
+                </div>
+                <details style="margin-top:4px;">
+                  <summary style="cursor:pointer; font-size:11.5px; color:var(--text-2); font-weight:600;">Hinglish Instant Commands (edit/cancel &amp; safety gates preserved)</summary>
+                  <div class="kv-box" style="margin-top:6px; font-size:11px; line-height:1.6;">
+                    <div><span class="mono">Notepad kholo</span> &rarr; open notepad &nbsp;&middot;&nbsp; <span class="mono">Browser kholo</span> &rarr; open msedge</div>
+                    <div><span class="mono">Ruko</span> / <span class="mono">Band karo</span> &rarr; stop task &amp; speech &nbsp;&middot;&nbsp; <span class="mono">Neeche karo</span> / <span class="mono">Upar karo</span> &rarr; scroll</div>
+                    <div><span class="mono">Screen dikhao</span> / <span class="mono">Isko samjhao</span> &rarr; read-only Guide explanation</div>
+                    <div class="hint" style="margin-top:3px;">Voice commands never bypass Drive confirmations or Private App isolation.</div>
+                  </div>
+                </details>
                 <div class="hint">Hold the microphone button (&gt;280 ms) for Push-to-Talk, or click once for hands-free capture.</div>
               </div>
 
@@ -1654,6 +1758,9 @@
     playNextAt: 0,
     voicePhase: "idle",
     speakingTimer: null,
+    ttsVoices: [],
+    ttsState: "idle",
+    lastInterp: null,
     brainStatus: "connecting",
     discoveredByVendor: {},
     discoveredInFlight: {}
@@ -1719,6 +1826,10 @@
       p.classList.toggle("active", p.id === "stab-" + tab);
     });
     if (tab === "safety") post({ type: "load_notes_and_memory" });
+    if (tab === "voice") {
+      updateSttLangCaps();
+      if (!state.ttsVoices.length) post({ type: "list_voices" });
+    }
   }
 
   function setMode(m) {
@@ -1827,7 +1938,9 @@
     if (next === "listening" && !state.recordingAudio) next = "idle";
     state.voicePhase = next;
     const pill = $("voice-pill");
+    const stopSpeakBtn = $("btn-stop-speech");
     pill.className = "voice-pill";
+    if (stopSpeakBtn) stopSpeakBtn.hidden = next !== "speaking";
     if (next === "listening" && state.recordingAudio) {
       pill.hidden = true;
       renderBrain("recording", null);
@@ -1846,6 +1959,18 @@
       pill.classList.add("speaking");
       pill.textContent = "Speaking";
       renderBrain("speaking", null);
+    } else if (next === "stopped") {
+      pill.hidden = false;
+      pill.classList.add("stopped");
+      pill.textContent = "Stopped";
+      const fallback = state.running ? "running" : (state.brainStatus || "connected");
+      renderBrain(fallback, null);
+    } else if (next === "error") {
+      pill.hidden = false;
+      pill.classList.add("error");
+      pill.textContent = "TTS Error";
+      const fallback = state.running ? "running" : (state.brainStatus || "connected");
+      renderBrain(fallback, null);
     } else {
       pill.hidden = true;
       pill.textContent = "";
@@ -1856,6 +1981,89 @@
       $("status-text").textContent = customLabel;
       $("ws-status-text").textContent = customLabel;
     }
+  }
+
+  function getSttCaps(spec) {
+    const raw = String(spec || "").trim();
+    const vendor = raw.split(":")[0].toLowerCase();
+    if (vendor === "off") return { auto: false, en: false, hi: false, hinglish: false, note: "Speech-to-text is turned off." };
+    if (vendor === "deepseek") return { auto: true, en: true, hi: true, hinglish: false, note: "DeepSeek ASR auto-detects language and ignores stt_language. Devanagari is transliterated locally when Hinglish is selected." };
+    if (raw === "parakeet:v3") return { auto: true, en: true, hi: false, hinglish: false, note: "Parakeet v3 targets European languages with auto-detect and does NOT support Hindi." };
+    if (raw === "canary:180m-flash") return { auto: false, en: true, hi: false, hinglish: false, note: "Canary 180M Flash supports only English, German, Spanish, and French (no Hindi)." };
+    if (vendor === "gemini") return { auto: true, en: true, hi: true, hinglish: true, note: "Gemini transcribes English, Hindi, and mixed Hinglish via prompt hint." };
+    if (["openai", "groq", "openai-compatible", "whisper-local", "whisper"].includes(vendor)) {
+      return { auto: true, en: true, hi: true, hinglish: true, note: "Sends ISO 639-1 'hi' for Hindi/Hinglish. Hinglish mode transliterates Devanagari to Roman script locally (not translated)." };
+    }
+    return { auto: true, en: true, hi: false, hinglish: false, note: "Language support depends on the configured provider; Hindi/Hinglish is unverified." };
+  }
+
+  function updateSttLangCaps() {
+    const caps = getSttCaps($("cfg-stt").value);
+    const selLang = $("cfg-stt-language").value;
+    $("stt-lang-caps").innerHTML = [
+      `<span class="badge ${caps.auto ? "done" : "warn"}">Auto ${caps.auto ? "Yes" : "No"}</span>`,
+      `<span class="badge ${caps.en ? "done" : "warn"}">EN ${caps.en ? "Yes" : "No"}</span>`,
+      `<span class="badge ${caps.hi ? "done" : "failed"}">HI ${caps.hi ? "Yes" : "No"}</span>`,
+      `<span class="badge ${caps.hinglish ? "done" : "warn"}">Hinglish ${caps.hinglish ? "Translit" : "No"}</span>`,
+    ].join("");
+    let warn = "";
+    if ((selLang === "hi" || selLang === "hi-Latn") && !caps.hi) {
+      warn = " Warning: selected STT backend does not support Hindi — switch to OpenAI, Gemini, or Whisper.";
+    }
+    $("stt-lang-note").textContent = caps.note + warn;
+    $("stt-lang-note").style.color = warn ? "var(--warn)" : "";
+  }
+
+  function renderVoices(voices, error) {
+    state.ttsVoices = Array.isArray(voices) ? voices : [];
+    const sel = $("cfg-tts-voice");
+    const saved = (state.config?.tts_voice || sel.value || "").trim();
+    sel.innerHTML = '<option value="">System default voice</option>';
+    for (const v of state.ttsVoices) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent = `${v.name} (${v.language}${v.gender ? ", " + v.gender : ""})${v.is_default ? " ★" : ""}`;
+      sel.appendChild(opt);
+    }
+    if (saved) sel.value = saved;
+    const hasHi = state.ttsVoices.some((v) => String(v.language || "").toLowerCase().startsWith("hi"));
+    const noteEl = $("tts-status-note");
+    if (error) {
+      noteEl.textContent = "TTS Error: " + error;
+      noteEl.style.color = "var(--err)";
+    } else if (!state.ttsVoices.length) {
+      noteEl.textContent = "No Windows speech voices found.";
+      noteEl.style.color = "var(--warn)";
+    } else {
+      const langNote = hasHi
+        ? "Hindi voice available."
+        : "No Hindi (hi-IN) voice installed on this PC — Hindi/Hinglish replies will fall back to your default voice.";
+      noteEl.textContent = `${state.ttsVoices.length} installed voice(s). ${langNote}`;
+      noteEl.style.color = "";
+    }
+  }
+
+  function showInterpBar(interp, transliterated, note) {
+    state.lastInterp = interp || null;
+    const bar = $("interp-bar");
+    if (!interp && !transliterated) {
+      bar.hidden = true;
+      return;
+    }
+    const parts = [];
+    if (transliterated) parts.push(note || "Transliterated to Roman Hinglish (not translated).");
+    if (interp) {
+      const kindLabel = interp.kind === "guide" ? "Guide (read-only)" : interp.kind === "stop" ? "Stop" : "Instant";
+      parts.push(`Interpreted as: "${interp.english}" (${kindLabel})`);
+    }
+    $("interp-text").textContent = parts.join(" · ");
+    $("btn-interp-english").hidden = !(interp && interp.english && interp.kind !== "stop");
+    bar.hidden = false;
+  }
+
+  function hideInterpBar() {
+    state.lastInterp = null;
+    $("interp-bar").hidden = true;
   }
 
   function friendlyError(raw) {
@@ -2121,6 +2329,7 @@
     $("cfg-provider").value = cfg.provider || "";
     $("cfg-decider").value = cfg.decider || "";
     $("cfg-stt").value = cfg.stt || "";
+    $("cfg-stt-language").value = cfg.stt_language || "";
     $("cfg-compat-url").value = cfg.openai_compatible_base_url || "";
     $("cfg-ollama-url").value = cfg.ollama_base_url || "";
     $("cfg-lmstudio-url").value = cfg.lmstudio_base_url || "";
@@ -2130,6 +2339,14 @@
     $("cfg-voice-hotkey").value = cfg.voice_hotkey || "Ctrl+Alt+V";
     $("cfg-voice-autorun").checked = !!cfg.voice_auto_run;
     $("cfg-speech-out").checked = !!cfg.speech_output;
+    if ($("cfg-tts-voice") && cfg.tts_voice !== undefined) $("cfg-tts-voice").value = cfg.tts_voice || "";
+    const ratePct = Math.max(50, Math.min(200, Number(cfg.tts_rate_pct || 100)));
+    $("cfg-tts-rate").value = String(ratePct);
+    $("cfg-tts-rate-val").textContent = (ratePct / 100).toFixed(2) + "×";
+    const vol = Math.max(0, Math.min(100, cfg.tts_volume === undefined ? 100 : Number(cfg.tts_volume)));
+    $("cfg-tts-volume").value = String(vol);
+    $("cfg-tts-volume-val").textContent = vol + "%";
+    updateSttLangCaps();
     $("cfg-theme").value = cfg.theme || "system";
     $("cfg-always-on-top").checked = cfg.always_on_top !== false;
     $("cfg-remember-size").checked = cfg.remember_window_size !== false;
@@ -2301,6 +2518,7 @@
       provider: $("cfg-provider").value,
       decider: $("cfg-decider").value,
       stt: $("cfg-stt").value,
+      stt_language: $("cfg-stt-language").value,
       drive_allowed: $("cfg-drive-allowed").checked,
       openai_compatible_base_url: $("cfg-compat-url").value,
       ollama_base_url: $("cfg-ollama-url").value,
@@ -2310,6 +2528,9 @@
       voice_hotkey: $("cfg-voice-hotkey").value,
       voice_auto_run: $("cfg-voice-autorun").checked,
       speech_output: $("cfg-speech-out").checked,
+      tts_voice: $("cfg-tts-voice").value,
+      tts_rate_pct: Number($("cfg-tts-rate").value || 100),
+      tts_volume: Number($("cfg-tts-volume").value || 100),
       theme: $("cfg-theme").value,
       always_on_top: $("cfg-always-on-top").checked,
       remember_window_size: $("cfg-remember-size").checked,
@@ -2396,6 +2617,8 @@
 
   async function startRecording() {
     if (state.recordingAudio) return;
+    // Barge-in: immediately stop native TTS before opening the mic.
+    post({ type: "stop_speech" });
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showToast("Microphone API unavailable in this WebView; type your task directly.");
       return;
@@ -2630,8 +2853,43 @@
     saveAllSettings();
   };
   $("chip-speech-out").onclick = () => {
-    $("cfg-speech-out").checked = !$("cfg-speech-out").checked;
+    const next = !$("cfg-speech-out").checked;
+    $("cfg-speech-out").checked = next;
+    if (!next) post({ type: "stop_speech" });
     saveAllSettings();
+  };
+  $("btn-stop-speech").onclick = () => post({ type: "stop_speech" });
+  $("cfg-stt").addEventListener("input", updateSttLangCaps);
+  $("cfg-stt-language").onchange = updateSttLangCaps;
+  $("cfg-tts-rate").oninput = () => {
+    $("cfg-tts-rate-val").textContent = (Number($("cfg-tts-rate").value || 100) / 100).toFixed(2) + "×";
+  };
+  $("cfg-tts-volume").oninput = () => {
+    $("cfg-tts-volume-val").textContent = Number($("cfg-tts-volume").value || 0) + "%";
+  };
+  $("btn-refresh-voices").onclick = () => post({ type: "list_voices" });
+  $("btn-test-voice").onclick = () => {
+    post({
+      type: "test_voice",
+      voice_id: $("cfg-tts-voice").value,
+      rate_pct: Number($("cfg-tts-rate").value || 100),
+      volume: Number($("cfg-tts-volume").value || 100),
+      language: $("cfg-stt-language").value
+    });
+  };
+  $("btn-test-stop").onclick = () => post({ type: "stop_speech" });
+  $("btn-interp-english").onclick = () => {
+    if (state.lastInterp?.english) {
+      $("task-input").value = state.lastInterp.english;
+      if (state.lastInterp.kind === "guide") setMode("guide");
+      $("task-input").focus();
+    }
+    hideInterpBar();
+  };
+  $("btn-interp-edit").onclick = () => { $("task-input").focus(); };
+  $("btn-interp-cancel").onclick = () => {
+    $("task-input").value = "";
+    hideInterpBar();
   };
 
   $("task-input").onkeydown = (e) => {
@@ -2917,7 +3175,13 @@
       if (e.key === "Escape") { e.preventDefault(); closeDestructive(); }
       return;
     }
-    if (!$("modal-confirm").classList.contains("open")) return;
+    if (!$("modal-confirm").classList.contains("open")) {
+      if (e.key === "Escape" && state.ttsState === "speaking") {
+        e.preventDefault();
+        post({ type: "stop_speech" });
+      }
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -2941,7 +3205,35 @@
         renderBrain(msg.brain_status, msg.brain_note);
         renderHotkeys(msg.hotkeys);
         post({ type: "load_notes_and_memory" });
+        post({ type: "list_voices" });
         break;
+      case "voices_list":
+        renderVoices(msg.voices, msg.error);
+        break;
+      case "speech_state_changed": {
+        const st = msg.state || "idle";
+        state.ttsState = st;
+        if (st === "speaking") {
+          setVoiceState("speaking");
+          $("tts-status-note").textContent = "State: Speaking...";
+        } else if (st === "stopped") {
+          if (!state.recordingAudio) setVoiceState("stopped");
+          $("tts-status-note").textContent = "State: Stopped";
+        } else if (st === "error") {
+          if (!state.recordingAudio) setVoiceState("error");
+          $("tts-status-note").textContent = "TTS Error: " + (msg.error || "Unknown error");
+          $("tts-status-note").style.color = "var(--err)";
+        } else {
+          if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle");
+          $("tts-status-note").textContent = msg.voice ? `State: Idle (last voice: ${msg.voice})` : "State: Idle";
+          $("tts-status-note").style.color = "";
+        }
+        if (msg.warning) {
+          $("tts-status-note").textContent += " · " + msg.warning;
+          $("tts-status-note").style.color = "var(--warn)";
+        }
+        break;
+      }
       case "notes_and_memory_updated":
         renderNotesAndMemory(msg);
         break;
@@ -3003,13 +3295,18 @@
         if (msg.error) { showToast(msg.error); break; }
         if (msg.is_stop) {
           if (state.recordingAudio) stopRecording(false);
-          setVoiceState("idle");
+          hideInterpBar();
+          setVoiceState("stopped");
           showToast("Stopped by voice command.");
           break;
         }
         if (msg.text) {
           $("task-input").value = msg.text;
-          if (msg.is_final) $("task-input").focus();
+          if (msg.is_final) {
+            if (msg.interpreted?.kind === "guide") setMode("guide");
+            showInterpBar(msg.interpreted, !!msg.transliterated, msg.note);
+            $("task-input").focus();
+          }
         }
         break;
       case "voice_out_audio":
@@ -3046,16 +3343,8 @@
         break;
       case "say":
         renderResultBubble(state.running ? "" : "done", msg.text);
-        if ($("cfg-speech-out").checked && "speechSynthesis" in window && msg.text) {
-          try {
-            window.speechSynthesis.cancel();
-            const utt = new SpeechSynthesisUtterance(msg.text);
-            utt.onstart = () => setVoiceState("speaking");
-            utt.onend = () => { if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle"); };
-            utt.onerror = () => { if (!state.recordingAudio) setVoiceState(state.running ? "processing" : "idle"); };
-            window.speechSynthesis.speak(utt);
-          } catch {}
-        }
+        // Native Windows TTS is driven directly by the Rust worker (WinRT SpeechSynthesizer)
+        // when Speech Out is enabled; no fragile WebView speechSynthesis call here.
         break;
       case "steps_updated":
         renderSteps(msg.steps);

@@ -35,6 +35,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_tts_rate_pct() -> u32 {
+    100
+}
+
+fn default_tts_volume() -> u32 {
+    100
+}
+
 fn default_window_width() -> i32 {
     DEFAULT_WINDOW_WIDTH
 }
@@ -48,6 +56,8 @@ pub struct AppConfig {
     pub provider: String,
     pub decider: String,
     pub stt: String,
+    #[serde(default)]
+    pub stt_language: String,
     pub drive_allowed: bool,
     #[serde(default)]
     pub openai_compatible_base_url: String,
@@ -65,6 +75,12 @@ pub struct AppConfig {
     pub voice_auto_run: bool,
     #[serde(default)]
     pub speech_output: bool,
+    #[serde(default)]
+    pub tts_voice: String,
+    #[serde(default = "default_tts_rate_pct")]
+    pub tts_rate_pct: u32,
+    #[serde(default = "default_tts_volume")]
+    pub tts_volume: u32,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_true")]
@@ -89,6 +105,7 @@ impl Default for AppConfig {
             provider: "openrouter:anthropic/claude-haiku-5.5".into(),
             decider: "openai:gpt-6-luna".into(),
             stt: "openai:gpt-4o-mini-transcribe".into(),
+            stt_language: String::new(),
             drive_allowed: false,
             openai_compatible_base_url: String::new(),
             ollama_base_url: String::new(),
@@ -98,6 +115,9 @@ impl Default for AppConfig {
             voice_hotkey: default_voice_hotkey(),
             voice_auto_run: false,
             speech_output: false,
+            tts_voice: String::new(),
+            tts_rate_pct: default_tts_rate_pct(),
+            tts_volume: default_tts_volume(),
             theme: default_theme(),
             always_on_top: true,
             remember_window_size: true,
@@ -116,6 +136,30 @@ pub fn normalize_theme(raw: &str) -> String {
         "light" => "light".into(),
         _ => "system".into(),
     }
+}
+
+pub fn normalize_stt_language(raw: &str) -> String {
+    let cleaned = raw.trim().replace('_', "-");
+    let low = cleaned.to_ascii_lowercase();
+    match low.as_str() {
+        "" | "auto" | "detect" => String::new(),
+        "hi-latn" | "hinglish" => "hi-Latn".into(),
+        "en" | "en-us" | "en-gb" | "en-in" => "en".into(),
+        "hi" | "hi-in" => "hi".into(),
+        other => other
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(16)
+            .collect(),
+    }
+}
+
+pub fn clamp_tts_rate_pct(raw: u32) -> u32 {
+    raw.clamp(50, 200)
+}
+
+pub fn clamp_tts_volume(raw: u32) -> u32 {
+    raw.min(100)
 }
 
 pub fn clamp_window_dims(w: i32, h: i32) -> (i32, i32) {
@@ -353,6 +397,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.stt = s;
                     }
                 }
+                "stt_language" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.stt_language = normalize_stt_language(&s);
+                    }
+                }
                 "drive_allowed" => {
                     if let Ok(b) = val.parse::<bool>() {
                         cfg.drive_allowed = b;
@@ -411,6 +460,21 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.speech_output = b;
                     }
                 }
+                "tts_voice" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.tts_voice = s;
+                    }
+                }
+                "tts_rate_pct" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.tts_rate_pct = clamp_tts_rate_pct(n);
+                    }
+                }
+                "tts_volume" => {
+                    if let Ok(n) = val.parse::<u32>() {
+                        cfg.tts_volume = clamp_tts_volume(n);
+                    }
+                }
                 "theme" => {
                     if let Some(s) = parse_toml_string(val) {
                         cfg.theme = normalize_theme(&s);
@@ -461,6 +525,9 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let norm_lmstudio = validate_base_url(&cfg.lmstudio_base_url)?;
     let norm_whisper = validate_base_url(&cfg.whisper_local_base_url)?;
     let norm_theme = normalize_theme(&cfg.theme);
+    let norm_lang = normalize_stt_language(&cfg.stt_language);
+    let norm_rate_pct = clamp_tts_rate_pct(cfg.tts_rate_pct);
+    let norm_volume = clamp_tts_volume(cfg.tts_volume);
     let (norm_w, norm_h) = clamp_window_dims(cfg.window_width, cfg.window_height);
     if let Some(parent) = path.parent() {
         consent::create_private_dir(parent).map_err(|e| format!("cannot create config folder: {e}"))?;
@@ -469,13 +536,16 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut header_lines: Vec<String> = Vec::new();
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
-    let managed_root = ["provider", "decider", "stt", "drive_allowed", "app_notes"];
+    let managed_root = ["provider", "decider", "stt", "stt_language", "drive_allowed", "app_notes"];
     let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
     let managed_ui = [
         "hotkey",
         "voice_hotkey",
         "voice_auto_run",
         "speech_output",
+        "tts_voice",
+        "tts_rate_pct",
+        "tts_volume",
         "theme",
         "always_on_top",
         "remember_window_size",
@@ -527,6 +597,9 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("voice_hotkey = {}", format_toml_string(&cfg.voice_hotkey)));
         dst.push(format!("voice_auto_run = {}", cfg.voice_auto_run));
         dst.push(format!("speech_output = {}", cfg.speech_output));
+        dst.push(format!("tts_voice = {}", format_toml_string(&cfg.tts_voice)));
+        dst.push(format!("tts_rate_pct = {norm_rate_pct}"));
+        dst.push(format!("tts_volume = {norm_volume}"));
         dst.push(format!("theme = {}", format_toml_string(&norm_theme)));
         dst.push(format!("always_on_top = {}", cfg.always_on_top));
         dst.push(format!("remember_window_size = {}", cfg.remember_window_size));
@@ -599,6 +672,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     out.push(format!("provider = {}", format_toml_string(&cfg.provider)));
     out.push(format!("decider = {}", format_toml_string(&cfg.decider)));
     out.push(format!("stt = {}", format_toml_string(&cfg.stt)));
+    out.push(format!("stt_language = {}", format_toml_string(&norm_lang)));
     out.push(format!("drive_allowed = {}", cfg.drive_allowed));
     out.push(format!("app_notes = {}", cfg.app_notes));
     for l in header_lines {
@@ -727,6 +801,10 @@ mod tests {
         cfg.hotkey = "Ctrl+Shift+Space".into();
         cfg.voice_hotkey = "Ctrl+Shift+V".into();
         cfg.voice_auto_run = true;
+        cfg.stt_language = "hinglish".into();
+        cfg.tts_voice = "Microsoft Heera".into();
+        cfg.tts_rate_pct = 250; // clamps to 200
+        cfg.tts_volume = 120; // clamps to 100
         save_config_to(&path, &cfg).unwrap();
 
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -735,6 +813,10 @@ mod tests {
             saved.contains("openai-compatible = \"http://localhost:20128/v1\""),
             "{saved}"
         );
+        assert!(saved.contains("stt_language = \"hi-Latn\""), "{saved}");
+        assert!(saved.contains("tts_voice = \"Microsoft Heera\""), "{saved}");
+        assert!(saved.contains("tts_rate_pct = 200"), "{saved}");
+        assert!(saved.contains("tts_volume = 100"), "{saved}");
         assert!(saved.contains("[windows_ui]"), "{saved}");
         let reloaded = load_config_from(&path);
         assert_eq!(reloaded.openai_compatible_base_url, "http://localhost:20128/v1");
@@ -742,6 +824,10 @@ mod tests {
         assert_eq!(reloaded.hotkey, "Ctrl+Shift+Space");
         assert_eq!(reloaded.voice_hotkey, "Ctrl+Shift+V");
         assert!(reloaded.voice_auto_run);
+        assert_eq!(reloaded.stt_language, "hi-Latn");
+        assert_eq!(reloaded.tts_voice, "Microsoft Heera");
+        assert_eq!(reloaded.tts_rate_pct, 200);
+        assert_eq!(reloaded.tts_volume, 100);
 
         // Clearing removes only openai-compatible while preserving other [base_urls].
         cfg.openai_compatible_base_url = String::new();

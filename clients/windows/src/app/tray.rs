@@ -517,6 +517,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_HOTKEY if wparam.0 as i32 == HOTKEY_VOICE_ID => {
+            STATE.with(|slot| {
+                if let Some(st) = slot.borrow().as_ref() {
+                    st.worker.shared.stop_speech();
+                }
+            });
             show_window(hwnd);
             post_to_ui(serde_json::json!({ "type": "trigger_voice" }));
             LRESULT(0)
@@ -539,6 +544,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             match id {
                 IDM_OPEN => show_window(hwnd),
                 IDM_VOICE => {
+                    STATE.with(|slot| {
+                        if let Some(st) = slot.borrow().as_ref() {
+                            st.worker.shared.stop_speech();
+                        }
+                    });
                     show_window(hwnd);
                     post_to_ui(serde_json::json!({ "type": "trigger_voice" }));
                 }

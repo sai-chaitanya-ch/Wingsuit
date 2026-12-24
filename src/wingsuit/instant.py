@@ -178,6 +178,108 @@ class Intent:
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
 
 
+@dataclass(frozen=True)
+class HinglishInterpretation:
+    phrase: str
+    english: str
+    kind: str  # "instant" | "stop" | "guide"
+
+
+_HINGLISH_PHRASES: dict[str, tuple[str, str]] = {
+    "notepad kholo": ("open notepad", "instant"),
+    "notepad open karo": ("open notepad", "instant"),
+    "ruko": ("stop", "stop"),
+    "ruk jao": ("stop", "stop"),
+    "band karo": ("stop", "stop"),
+    "band kar do": ("stop", "stop"),
+    "bas karo": ("stop", "stop"),
+    "screen dikhao": ("Describe what is currently on my screen.", "guide"),
+    "screen dekho": ("Describe what is currently on my screen.", "guide"),
+    "mera screen dikhao": ("Describe what is currently on my screen.", "guide"),
+    "isko samjhao": ("Explain what I am looking at on screen.", "guide"),
+    "ise samjhao": ("Explain what I am looking at on screen.", "guide"),
+    "ye kya hai": ("Explain what I am looking at on screen.", "guide"),
+    "yeh kya hai": ("Explain what I am looking at on screen.", "guide"),
+    "neeche karo": ("scroll down", "instant"),
+    "niche karo": ("scroll down", "instant"),
+    "neeche scroll karo": ("scroll down", "instant"),
+    "upar karo": ("scroll up", "instant"),
+    "upar scroll karo": ("scroll up", "instant"),
+    "agla tab": ("next tab", "instant"),
+    "next tab kholo": ("next tab", "instant"),
+    "pichla tab": ("previous tab", "instant"),
+    "pichhla tab": ("previous tab", "instant"),
+    "wapas jao": ("go back", "instant"),
+    "peeche jao": ("go back", "instant"),
+    "piche jao": ("go back", "instant"),
+    "reload karo": ("reload", "instant"),
+    "refresh karo": ("reload", "instant"),
+    "naya tab": ("new tab", "instant"),
+    "naya tab kholo": ("new tab", "instant"),
+    "zoom badhao": ("zoom in", "instant"),
+    "bada karo": ("zoom in", "instant"),
+    "zoom kam karo": ("zoom out", "instant"),
+    "chhota karo": ("zoom out", "instant"),
+    "click karo": ("click", "instant"),
+    "double click karo": ("double click", "instant"),
+    "right click karo": ("right click", "instant"),
+    "undo karo": ("undo", "instant"),
+}
+
+_HINGLISH_OPEN_RE = re.compile(r"^(.+?)\s+(?:kholo|khol\s+do|open\s+karo|open\s+kar\s+do)$", re.I)
+_HINGLISH_TASKY = re.compile(r"\b(aur|phir|fir|mein|par|ya|ke|ka|ki|liye)\b", re.I)
+
+
+def _default_browser_name(platform: str | None) -> str:
+    plat = resolve_platform(platform)
+    if plat == "macos":
+        return "safari"
+    if plat == "linux":
+        return "firefox"
+    return "msedge"
+
+
+def interpret_hinglish(text: str, *, platform: str | None = None) -> HinglishInterpretation | None:
+    """Interpret a common Hinglish command and return its English equivalent and kind.
+
+    Never bypasses safety gates: `instant` commands still go through `match()` +
+    safety review + mode rules; `guide` requests stay read-only; `stop` cancels.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = _POLITE.sub("", " ".join(text.split()))
+    cleaned = re.sub(r"\s(?:please|plz|bhai|yaar|zara)[.!]*$", "", cleaned, flags=re.I)
+    cleaned = cleaned.replace("’", "'").rstrip(" .!").strip()
+    if not cleaned:
+        return None
+    low = cleaned.lower()
+    if low in {"browser kholo", "browser khol do", "browser open karo", "browser open kar do"}:
+        return HinglishInterpretation(
+            phrase=cleaned,
+            english=f"open {_default_browser_name(platform)}",
+            kind="instant",
+        )
+    if low in _HINGLISH_PHRASES:
+        eng, kind = _HINGLISH_PHRASES[low]
+        return HinglishInterpretation(phrase=cleaned, english=eng, kind=kind)
+    if not low.endswith(("kholo", "khol do", "open karo", "open kar do")):
+        return None
+    m = _HINGLISH_OPEN_RE.match(" ".join(cleaned.split()))
+    if m:
+        app_name = m.group(1).strip()
+        if (
+            app_name
+            and len(app_name) <= MAX_OPEN_CHARS
+            and len(app_name.split()) <= 4
+            and _OPEN_NAME.match(app_name)
+            and not _TASKY.search(app_name)
+            and not _HINGLISH_TASKY.search(app_name)
+            and app_name.lower() not in {"tab", "window", "it", "this", "that", "naya tab", "next tab", "browser"}
+        ):
+            return HinglishInterpretation(phrase=cleaned, english=f"open {app_name}", kind="instant")
+    return None
+
+
 def _quoted(s: str) -> str | None:
     s = s.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'“":
@@ -211,6 +313,9 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    hinglish = interpret_hinglish(request, platform=platform)
+    if hinglish is not None and hinglish.kind == "instant":
+        request = hinglish.english
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)

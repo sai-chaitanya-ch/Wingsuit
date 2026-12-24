@@ -60,23 +60,236 @@ LANGUAGES = {
 _CODE = re.compile(r"^[a-z]{2,3}$")
 
 
+def is_hinglish(code: str | None) -> bool:
+    """True when the user selected Roman-script Hinglish (`hi-Latn` / `hinglish`)."""
+    raw = (code or "").strip().lower().replace("_", "-")
+    return raw in {"hi-latn", "hinglish"}
+
+
+def normalize_stt_language_setting(code: str | None) -> str:
+    """Normalize a user-facing language setting while preserving `hi-Latn`.
+
+    `""` / `"auto"` -> `""`; `"hi-Latn"` / `"hinglish"` -> `"hi-Latn"`;
+    any other value delegates to `normalize_language`.
+    """
+    raw = (code or "").strip().lower().replace("_", "-")
+    if raw in {"", "auto", "detect"}:
+        return ""
+    if raw in {"hi-latn", "hinglish"}:
+        return "hi-Latn"
+    return normalize_language(raw)
+
+
 def normalize_language(code: str | None) -> str:
     """ "es", "ES", "pt-BR", "pt_BR" -> "es", "es", "pt", "pt". "" or "auto" -> "".
 
     Whisper takes the bare ISO 639-1 code; the region only matters to the
-    planner, which reads the same language either way."""
+    planner, which reads the same language either way. Hinglish (`hi-Latn` /
+    `hinglish`) maps to `"hi"` for STT backends that only accept ISO 639-1."""
     raw = (code or "").strip().lower().replace("_", "-")
     if raw in {"", "auto", "detect"}:
         return ""
+    if raw == "hinglish":
+        return "hi"
     base = raw.split("-", 1)[0]
     if not _CODE.match(base):
-        raise ValueError(f"unknown language {code!r}: use an ISO 639-1 code such as es, fr or pt-BR, or auto")
+        raise ValueError(f"unknown language {code!r}: use an ISO 639-1 code such as es, fr, pt-BR, hi-Latn, or auto")
     return base
 
 
 def language_name(code: str | None) -> str:
+    if is_hinglish(code):
+        return "Hinglish (Hindi in Latin script)"
     base = normalize_language(code)
     return LANGUAGES.get(base, base)
+
+
+# Lightweight deterministic Devanagari -> Roman (Hinglish) transliterator.
+# Used only when the user explicitly selects `hi-Latn` (Hinglish) so transcripts
+# remain editable in Roman script; it NEVER translates meaning.
+_DEV_VOWELS = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o",
+}
+_DEV_MATRAS = {
+    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o",
+}
+_DEV_CONSONANTS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "ळ": "l", "व": "v",
+    "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f",
+}
+_DEV_SIGNS = {"ं": "n", "ँ": "n", "ः": "h", "।": ".", "॥": "."}
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_DEV_WORDS = {
+    "नोटपैड": "notepad", "ब्राउज़र": "browser", "ब्राउजर": "browser",
+    "खोलो": "kholo", "बंद": "band", "करो": "karo", "रुको": "ruko",
+    "स्क्रीन": "screen", "दिखाओ": "dikhao", "इसको": "isko", "इसे": "ise",
+    "समझाओ": "samjhao", "नीचे": "neeche", "ऊपर": "upar", "अगला": "agla",
+    "पिछला": "pichla", "टैब": "tab", "नया": "naya", "वापस": "wapas",
+    "जाओ": "jao", "क्लिक": "click", "ज़ूम": "zoom", "जूम": "zoom",
+}
+_DEV_RE = re.compile(r"[\u0900-\u097F]")
+
+
+def has_devanagari(text: str) -> bool:
+    return bool(_DEV_RE.search(text or ""))
+
+
+def transliterate_devanagari(text: str) -> str:
+    """Transliterate Devanagari script to readable Roman Hinglish (NOT translation)."""
+    if not text or not has_devanagari(text):
+        return text
+    out_words: list[str] = []
+    for token in text.split():
+        punct_tail = ""
+        core = token
+        while core and core[-1] in ".,!?;:।॥":
+            punct_tail = ("." if core[-1] in "।॥" else core[-1]) + punct_tail
+            core = core[:-1]
+        if core in _DEV_WORDS:
+            out_words.append(_DEV_WORDS[core] + punct_tail)
+            continue
+        buf: list[str] = []
+        i = 0
+        n = len(core)
+        while i < n:
+            ch = core[i]
+            nxt = core[i + 1] if i + 1 < n else ""
+            if ch in _DEV_CONSONANTS and nxt == "़" and (ch + nxt) in _DEV_CONSONANTS:
+                cons = _DEV_CONSONANTS[ch + nxt]
+                i += 2
+                nxt2 = core[i] if i < n else ""
+                if nxt2 == "्":
+                    buf.append(cons)
+                    i += 1
+                elif nxt2 in _DEV_MATRAS:
+                    buf.append(cons + _DEV_MATRAS[nxt2])
+                    i += 1
+                elif i == n:
+                    buf.append(cons)
+                else:
+                    buf.append(cons + "a")
+                continue
+            if ch in _DEV_CONSONANTS:
+                cons = _DEV_CONSONANTS[ch]
+                i += 1
+                if nxt == "्":
+                    buf.append(cons)
+                    i += 1
+                elif nxt in _DEV_MATRAS:
+                    buf.append(cons + _DEV_MATRAS[nxt])
+                    i += 1
+                elif i == n:
+                    buf.append(cons)
+                else:
+                    buf.append(cons + "a")
+            elif ch in _DEV_VOWELS:
+                buf.append(_DEV_VOWELS[ch])
+                i += 1
+            elif ch in _DEV_MATRAS:
+                buf.append(_DEV_MATRAS[ch])
+                i += 1
+            elif ch in _DEV_SIGNS:
+                buf.append(_DEV_SIGNS[ch])
+                i += 1
+            elif ch == "्" or ch == "़":
+                i += 1
+            else:
+                buf.append(ch.translate(_DEV_DIGITS))
+                i += 1
+        out_words.append("".join(buf) + punct_tail)
+    return " ".join(out_words)
+
+
+def stt_capabilities(spec: str) -> dict:
+    """Accurate language support metadata for an STT spec."""
+    vendor, model = split_spec((spec or "").strip())
+    if vendor == "off":
+        return {
+            "spec": spec,
+            "supports_auto": False,
+            "supports_en": False,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "Speech-to-text is turned off.",
+        }
+    if vendor == "deepseek":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "DeepSeek ASR auto-detects language and ignores stt_language. Devanagari output is transliterated locally when Hinglish is selected.",
+        }
+    if spec == "parakeet:v3":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "Parakeet v3 targets European languages with auto-detect and does not support Hindi.",
+        }
+    if spec == "canary:180m-flash":
+        return {
+            "spec": spec,
+            "supports_auto": False,
+            "supports_en": True,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": True,
+            "note": "Canary 180M Flash supports only English, German, Spanish, and French (no Hindi).",
+        }
+    if vendor == "gemini":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Gemini transcribes English, Hindi, and mixed Hinglish speech via prompt hint.",
+        }
+    if vendor in {"openai", "groq", "openai-compatible", LOCAL_VENDOR, "whisper"}:
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Sends ISO 639-1 'hi' for Hindi/Hinglish. When Hinglish is selected, Devanagari output is transliterated to Roman script locally (not translated).",
+        }
+    if vendor == "fake":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Test STT backend (simulated audio only).",
+        }
+    return {
+        "spec": spec,
+        "supports_auto": True,
+        "supports_en": True,
+        "supports_hi": False,
+        "supports_hinglish": False,
+        "explicit_language": False,
+        "note": "Language support depends on the configured provider; Hindi/Hinglish is unverified.",
+    }
 
 
 VENDOR_LABELS = {"openai": "OpenAI", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
@@ -437,7 +650,11 @@ def make_stt(spec: str, config: Config) -> STT:
 
 
 async def transcribe_pcm_bytes(
-    pcm: bytes, rate: int = 24000, spec: str | None = None, config: Config | None = None
+    pcm: bytes,
+    rate: int = 24000,
+    spec: str | None = None,
+    config: Config | None = None,
+    language: str | None = None,
 ) -> dict:
     """Transcribe mono PCM16 bytes through the configured STT backend cleanly."""
     from ..config import load_config
@@ -446,21 +663,58 @@ async def transcribe_pcm_bytes(
 
     cfg = config or load_config()
     active_spec = spec or cfg.stt
+    active_lang = normalize_stt_language_setting(cfg.stt_language if language is None else language)
+    if language is not None:
+        cfg.stt_language = active_lang
+    caps = stt_capabilities(active_spec)
     try:
         stt = make_stt(active_spec, cfg)
         if isinstance(stt, OffSTT):
             await stt.transcribe(pcm, rate)
         if not heard_speech(pcm, rate) and split_spec(active_spec)[0] != "fake":
-            return {"ok": True, "text": "", "silent": True, "stop": False, "local": voice_stays_local(cfg)}
+            return {
+                "ok": True,
+                "text": "",
+                "silent": True,
+                "stop": False,
+                "local": voice_stays_local(cfg),
+                "language": active_lang,
+                "transliterated": False,
+                "capabilities": caps,
+            }
         raw = await stt.transcribe(pcm, rate)
-        text = clean_transcript(raw)
-        return {
+        original = clean_transcript(raw)
+        text = original
+        transliterated = False
+        note = ""
+        if is_hinglish(active_lang) and has_devanagari(original):
+            text = transliterate_devanagari(original)
+            transliterated = text != original
+            if transliterated:
+                note = "Transliterated to Roman Hinglish (not translated)."
+        from ..instant import interpret_hinglish
+
+        interp = interpret_hinglish(text) if text else None
+        out = {
             "ok": True,
             "text": text,
             "silent": not bool(text),
-            "stop": is_stop(text) if text else False,
+            "stop": (is_stop(text) or is_stop(original)) if original else False,
             "local": voice_stays_local(cfg),
+            "language": active_lang,
+            "transliterated": transliterated,
+            "capabilities": caps,
         }
+        if interp is not None:
+            out["interpreted"] = {
+                "phrase": interp.phrase,
+                "english": interp.english,
+                "kind": interp.kind,
+            }
+        if transliterated:
+            out["original_text"] = original
+            out["note"] = note
+        return out
     except MissingSTTKey as exc:
         return {
             "ok": False,
@@ -490,11 +744,16 @@ def cli_main() -> int:
     p = argparse.ArgumentParser(description="Transcribe mono PCM16 from stdin via Wingsuit STT")
     p.add_argument("--rate", type=int, default=24000)
     p.add_argument("--stt", default=None)
+    p.add_argument("--stt-language", default=None)
+    p.add_argument("--capabilities", action="store_true", help="Print JSON language capabilities for --stt and exit")
     args = p.parse_args()
+    if args.capabilities:
+        sys.stdout.write(json.dumps(stt_capabilities(args.stt or "")))
+        return 0
     pcm = sys.stdin.buffer.read(24000 * 2 * 120 + 1)
     if len(pcm) > 24000 * 2 * 120:
         out = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}
     else:
-        out = asyncio.run(transcribe_pcm_bytes(pcm, rate=args.rate, spec=args.stt))
+        out = asyncio.run(transcribe_pcm_bytes(pcm, rate=args.rate, spec=args.stt, language=args.stt_language))
     sys.stdout.write(json.dumps(out))
     return 0
