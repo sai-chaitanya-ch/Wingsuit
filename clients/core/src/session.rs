@@ -36,6 +36,8 @@ pub struct ClientConfig {
     pub confirm_open: bool,
     /// Optional explicit owner token proof expected from a launcher-owned brain.
     pub owner_token: Option<String>,
+    /// Advertise the `draw` capability when the native overlay is active.
+    pub draw: bool,
 }
 
 impl ClientConfig {
@@ -49,6 +51,7 @@ impl ClientConfig {
             confirm_open: false,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
+            draw: false,
         }
     }
 }
@@ -95,6 +98,24 @@ pub type ConfirmPreview = (Vec<u8>, f64, f64);
 
 /// Enriched confirmation handler receiving an optional cropped target preview frame.
 pub type ConfirmPreviewHandler = Box<dyn FnMut(&ConfirmRequest, Option<&ConfirmPreview>) -> bool + Send>;
+
+/// Optional callback notified with global screen coordinates `(gx, gy, region)` when confirmation starts/ends.
+pub type ConfirmAnchorHandler = Box<dyn FnMut(Option<(&ConfirmRequest, Option<(f64, f64, [f64; 4])>)>) + Send>;
+
+/// One overlay instruction handed to the OS overlay backend (never posts input).
+#[derive(Debug, Clone)]
+pub struct OverlayDispatch {
+    pub cmd_id: String,
+    pub verb: String,
+    pub raw: String,
+    pub mapping: Option<Mapping>,
+    pub element_rect: Option<[f64; 4]>,
+    pub element_n: Option<u32>,
+    pub is_private: bool,
+}
+
+/// Callback handling `Line::Draw` commands (`observed.via = "overlay"`).
+pub type OverlayHandler = Box<dyn FnMut(&OverlayDispatch) -> Result<Value, String> + Send>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_PREVIEW_FRAMES: usize = 6;
@@ -160,6 +181,8 @@ pub struct Client<T: Transport> {
     monitor: Option<UserMonitor>,
     confirm_handler: Option<ConfirmHandler>,
     confirm_preview_handler: Option<ConfirmPreviewHandler>,
+    confirm_anchor_handler: Option<ConfirmAnchorHandler>,
+    overlay_handler: Option<OverlayHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -196,6 +219,8 @@ impl<T: Transport> Client<T> {
             monitor: None,
             confirm_handler: None,
             confirm_preview_handler: None,
+            confirm_anchor_handler: None,
+            overlay_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -221,6 +246,38 @@ impl<T: Transport> Client<T> {
     pub fn set_confirm_preview_handler(&mut self, handler: ConfirmPreviewHandler) {
         self.confirm_preview_handler = Some(handler);
         self.confirm_handler = None;
+    }
+
+    /// Attach a visual overlay anchor callback notified when confirmation begins/ends.
+    pub fn set_confirm_anchor_handler(&mut self, handler: ConfirmAnchorHandler) {
+        self.confirm_anchor_handler = Some(handler);
+    }
+
+    /// Attach a visual overlay backend for `Line::Draw` / `point` commands.
+    pub fn set_overlay_handler(&mut self, handler: OverlayHandler) {
+        self.overlay_handler = Some(handler);
+    }
+
+    /// Emit `draw.event` feedback back to the brain (e.g. user cleared with Esc).
+    pub fn send_draw_event(&mut self, event: &DrawEvent) -> Result<(), String> {
+        self.send(ev::DRAW_EVENT, event)
+    }
+
+    /// Return the frame-to-global mapping for `seq`, or the latest frame mapping.
+    pub fn mapping_for(&self, seq: Option<u32>) -> Option<Mapping> {
+        match seq {
+            Some(s) => self.frames.iter().rev().find(|(id, _)| *id == s).map(|(_, m)| *m),
+            None => self.frames.back().map(|(_, m)| *m),
+        }
+    }
+
+    /// Convert a pending command's target pixel coordinate into global screen coordinates.
+    pub fn pending_target_global(&self, cmd_id: Option<&str>) -> Option<(f64, f64, Option<[f64; 4]>)> {
+        let id = cmd_id?;
+        let (target, frame_seq) = self.pending_targets.get(id)?;
+        let mapping = self.mapping_for(*frame_seq)?;
+        let (gx, gy) = mapping.to_global(target.x.round() as i64, target.y.round() as i64).ok()?;
+        Some((gx, gy, Some(mapping.region)))
     }
 
     /// Update or clear (`""`) the active brain session's in-memory context (`memory.set`).
@@ -250,6 +307,12 @@ impl<T: Transport> Client<T> {
             return false;
         }
         let preview = self.preview_for_confirm(req.cmd_id.as_deref());
+        let global_target = self
+            .pending_target_global(req.cmd_id.as_deref())
+            .and_then(|(gx, gy, region)| Some((gx, gy, region?)));
+        if let Some(cb) = self.confirm_anchor_handler.as_mut() {
+            cb(Some((req, global_target)));
+        }
         let ok = if let Some(handler) = self.confirm_preview_handler.as_mut() {
             handler(req, preview.as_ref())
         } else if let Some(handler) = self.confirm_handler.as_mut() {
@@ -257,6 +320,9 @@ impl<T: Transport> Client<T> {
         } else {
             self.cfg.confirm == ConfirmPolicy::Approve
         };
+        if let Some(cb) = self.confirm_anchor_handler.as_mut() {
+            cb(None);
+        }
         ok && !self.stopped
     }
 
@@ -311,6 +377,9 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.cfg.draw {
+            capabilities.push(CAPABILITY_DRAW.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -598,7 +667,7 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::InkDraw(_) | BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -664,6 +733,35 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::Draw { verb, raw } = &line {
+            let mapping = self.mapping_for(c.frame_seq.or(c.seq));
+            let (element_rect, element_n) = match &c.element {
+                Some(el) => {
+                    let found = self
+                        .tables
+                        .iter()
+                        .rev()
+                        .find(|(tid, _)| tid == &el.table)
+                        .and_then(|(_, elems)| elems.iter().find(|e| e.n == Some(el.n)))
+                        .map(|e| [e.x as f64, e.y as f64, e.w as f64, e.h as f64]);
+                    (found, Some(el.n))
+                }
+                None => (None, None),
+            };
+            let dispatch = OverlayDispatch {
+                cmd_id: c.cmd_id.clone(),
+                verb: verb.clone(),
+                raw: raw.clone(),
+                mapping,
+                element_rect,
+                element_n,
+                is_private: self.binding().is_some(),
+            };
+            if let Some(handler) = self.overlay_handler.as_mut() {
+                return handler(&dispatch);
+            }
+            return Ok(json!({ "via": "noop" }));
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -1134,5 +1232,91 @@ mod tests {
         };
         assert!(mem_msg.contains("\"type\":\"memory.set\""), "{mem_msg}");
         assert!(mem_msg.contains("prefer dark mode"), "{mem_msg}");
+    }
+
+    #[test]
+    fn draw_capability_overlay_handler_and_confirm_anchor_work() {
+        use crate::fakes;
+        use crate::transport::mem_pair;
+        use std::sync::{Arc, Mutex};
+
+        let mut cfg = ClientConfig::new("wingsuit-windows/0.3");
+        cfg.mode = Mode::Guide;
+        cfg.draw = true;
+        let (backends, _) = fakes::backends(None);
+        let (client_t, mut brain) = mem_pair();
+        let mut c = Client::new(cfg, client_t, backends);
+        let got_draws = Arc::new(Mutex::new(Vec::<String>::new()));
+        let got_draws_c = Arc::clone(&got_draws);
+        c.set_overlay_handler(Box::new(move |d| {
+            got_draws_c.lock().unwrap().push(d.raw.clone());
+            Ok(json!({ "via": "overlay" }))
+        }));
+        let anchors = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let anchors_c = Arc::clone(&anchors);
+        c.set_confirm_anchor_handler(Box::new(move |info| {
+            anchors_c.lock().unwrap().push(info.is_some());
+        }));
+        c.set_confirm_handler(Box::new(|_| false));
+
+        // Frame 1 mapping: 1000x500 -> global 0,0..2000,1000 (2x scale).
+        c.frames.push_back((
+            1,
+            Mapping {
+                region: [0.0, 0.0, 2000.0, 1000.0],
+                frame: [1000, 500],
+            },
+        ));
+        c.handle(&BrainEvent::Commands(Commands {
+            frame_seq: Some(1),
+            cmds: vec![WireCommand {
+                cmd_id: "d1".into(),
+                line: r#"step 1 100 100 "Click here""#.into(),
+                seq: Some(1),
+                frame_seq: Some(1),
+                mode: Some(Mode::Guide),
+                target: None,
+                element: None,
+            }],
+        }))
+        .unwrap();
+        assert_eq!(got_draws.lock().unwrap().as_slice(), &[r#"step 1 100 100 "Click here""#]);
+        assert_eq!(
+            c.results[0]
+                .observed
+                .as_ref()
+                .and_then(|v| v.get("via"))
+                .and_then(|v| v.as_str()),
+            Some("overlay")
+        );
+
+        // Confirm anchor notified with Some(...) on start and None on end.
+        c.handle(&BrainEvent::SafetyStarted(SafetyEvent {
+            cmd_id: "cf1".into(),
+            risk: None,
+            outcome: None,
+            reason: None,
+            target: Some(Target {
+                x: 200.0,
+                y: 100.0,
+                display: Some(1),
+            }),
+            frame_seq: Some(1),
+            withdrawn: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            c.pending_target_global(Some("cf1")).map(|(x, y, _)| (x.round(), y.round())),
+            Some((401.0, 201.0))
+        );
+        c.handle(&BrainEvent::ConfirmRequest(ConfirmRequest {
+            confirm_id: "cfm1".into(),
+            cmd_id: Some("cf1".into()),
+            summary: "click Save".into(),
+            countdown_s: 30.0,
+        }))
+        .unwrap();
+        let _ = brain.recv(Duration::from_millis(50));
+        assert_eq!(*anchors.lock().unwrap(), vec![true, false]);
     }
 }

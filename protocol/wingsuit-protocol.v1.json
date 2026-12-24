@@ -59,7 +59,7 @@
     },
     "user": "One Esc clears every drawing (draw.event cleared); Esc twice still stops everything. A click on a drawing's outline, label or close button dismisses it; its context menu erases it or every drawing in its window. Drawings on a window or element follow it when it moves (draw.event moved).",
     "x-todo": {
-      "windows": "TODO: not implemented; the Windows client does not send draw, so it only gets point and the v1 lines (which it acknowledges as no input).",
+      "windows": "Native Win32 layered click-through overlay implemented (draw capability, point/circle/ellipse/box/highlight/line/arrow/step/label/card/text/erase/clear, WDA_EXCLUDEFROMCAPTURE, Private App clipping, target-anchored confirmation ring, click ripple). Animated pen/marker/stroke ink, draw.visible, and overlay context menu remain unimplemented.",
       "linux": "TODO: not implemented; same as Windows."
     }
   },

@@ -83,6 +83,8 @@ pub struct SaveSettingsPayload {
     pub app_launch_enabled: Option<bool>,
     #[serde(default)]
     pub confirm_app_launch: Option<bool>,
+    #[serde(default)]
+    pub overlay_enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,6 +183,13 @@ pub enum UiCommand {
         volume: Option<u32>,
         #[serde(default)]
         language: Option<String>,
+    },
+    ClearOverlay,
+    SetOverlayEnabled {
+        enabled: bool,
+    },
+    SetOverlayInteractive {
+        interactive: bool,
     },
 }
 
@@ -312,6 +321,12 @@ pub enum UiEvent {
         summary: String,
         history: Vec<TaskHistoryItem>,
     },
+    OverlayStatus {
+        available: bool,
+        enabled: bool,
+        interactive: bool,
+        item_count: usize,
+    },
     ErrorToast {
         message: String,
     },
@@ -324,6 +339,7 @@ pub struct SharedControls {
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
     hotkeys: Mutex<HotkeysState>,
     tts: Mutex<Option<Arc<crate::tts::TtsController>>>,
+    overlay: Mutex<Option<win::overlay::OverlayHandle>>,
 }
 
 impl Default for SharedControls {
@@ -335,11 +351,38 @@ impl Default for SharedControls {
             pending_confirm: Mutex::new(None),
             hotkeys: Mutex::new(HotkeysState::default()),
             tts: Mutex::new(None),
+            overlay: Mutex::new(None),
         }
     }
 }
 
 impl SharedControls {
+    pub fn set_overlay(&self, ov: win::overlay::OverlayHandle) {
+        *self.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(ov);
+    }
+
+    pub fn overlay(&self) -> Option<win::overlay::OverlayHandle> {
+        self.overlay.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn clear_overlay(&self) {
+        if let Some(ov) = self.overlay() {
+            ov.clear_all();
+        }
+    }
+
+    pub fn refresh_overlay_monitors(&self) {
+        if let Some(ov) = self.overlay() {
+            ov.refresh_monitors();
+        }
+    }
+
+    pub fn shutdown_overlay(&self) {
+        if let Some(ov) = self.overlay() {
+            ov.shutdown();
+        }
+    }
+
     pub fn set_tts(&self, tts: Arc<crate::tts::TtsController>) {
         *self.tts.lock().unwrap_or_else(|e| e.into_inner()) = Some(tts);
     }
@@ -402,11 +445,25 @@ impl WorkerHandle {
         match cmd {
             UiCommand::StopTask => {
                 self.shared.stop_speech();
+                self.shared.clear_overlay();
                 self.shared.stop_requested.store(true, Ordering::SeqCst);
                 self.shared.cancel_prompts();
             }
             UiCommand::StopSpeech => {
                 self.shared.stop_speech();
+            }
+            UiCommand::ClearOverlay => {
+                self.shared.clear_overlay();
+            }
+            UiCommand::SetOverlayEnabled { enabled } => {
+                if let Some(ov) = self.shared.overlay() {
+                    ov.set_enabled(enabled);
+                }
+            }
+            UiCommand::SetOverlayInteractive { interactive } => {
+                if let Some(ov) = self.shared.overlay() {
+                    ov.set_interactive(interactive);
+                }
             }
             UiCommand::SpeakText { text } => {
                 let cfg = load_app_config();
@@ -471,6 +528,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
         });
     })));
     shared.set_tts(tts_ctrl);
+    let init_cfg = load_app_config();
+    let overlay_handle = win::overlay::OverlayHandle::start(init_cfg.overlay_enabled);
+    shared.set_overlay(overlay_handle);
 
     std::thread::spawn(move || {
         // Dedicated MTA COM apartment for UIA and WGC capture.
@@ -517,7 +577,12 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         error: Some(e),
                     }),
                 },
-                UiCommand::StopSpeech | UiCommand::SpeakText { .. } | UiCommand::TestVoice { .. } => {}
+                UiCommand::StopSpeech
+                | UiCommand::SpeakText { .. }
+                | UiCommand::TestVoice { .. }
+                | UiCommand::ClearOverlay
+                | UiCommand::SetOverlayEnabled { .. }
+                | UiCommand::SetOverlayInteractive { .. } => {}
                 UiCommand::SaveSettings(settings) => {
                     let SaveSettingsPayload {
                         provider,
@@ -543,6 +608,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         window_height: requested_win_h,
                         app_launch_enabled: requested_app_launch,
                         confirm_app_launch: requested_confirm_launch,
+                        overlay_enabled: requested_overlay_enabled,
                     } = *settings;
                     let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
@@ -612,6 +678,10 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     );
                     let next_app_launch = requested_app_launch.unwrap_or(prev_cfg.app_launch_enabled);
                     let next_confirm_launch = requested_confirm_launch.unwrap_or(prev_cfg.confirm_app_launch);
+                    let next_overlay_enabled = requested_overlay_enabled.unwrap_or(prev_cfg.overlay_enabled);
+                    if let Some(ov) = shared_w.overlay() {
+                        ov.set_enabled(next_overlay_enabled);
+                    }
                     let prefs_changed = next_theme != prev_cfg.theme || next_on_top != prev_cfg.always_on_top;
                     let next_stt_language = requested_stt_language
                         .as_deref()
@@ -654,6 +724,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         app_launch_enabled: next_app_launch,
                         confirm_app_launch: next_confirm_launch,
                         app_notes: prev_cfg.app_notes,
+                        overlay_enabled: next_overlay_enabled,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
@@ -1288,6 +1359,12 @@ fn run_task(
     };
 
     let app_cfg = load_app_config();
+    let overlay_opt = shared.overlay();
+    let overlay_active = app_cfg.overlay_enabled && overlay_opt.as_ref().is_some_and(|o| o.is_available());
+    if let Some(ov) = overlay_opt.as_ref() {
+        ov.set_enabled(app_cfg.overlay_enabled);
+        ov.clear_all();
+    }
     let backends = win::backends_with_opener(target, mode == Mode::Background, app_cfg.app_launch_enabled)?;
     let monitor = win::monitor::Monitor::start()?;
     let transport = WsTransport::connect(&brain_url, Duration::from_secs(10))?;
@@ -1298,8 +1375,31 @@ fn run_task(
     cfg.drive_consent = mode == Mode::Drive && drive_consented;
     cfg.confirm_open = app_cfg.confirm_app_launch;
     cfg.owner_token = owner_token;
+    cfg.draw = overlay_active;
 
     let mut client = Client::new(cfg, transport, backends);
+    if let Some(ov_draw) = overlay_opt.clone() {
+        client.set_overlay_handler(Box::new(move |dispatch| {
+            let clip_rect = if dispatch.is_private {
+                dispatch.mapping.map(|m| crate::overlay::OverlayRect {
+                    x: m.region[0],
+                    y: m.region[1],
+                    w: m.region[2],
+                    h: m.region[3],
+                })
+            } else {
+                None
+            };
+            ov_draw.apply_draw_line(
+                &dispatch.cmd_id,
+                &dispatch.raw,
+                dispatch.mapping.as_ref(),
+                dispatch.element_rect,
+                clip_rect,
+            )?;
+            Ok(serde_json::json!({ "via": "overlay" }))
+        }));
+    }
     let monitor = Arc::new(Mutex::new(monitor));
     let mon_poll = Arc::clone(&monitor);
     client.set_user_monitor(Box::new(move || {
@@ -1310,6 +1410,31 @@ fn run_task(
     let shared_c = Arc::clone(shared);
     let notify_c = Arc::clone(notify);
     let mon_confirm = Arc::clone(&monitor);
+    let is_private_scope = target.is_some();
+    if let Some(ov_anchor) = overlay_opt.clone() {
+        client.set_confirm_anchor_handler(Box::new(move |info| match info {
+            Some((req, Some((gx, gy, region)))) => {
+                let clip_rect = if is_private_scope {
+                    Some(crate::overlay::OverlayRect {
+                        x: region[0],
+                        y: region[1],
+                        w: region[2],
+                        h: region[3],
+                    })
+                } else {
+                    None
+                };
+                ov_anchor.set_confirm_anchor(Some(crate::overlay::ConfirmAnchor {
+                    confirm_id: req.confirm_id.clone(),
+                    x: gx,
+                    y: gy,
+                    summary: req.summary.clone(),
+                    clip_rect,
+                }));
+            }
+            Some(_) | None => ov_anchor.set_confirm_anchor(None),
+        }));
+    }
     client.set_confirm_preview_handler(Box::new(move |req, preview| {
         if shared_c.stop_requested.load(Ordering::SeqCst) {
             return false;
@@ -1457,6 +1582,31 @@ fn run_task(
                 } else {
                     ("failed".to_string(), r.error.clone().unwrap_or_default())
                 };
+                // Only emit a click ripple when execution actually verified real input delivery.
+                if r.ok
+                    && let Some(ov) = overlay_opt.as_ref()
+                    && let Some(via) = r.observed.as_ref().and_then(|v| v.get("via")).and_then(|v| v.as_str())
+                    && via != "dry-run"
+                    && via != "noop"
+                    && via != "overlay"
+                    && let Some(step) = steps.iter().find(|s| s.cmd_id == r.cmd_id)
+                    && let Ok(parsed) = wingsuit_client_core::lines::parse(&step.line)
+                    && let Some((px, py)) = parsed.point()
+                    && let Some(m) = client.mapping_for(None)
+                    && let Some((gx, gy)) = crate::overlay::frame_to_screen(px as f64, py as f64, &m)
+                {
+                    let clip = if is_private_scope {
+                        Some(crate::overlay::OverlayRect {
+                            x: m.region[0],
+                            y: m.region[1],
+                            w: m.region[2],
+                            h: m.region[3],
+                        })
+                    } else {
+                        None
+                    };
+                    ov.trigger_ripple(gx, gy, clip);
+                }
                 if let Some(step) = steps.iter_mut().find(|s| s.cmd_id == r.cmd_id) {
                     step.status = status;
                     step.detail = detail;
@@ -1472,6 +1622,87 @@ fn run_task(
         }
         if let Some(ev) = event {
             match ev {
+                BrainEvent::SafetyStarted(s) => {
+                    if let Some(ov) = overlay_opt.as_ref()
+                        && let Some((gx, gy, region)) = client.pending_target_global(Some(&s.cmd_id))
+                    {
+                        let clip = if is_private_scope {
+                            region.map(|r| crate::overlay::OverlayRect {
+                                x: r[0],
+                                y: r[1],
+                                w: r[2],
+                                h: r[3],
+                            })
+                        } else {
+                            None
+                        };
+                        ov.set_cursor(Some(crate::overlay::CursorCompanion {
+                            x: gx,
+                            y: gy,
+                            label: None,
+                            color: crate::overlay::COLOR_CANOPY,
+                            clip_rect: clip,
+                        }));
+                    }
+                }
+                BrainEvent::SafetyFinished(s) => {
+                    if (s.withdrawn == Some(true) || s.outcome.as_deref() == Some("block"))
+                        && let Some(ov) = overlay_opt.as_ref()
+                    {
+                        ov.set_cursor(None);
+                    }
+                }
+                BrainEvent::InkDraw(ink) => {
+                    if let Some(ov) = overlay_opt.as_ref() {
+                        let m = client.mapping_for(None);
+                        let clip = if is_private_scope {
+                            m.map(|mm| crate::overlay::OverlayRect {
+                                x: mm.region[0],
+                                y: mm.region[1],
+                                w: mm.region[2],
+                                h: mm.region[3],
+                            })
+                        } else {
+                            None
+                        };
+                        let raw_opt = match ink.shape.as_str() {
+                            "clear" => Some("clear".to_string()),
+                            "circle" => Some(format!(
+                                "circle {} {} {}",
+                                ink.params.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("r").and_then(|v| v.as_f64()).unwrap_or(20.0),
+                            )),
+                            "rect" => Some(format!(
+                                "highlight {} {} {} {}",
+                                ink.params.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("w").and_then(|v| v.as_f64()).unwrap_or(40.0),
+                                ink.params.get("h").and_then(|v| v.as_f64()).unwrap_or(30.0),
+                            )),
+                            "arrow" | "line" => Some(format!(
+                                "{} {} {} {} {}",
+                                ink.shape,
+                                ink.params.get("x1").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("y1").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                ink.params.get("x2").and_then(|v| v.as_f64()).unwrap_or(80.0),
+                                ink.params.get("y2").and_then(|v| v.as_f64()).unwrap_or(80.0),
+                            )),
+                            "text" => ink.params.get("text").and_then(|v| v.as_str()).map(|t| {
+                                format!(
+                                    "label {} {} \"{}\"",
+                                    ink.params.get("x").and_then(|v| v.as_f64()).unwrap_or(40.0),
+                                    ink.params.get("y").and_then(|v| v.as_f64()).unwrap_or(40.0),
+                                    t.replace('"', "'")
+                                )
+                            }),
+                            _ => None,
+                        };
+                        if let Some(raw_line) = raw_opt {
+                            let _ = ov.apply_draw_line("ink", &raw_line, m.as_ref(), None, clip);
+                        }
+                    }
+                }
                 BrainEvent::Label(l) => {
                     notify(UiEvent::StatusLabel { label: l.label });
                 }

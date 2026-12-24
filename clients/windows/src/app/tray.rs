@@ -33,7 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SPI_GETWORKAREA, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
     SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_LBUTTONUP,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_HOTKEY, WM_LBUTTONUP,
     WM_NCCALCSIZE, WM_NCHITTEST, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -576,9 +577,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_DISPLAYCHANGE => {
+            STATE.with(|slot| {
+                if let Some(st) = slot.borrow().as_ref() {
+                    st.worker.shared.refresh_overlay_monitors();
+                }
+            });
+            LRESULT(0)
+        }
         WM_DESTROY => {
             if let Some(mut st) = STATE.with(|slot| slot.borrow_mut().take()) {
                 st.worker.shared.stop_requested.store(true, Ordering::SeqCst);
+                st.worker.shared.shutdown_overlay();
                 st.worker.shared.cancel_prompts();
                 drop(st.webview.take());
                 remove_tray_icon(st.hwnd);

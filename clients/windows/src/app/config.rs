@@ -97,6 +97,8 @@ pub struct AppConfig {
     pub confirm_app_launch: bool,
     #[serde(default = "default_true")]
     pub app_notes: bool,
+    #[serde(default = "default_true")]
+    pub overlay_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -126,6 +128,7 @@ impl Default for AppConfig {
             app_launch_enabled: true,
             confirm_app_launch: false,
             app_notes: true,
+            overlay_enabled: true,
         }
     }
 }
@@ -510,6 +513,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.confirm_app_launch = b;
                     }
                 }
+                "overlay_enabled" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.overlay_enabled = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -553,6 +561,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         "window_height",
         "app_launch_enabled",
         "confirm_app_launch",
+        "overlay_enabled",
     ];
     for line in existing.lines() {
         let trimmed = line.trim();
@@ -607,6 +616,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("window_height = {norm_h}"));
         dst.push(format!("app_launch_enabled = {}", cfg.app_launch_enabled));
         dst.push(format!("confirm_app_launch = {}", cfg.confirm_app_launch));
+        dst.push(format!("overlay_enabled = {}", cfg.overlay_enabled));
         *wrote = true;
     };
 
@@ -805,6 +815,7 @@ mod tests {
         cfg.tts_voice = "Microsoft Heera".into();
         cfg.tts_rate_pct = 250; // clamps to 200
         cfg.tts_volume = 120; // clamps to 100
+        cfg.overlay_enabled = false;
         save_config_to(&path, &cfg).unwrap();
 
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -817,6 +828,7 @@ mod tests {
         assert!(saved.contains("tts_voice = \"Microsoft Heera\""), "{saved}");
         assert!(saved.contains("tts_rate_pct = 200"), "{saved}");
         assert!(saved.contains("tts_volume = 100"), "{saved}");
+        assert!(saved.contains("overlay_enabled = false"), "{saved}");
         assert!(saved.contains("[windows_ui]"), "{saved}");
         let reloaded = load_config_from(&path);
         assert_eq!(reloaded.openai_compatible_base_url, "http://localhost:20128/v1");
@@ -828,6 +840,7 @@ mod tests {
         assert_eq!(reloaded.tts_voice, "Microsoft Heera");
         assert_eq!(reloaded.tts_rate_pct, 200);
         assert_eq!(reloaded.tts_volume, 100);
+        assert!(!reloaded.overlay_enabled);
 
         // Clearing removes only openai-compatible while preserving other [base_urls].
         cfg.openai_compatible_base_url = String::new();

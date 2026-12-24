@@ -15,11 +15,8 @@
 //! `type hello` arrive like that and must mean here what the brain checked.
 //! Element lines always arrive in the form above.
 //!
-//! TODO(draw): drawing on screen (box, circle, arrow, step, label, card, pen,
-//! marker, erase, clear, answer; `x-draw` in protocol/wingsuit-protocol.v1.json
-//! and docs/draw.md) is not implemented on Windows and Linux yet. These clients
-//! do not send the `draw` capability, so the brain sends them only `point` and
-//! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
+//! Windows client supports the screen overlay (`draw` capability) via
+//! `Line::Draw` (acknowledged as `observed.via = "overlay"` with no input posted).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -86,7 +83,14 @@ pub enum Line {
     Open {
         target: String,
     },
-    /// say, done, note, task, inspect, point: nothing is posted.
+    /// Drawing / overlay annotation lines (`box`, `highlight`, `circle`,
+    /// `ellipse`, `line`, `arrow`, `step`, `label`, `card`, `text`, `stroke`,
+    /// `pen`, `marker`, `erase`, `clear`, `answer`, `point`). Never posts input.
+    Draw {
+        verb: String,
+        raw: String,
+    },
+    /// say, done, note, task, inspect: nothing is posted.
     NoInput {
         verb: String,
     },
@@ -114,7 +118,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Draw { .. } | Line::Wait { .. })
     }
 }
 
@@ -235,6 +239,13 @@ fn canonical(verb: &str) -> &str {
         "sleep" => "wait",
         "finish" => "done",
         "write" => "type",
+        "rect" | "rectangle" => "box",
+        "oval" => "ellipse",
+        "polyline" => "stroke",
+        "highlighter" => "marker",
+        "badge" => "step",
+        "eraser" => "erase",
+        "callout" => "card",
         v => v,
     }
 }
@@ -335,7 +346,12 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
-        "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
+        "box" | "highlight" | "circle" | "ellipse" | "line" | "arrow" | "stroke" | "step" | "label" | "card"
+        | "text" | "pen" | "marker" | "erase" | "clear" | "answer" | "point" => Line::Draw {
+            verb: verb.into(),
+            raw: line.to_string(),
+        },
+        "inspect" | "say" | "done" | "note" | "task" => Line::NoInput { verb: verb.into() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })

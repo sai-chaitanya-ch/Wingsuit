@@ -7,6 +7,7 @@ pub mod input;
 pub mod jpeg;
 pub mod launch;
 pub mod monitor;
+pub mod overlay;
 pub mod probe;
 pub mod tts;
 

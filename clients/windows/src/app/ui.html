@@ -1160,6 +1160,9 @@
         <button class="chip-toggle" id="chip-speech-out" title="Speak replies aloud using native Windows TTS">
           <span id="chip-speech-out-label">Speech Out: Off</span>
         </button>
+        <button class="chip-toggle" id="chip-clear-overlay" title="Clear on-screen overlay drawings (Esc)">
+          <span>Clear Overlay</span>
+        </button>
       </div>
     </div>
     <div class="interp-bar" id="interp-bar" hidden>
@@ -1510,6 +1513,13 @@
                     <span class="hint">Persist user-resized dimensions across Wingsuit restarts</span>
                   </div>
                   <input type="checkbox" id="cfg-remember-size" checked style="accent-color:var(--canopy); width:15px; height:15px;" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-label">
+                    <strong>Visual Screen Overlay</strong>
+                    <span class="hint">Click-through Kinetic Canopy annotations, step badges, cursor companion, and target-anchored confirmation rings (excluded from agent capture)</span>
+                  </div>
+                  <input type="checkbox" id="cfg-overlay-enabled" checked style="accent-color:var(--canopy); width:15px; height:15px;" />
                 </div>
                 <div class="hint">Drag any header empty space to move the window, drag all 4 edges or corners to resize, or double-click the workspace header to maximize or restore.</div>
               </div>
@@ -2350,6 +2360,7 @@
     $("cfg-theme").value = cfg.theme || "system";
     $("cfg-always-on-top").checked = cfg.always_on_top !== false;
     $("cfg-remember-size").checked = cfg.remember_window_size !== false;
+    if ($("cfg-overlay-enabled")) $("cfg-overlay-enabled").checked = cfg.overlay_enabled !== false;
     $("cfg-app-launch").checked = cfg.app_launch_enabled !== false;
     $("cfg-confirm-launch").checked = !!cfg.confirm_app_launch;
     if ($("cfg-app-notes")) $("cfg-app-notes").checked = cfg.app_notes !== false;
@@ -2535,7 +2546,8 @@
       always_on_top: $("cfg-always-on-top").checked,
       remember_window_size: $("cfg-remember-size").checked,
       app_launch_enabled: $("cfg-app-launch").checked,
-      confirm_app_launch: $("cfg-confirm-launch").checked
+      confirm_app_launch: $("cfg-confirm-launch").checked,
+      overlay_enabled: $("cfg-overlay-enabled") ? $("cfg-overlay-enabled").checked : true
     });
   }
 
@@ -2858,6 +2870,7 @@
     if (!next) post({ type: "stop_speech" });
     saveAllSettings();
   };
+  if ($("chip-clear-overlay")) $("chip-clear-overlay").onclick = () => post({ type: "clear_overlay" });
   $("btn-stop-speech").onclick = () => post({ type: "stop_speech" });
   $("cfg-stt").addEventListener("input", updateSttLangCaps);
   $("cfg-stt-language").onchange = updateSttLangCaps;
@@ -3176,9 +3189,13 @@
       return;
     }
     if (!$("modal-confirm").classList.contains("open")) {
-      if (e.key === "Escape" && state.ttsState === "speaking") {
-        e.preventDefault();
-        post({ type: "stop_speech" });
+      if (e.key === "Escape") {
+        if (state.ttsState === "speaking") {
+          e.preventDefault();
+          post({ type: "stop_speech" });
+        } else {
+          post({ type: "clear_overlay" });
+        }
       }
       return;
     }
