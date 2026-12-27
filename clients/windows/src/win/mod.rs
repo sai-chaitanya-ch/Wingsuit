@@ -1,15 +1,24 @@
 //! The real Windows backends. Compiled on Windows only; every decision they
 //! make lives in the OS-neutral modules next to this one, tested on any OS.
 
+pub mod agenda;
 pub mod ax;
 pub mod capture;
 pub mod input;
 pub mod jpeg;
 pub mod launch;
 pub mod monitor;
+pub mod ocr;
 pub mod overlay;
 pub mod probe;
+pub mod quick_ctl;
+pub mod routing;
+pub mod sapi_stt;
+pub mod screenshot;
+pub mod startup;
 pub mod tts;
+pub mod wifi;
+pub mod window_ctl;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};

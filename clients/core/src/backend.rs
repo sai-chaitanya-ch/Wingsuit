@@ -14,6 +14,9 @@ pub struct Frame {
     /// The process the pixels came from: Some(binding) for a Private-mode
     /// frame built only from that process's windows, None for full screen.
     pub owner: Option<TargetBinding>,
+    /// Masked/password regions mapped into encoded frame pixels (`[x, y, w, h]`),
+    /// kept locally for defense-in-depth OCR filtering (never sent over the wire).
+    pub redacted_rects: Vec<[f64; 4]>,
 }
 
 pub trait Capture {

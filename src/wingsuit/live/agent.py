@@ -651,6 +651,36 @@ class LiveAgent:
         await self.backend.send_text(cleaned)
         return kind
 
+    async def inject_ocr_context(self, text: str) -> bool:
+        """Buffer passive read-only OCR context for future requested tool results.
+
+        Never calls `backend.send_text()` / `realtimeInput.text`, never emits a
+        user transcript, never triggers steering, and never starts unsolicited turns.
+        """
+        cleaned = " ".join((text or "").split())[:420]
+        if not cleaned or self.closed or self.heard_stop:
+            return False
+        if getattr(self, "_last_ocr_context", None) == cleaned:
+            return False
+        self._last_ocr_context = cleaned
+        return True
+
+    def _passive_ocr_text(self) -> str:
+        from .resolve import ocr_context_from_elements
+
+        # Prefer fresh OCR elements observed on the resolver's latest ax.query.
+        resolver_ocr = str(getattr(self.resolver, "last_ocr_text", "") or "").strip() if getattr(self, "resolver", None) else ""
+        if resolver_ocr:
+            return resolver_ocr[:420]
+        buffered = str(getattr(self, "_last_ocr_context", "") or "").strip()
+        if buffered:
+            return buffered[:420]
+        elements = getattr(getattr(self, "s", None), "elements", None)
+        latest = getattr(elements, "latest", None)
+        if latest is not None and getattr(latest, "elements", None):
+            return ocr_context_from_elements(list(latest.elements.values()), max_chars=420)
+        return ""
+
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
         t0 = self.s.clock.now()
@@ -705,16 +735,26 @@ class LiveAgent:
 
     async def tool_find(self, target: str = "") -> dict:
         f = await self.resolver.find(target, wait_s=0.6)
+        ocr_text = self._passive_ocr_text()
         if f is None:
-            return {"ok": True, "found": False, "target": target}
+            out: dict[str, Any] = {"ok": True, "found": False, "target": target}
+            if ocr_text:
+                out["ocr_text"] = ocr_text
+            return out
         await self.s.emit(
             "ink.draw",
             shape="circle",
-            params={"x": f.x - 14, "y": f.y - 14, "w": 28, "h": 28},
-            color="#4285ff",
-            ttl_ms=900,
+            params={"x": f.x - 22, "y": f.y - 22, "w": 44, "h": 44},
+            color="#FF6433",
+            ttl_ms=6000,
         )
-        return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        res: dict[str, Any] = {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        if f.via == "ocr":
+            res["read_only"] = True
+            res["source"] = "ocr"
+        if ocr_text:
+            res["ocr_text"] = ocr_text
+        return res
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
@@ -844,14 +884,21 @@ class LiveAgent:
         frame = self.s.ring.newest()
         if frame is None:
             return {"ok": False, "error": "no screen frame"}
-        q = Question(name="check", kind="predicate", instructions=question or "Is the task done?")
+        ocr_text = self._passive_ocr_text()
+        instructions = question or "Is the task done?"
+        if ocr_text:
+            instructions = f"{instructions}\n[Read-only on-device OCR text]: {ocr_text}"
+        q = Question(name="check", kind="predicate", instructions=instructions)
         async with asyncio.timeout(8):
             answers = await self.decider.decide([q], images=[frame])
         self.metrics.decisions += 1
         p = answers[0].probability if answers else None
         if p is None:
             return {"ok": False, "error": "no answer"}
-        return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+        out: dict[str, Any] = {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+        if ocr_text:
+            out["ocr_text"] = ocr_text
+        return out
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])

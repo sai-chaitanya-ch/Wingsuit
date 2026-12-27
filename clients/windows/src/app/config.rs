@@ -11,6 +11,7 @@ use super::hotkey::{DEFAULT_HOTKEY, DEFAULT_VOICE_HOTKEY};
 const MAX_HISTORY: usize = 100;
 pub const MAX_SESSION_MEMORY_CHARS: usize = 2000;
 pub const DEFAULT_OPENAI_COMPATIBLE_BASE_URL: &str = "http://localhost:8000/v1";
+pub const DEFAULT_OMNIROUTE_BASE_URL: &str = "http://localhost:20128/v1";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434/v1";
 pub const DEFAULT_LMSTUDIO_BASE_URL: &str = "http://localhost:1234/v1";
 pub const DEFAULT_WHISPER_LOCAL_BASE_URL: &str = "http://127.0.0.1:8178/v1";
@@ -62,6 +63,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub openai_compatible_base_url: String,
     #[serde(default)]
+    pub omniroute_base_url: String,
+    #[serde(default)]
     pub ollama_base_url: String,
     #[serde(default)]
     pub lmstudio_base_url: String,
@@ -103,10 +106,20 @@ pub struct AppConfig {
     pub live_provider: String,
     #[serde(default = "default_true")]
     pub live_speak: bool,
+    #[serde(default)]
+    pub wake_word_enabled: bool,
+    #[serde(default = "default_wake_phrase")]
+    pub wake_phrase: String,
+    #[serde(default = "default_true")]
+    pub wake_stay_hidden: bool,
 }
 
 fn default_live_provider() -> String {
     "gemini-live:gemini-live-1".to_string()
+}
+
+fn default_wake_phrase() -> String {
+    "hey wingsuit".to_string()
 }
 
 impl Default for AppConfig {
@@ -114,10 +127,11 @@ impl Default for AppConfig {
         AppConfig {
             provider: "openrouter:anthropic/claude-haiku-5.5".into(),
             decider: "openai:gpt-6-luna".into(),
-            stt: "openai:gpt-4o-mini-transcribe".into(),
+            stt: "windows-native:sapi".into(),
             stt_language: String::new(),
             drive_allowed: false,
             openai_compatible_base_url: String::new(),
+            omniroute_base_url: String::new(),
             ollama_base_url: String::new(),
             lmstudio_base_url: String::new(),
             whisper_local_base_url: String::new(),
@@ -139,7 +153,64 @@ impl Default for AppConfig {
             overlay_enabled: true,
             live_provider: default_live_provider(),
             live_speak: true,
+            wake_word_enabled: false,
+            wake_phrase: default_wake_phrase(),
+            wake_stay_hidden: true,
         }
+    }
+}
+
+/// Valid STT backend prefixes accepted by Wingsuit (`windows-native:sapi` runs
+/// 100% locally in Rust/Win32; the rest are accepted by `src/wingsuit/audio/stt.py:make_stt`).
+pub const VALID_STT_VENDORS: &[&str] = &[
+    "windows-native",
+    "openai",
+    "gemini",
+    "whisper-local",
+    "whisper",
+    "parakeet",
+    "canary",
+    "deepseek",
+    "openai-compatible",
+    "groq",
+    "fake",
+];
+
+/// Normalize and auto-migrate legacy/invalid STT specs (such as `stt = "on"`).
+pub fn normalize_stt_spec(raw: &str, _provider_hint: &str) -> String {
+    let trimmed = raw.trim();
+    let low = trimmed.to_ascii_lowercase();
+    if low == "off" {
+        return "off".to_string();
+    }
+    if low == "windows-native" || low == "local" || low == "sapi" || low == "windows-native:sapi" {
+        return "windows-native:sapi".to_string();
+    }
+    if let Some((vendor, model)) = trimmed.split_once(':') {
+        let v = vendor.trim().to_ascii_lowercase();
+        let m = model.trim();
+        if VALID_STT_VENDORS.contains(&v.as_str()) && !m.is_empty() {
+            return format!("{v}:{m}");
+        }
+    }
+    // Default legacy/invalid values to 100% local offline Windows STT (zero quota / zero HTTP 429).
+    "windows-native:sapi".to_string()
+}
+
+pub fn normalize_wake_phrase(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        default_wake_phrase()
+    } else {
+        cleaned.chars().take(48).collect()
     }
 }
 
@@ -439,6 +510,11 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.openai_compatible_base_url = s;
                     }
                 }
+                "omniroute" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.omniroute_base_url = s;
+                    }
+                }
                 "ollama" => {
                     if let Some(s) = parse_toml_string(val) {
                         cfg.ollama_base_url = s;
@@ -538,10 +614,28 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.live_speak = b;
                     }
                 }
+                "wake_word_enabled" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.wake_word_enabled = b;
+                    }
+                }
+                "wake_phrase" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.wake_phrase = normalize_wake_phrase(&s);
+                    }
+                }
+                "wake_stay_hidden" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.wake_stay_hidden = b;
+                    }
+                }
                 _ => {}
             }
         }
     }
+    // Auto-migrate legacy/invalid `stt` values (e.g. `stt = "on"`).
+    cfg.stt = normalize_stt_spec(&cfg.stt, &cfg.provider);
+    cfg.wake_phrase = normalize_wake_phrase(&cfg.wake_phrase);
     cfg
 }
 
@@ -549,11 +643,14 @@ pub fn load_config_from(path: &Path) -> AppConfig {
 /// without clobbering user comments or unrelated `[section]` tables.
 pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let norm_compat = validate_base_url(&cfg.openai_compatible_base_url)?;
+    let norm_omniroute = validate_base_url(&cfg.omniroute_base_url)?;
     let norm_ollama = validate_base_url(&cfg.ollama_base_url)?;
     let norm_lmstudio = validate_base_url(&cfg.lmstudio_base_url)?;
     let norm_whisper = validate_base_url(&cfg.whisper_local_base_url)?;
     let norm_theme = normalize_theme(&cfg.theme);
     let norm_lang = normalize_stt_language(&cfg.stt_language);
+    let norm_stt = normalize_stt_spec(&cfg.stt, &cfg.provider);
+    let norm_wake = normalize_wake_phrase(&cfg.wake_phrase);
     let norm_rate_pct = clamp_tts_rate_pct(cfg.tts_rate_pct);
     let norm_volume = clamp_tts_volume(cfg.tts_volume);
     let (norm_w, norm_h) = clamp_window_dims(cfg.window_width, cfg.window_height);
@@ -565,7 +662,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
     let managed_root = ["provider", "decider", "stt", "stt_language", "live_provider", "drive_allowed", "app_notes"];
-    let managed_urls = ["openai-compatible", "ollama", "lmstudio", "whisper-local"];
+    let managed_urls = ["openai-compatible", "omniroute", "ollama", "lmstudio", "whisper-local"];
     let managed_ui = [
         "hotkey",
         "voice_hotkey",
@@ -583,6 +680,9 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         "confirm_app_launch",
         "overlay_enabled",
         "live_speak",
+        "wake_word_enabled",
+        "wake_phrase",
+        "wake_stay_hidden",
     ];
     for line in existing.lines() {
         let trimmed = line.trim();
@@ -608,6 +708,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         }
         for (k, v) in [
             ("openai-compatible", &norm_compat),
+            ("omniroute", &norm_omniroute),
             ("ollama", &norm_ollama),
             ("lmstudio", &norm_lmstudio),
             ("whisper-local", &norm_whisper),
@@ -639,6 +740,9 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("confirm_app_launch = {}", cfg.confirm_app_launch));
         dst.push(format!("overlay_enabled = {}", cfg.overlay_enabled));
         dst.push(format!("live_speak = {}", cfg.live_speak));
+        dst.push(format!("wake_word_enabled = {}", cfg.wake_word_enabled));
+        dst.push(format!("wake_phrase = {}", format_toml_string(&norm_wake)));
+        dst.push(format!("wake_stay_hidden = {}", cfg.wake_stay_hidden));
         *wrote = true;
     };
 
@@ -703,7 +807,7 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut out = Vec::new();
     out.push(format!("provider = {}", format_toml_string(&cfg.provider)));
     out.push(format!("decider = {}", format_toml_string(&cfg.decider)));
-    out.push(format!("stt = {}", format_toml_string(&cfg.stt)));
+    out.push(format!("stt = {}", format_toml_string(&norm_stt)));
     out.push(format!("stt_language = {}", format_toml_string(&norm_lang)));
     out.push(format!("live_provider = {}", format_toml_string(&cfg.live_provider)));
     out.push(format!("drive_allowed = {}", cfg.drive_allowed));
@@ -786,6 +890,19 @@ fn format_toml_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizes_legacy_stt_on_value_and_preserves_valid_specs() {
+        assert_eq!(normalize_stt_spec("on", "gemini:gemini-3.5-flash-lite"), "windows-native:sapi");
+        assert_eq!(normalize_stt_spec("local", "openai:gpt-5.4"), "windows-native:sapi");
+        assert_eq!(normalize_stt_spec("windows-native:sapi", "gemini:gemini-3.5-flash-lite"), "windows-native:sapi");
+        assert_eq!(normalize_stt_spec("off", "gemini:gemini-2.5-flash"), "off");
+        assert_eq!(normalize_stt_spec("whisper-local:whisper-1", "gemini:gemini-2.5-flash"), "whisper-local:whisper-1");
+        assert_eq!(normalize_stt_spec("gemini:gemini-3.5-flash-lite", "gemini:gemini-3.5-flash-lite"), "gemini:gemini-3.5-flash-lite");
+        assert_eq!(normalize_stt_spec("invalid_garbage", "openai:gpt-5"), "windows-native:sapi");
+        assert_eq!(normalize_wake_phrase("  Hey, Wingsuit! "), "hey wingsuit");
+        assert_eq!(normalize_wake_phrase(""), "hey wingsuit");
+    }
 
     #[test]
     fn config_round_trip_preserves_other_keys_and_sections() {

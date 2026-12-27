@@ -328,6 +328,67 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
     return buf.getvalue()
 
 
+def trim_silence_pcm(pcm: bytes, rate: int, threshold: int = 280, pad_ms: int = 80) -> bytes:
+    """Trim leading and trailing silence from mono 16-bit PCM while keeping small padding."""
+    if len(pcm) < 4 or rate <= 0:
+        return pcm
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    n = len(samples)
+    if n == 0:
+        return pcm
+    # Scan in 10ms frames for speed.
+    win = max(1, rate // 100)
+    first = -1
+    for i in range(0, n, win):
+        end = min(n, i + win)
+        chunk = samples[i:end]
+        if max(chunk) >= threshold or min(chunk) <= -threshold:
+            first = i
+            break
+    if first < 0:
+        return pcm
+    last = n
+    for i in range(n - 1, first - 1, -win):
+        start = max(first, i - win + 1)
+        chunk = samples[start : i + 1]
+        if max(chunk) >= threshold or min(chunk) <= -threshold:
+            last = i + 1
+            break
+    pad = int(rate * pad_ms / 1000)
+    s_idx = max(0, first - pad)
+    e_idx = min(n, last + pad)
+    if s_idx == 0 and e_idx == n:
+        return pcm
+    return samples[s_idx:e_idx].tobytes()
+
+
+def compact_wav(pcm: bytes, rate: int, target_rate: int = LOCAL_RATE) -> bytes:
+    """Trim silence and downsample mono PCM16 to compact 16kHz WAV for fast upload."""
+    from .sources import resample
+
+    trimmed = trim_silence_pcm(pcm, rate)
+    compact = resample(trimmed, rate, target_rate) if rate != target_rate else trimmed
+    return pcm_to_wav(compact, target_rate)
+
+
+_LOCAL_WHISPER_CLIENTS: dict[str, httpx.AsyncClient] = {}
+
+
+def _local_whisper_client(base_url: str, timeout_s: float) -> httpx.AsyncClient:
+    c = _LOCAL_WHISPER_CLIENTS.get(base_url)
+    if c is None or c.is_closed:
+        c = httpx.AsyncClient(
+            trust_env=False,
+            follow_redirects=False,
+            timeout=httpx.Timeout(timeout_s, connect=2.0),
+        )
+        _LOCAL_WHISPER_CLIENTS[base_url] = c
+    return c
+
+
 # Local OpenAI-compatible servers (LiteLLM, vLLM, faster-whisper-server, ...)
 # often run without a key, like the openai-compatible planner provider.
 KEYLESS_VENDORS = {"openai-compatible"}
@@ -364,7 +425,7 @@ class OpenAITranscription:
             f"{self.base_url}/audio/transcriptions",
             headers={"authorization": f"Bearer {self._key}"} if self._key else {},
             data=data,
-            files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
+            files={"file": ("audio.wav", compact_wav(pcm, rate), "audio/wav")},
             timeout=httpx.Timeout(30.0),
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
@@ -374,7 +435,7 @@ class OpenAITranscription:
 
 
 class GeminiTranscription:
-    _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
+    _PROMPT = "Transcribe verbatim. Output only the spoken words."
 
     def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
@@ -397,7 +458,12 @@ class GeminiTranscription:
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         if self.key_missing:
             raise MissingSTTKey(self.name)
-        audio_b64 = base64.b64encode(pcm_to_wav(pcm, rate)).decode("ascii")
+        audio_b64 = base64.b64encode(compact_wav(pcm, rate)).decode("ascii")
+        gen_cfg: dict = {"temperature": 0.0, "maxOutputTokens": 64}
+        # Only set thinkingBudget=0 for Gemini 2.5 models that support thinkingConfig;
+        # omit on 3.x/other models so they never return HTTP 400.
+        if self.model.startswith("gemini-2.5"):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         payload = {
             "contents": [
                 {
@@ -408,14 +474,14 @@ class GeminiTranscription:
                     ],
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+            "generationConfig": gen_cfg,
         }
         t0 = time.perf_counter()
         resp = await client(self.base_url).post(
             f"{self.base_url}/models/{self.model}:generateContent",
             headers={"x-goog-api-key": self._key, "content-type": "application/json"},
             json=payload,
-            timeout=httpx.Timeout(30.0),
+            timeout=httpx.Timeout(20.0),
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
@@ -477,16 +543,14 @@ class LocalWhisper(OpenAITranscription):
         )
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
-        from .sources import resample
-
         t0 = time.perf_counter()
         data = self.form()
         self.last_request = data
-        wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
+        wav = compact_wav(pcm, rate)
         url = f"{self.base_url}/audio/transcriptions"
         try:
-            async with self._client() as c:
-                resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
+            c = _local_whisper_client(self.base_url, self.timeout_s)
+            resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
         except httpx.TransportError as exc:
             # The message is the whole hint the app's 40-character overlay
             # shows; brain.log gets the detail. Only the loopback host and
@@ -682,7 +746,9 @@ async def transcribe_pcm_bytes(
                 "transliterated": False,
                 "capabilities": caps,
             }
+        t_stt = time.perf_counter()
         raw = await stt.transcribe(pcm, rate)
+        stt_ms = round((time.perf_counter() - t_stt) * 1000, 1)
         original = clean_transcript(raw)
         text = original
         transliterated = False
@@ -703,6 +769,7 @@ async def transcribe_pcm_bytes(
             "local": voice_stays_local(cfg),
             "language": active_lang,
             "transliterated": transliterated,
+            "stt_ms": stt_ms,
             "capabilities": caps,
         }
         if interp is not None:
@@ -746,10 +813,36 @@ def cli_main() -> int:
     p.add_argument("--stt", default=None)
     p.add_argument("--stt-language", default=None)
     p.add_argument("--capabilities", action="store_true", help="Print JSON language capabilities for --stt and exit")
+    p.add_argument("--daemon", action="store_true", help="Persistent keep-alive JSON-lines STT worker over stdin/stdout")
     args = p.parse_args()
     if args.capabilities:
         sys.stdout.write(json.dumps(stt_capabilities(args.stt or "")))
         return 0
+    if args.daemon:
+        async def _serve() -> int:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    req = json.loads(line)
+                    pcm_b = base64.b64decode(req.get("pcm_b64", ""))
+                    if len(pcm_b) > 24000 * 2 * 120:
+                        res = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}
+                    else:
+                        res = await transcribe_pcm_bytes(
+                            pcm_b,
+                            rate=int(req.get("rate") or args.rate),
+                            spec=req.get("stt") or args.stt,
+                            language=req.get("stt_language") if "stt_language" in req else args.stt_language,
+                        )
+                except Exception as exc:
+                    res = {"ok": False, "code": "daemon_error", "error": f"{type(exc).__name__}: {exc}"[:200]}
+                sys.stdout.write(json.dumps(res) + "\n")
+                sys.stdout.flush()
+            return 0
+
+        return asyncio.run(_serve())
     pcm = sys.stdin.buffer.read(24000 * 2 * 120 + 1)
     if len(pcm) > 24000 * 2 * 120:
         out = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}

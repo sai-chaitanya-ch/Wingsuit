@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateSolidBrush,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, FillRect, GetMonitorInfoW, HDC, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow,
+    MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -31,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ICONINFO, IDC_ARROW, IsWindowVisible, IsZoomed, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG,
     NCCALCSIZE_PARAMS, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SIZE_MAXIMIZED,
     SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME, SPI_GETWORKAREA, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
-    SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+    SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    ShowWindow,
     SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
     WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
     WM_HOTKEY, WM_LBUTTONUP,
@@ -63,14 +64,26 @@ const IDM_HISTORY: usize = 1004;
 const IDM_QUIT: usize = 1005;
 
 const PILL_W: i32 = 640;
-const PILL_H: i32 = 64;
+const PILL_H: i32 = 62;
+const VOICE_W: i32 = 680;
+const VOICE_H: i32 = 136;
+const EXEC_DRAWER_W: i32 = 412;
+const EXEC_DRAWER_H: i32 = 430;
 const MIN_PILL_W: i32 = 460;
 const MIN_PILL_H: i32 = 56;
 const MAX_PILL_W: i32 = 960;
-const MAX_PILL_H: i32 = 112;
+const MAX_PILL_H: i32 = 400;
 const MIN_DRAWER_W: i32 = 540;
 const MIN_DRAWER_H: i32 = 420;
-const RESIZE_INSET_DIP: f64 = 5.0;
+const RESIZE_INSET_DIP: f64 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellMode {
+    Pill,
+    Voice,
+    ExecDrawer,
+    Workspace,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -93,6 +106,8 @@ enum HostAction {
     SetMode {
         mode: String,
         #[serde(default)]
+        width: Option<i32>,
+        #[serde(default)]
         height: Option<i32>,
     },
     ResizeWindow {
@@ -102,6 +117,18 @@ enum HostAction {
     OpenUrl {
         url: String,
     },
+    PickExecutable {
+        #[serde(default)]
+        request_id: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    SetWakeIndicator {
+        active: bool,
+        #[serde(default)]
+        phrase: String,
+    },
+    ShowVoiceCapsule,
     PauseHotkeys,
     ResumeHotkeys,
 }
@@ -113,8 +140,11 @@ struct AppState {
     worker: WorkerHandle,
     events: Arc<Mutex<VecDeque<UiEvent>>>,
     expanded: bool,
+    shell_mode: ShellMode,
     pill_w: i32,
     pill_h: i32,
+    exec_w: i32,
+    exec_h: i32,
     drawer_w: i32,
     drawer_h: i32,
     logical_w: i32,
@@ -289,12 +319,21 @@ pub fn run() -> Result<(), String> {
                 HostAction::ToggleMaximize => toggle_maximize(hwnd),
                 HostAction::ResetPosition => reset_window_position(hwnd),
                 HostAction::SetView { view } => {
-                    let open = view != "home";
-                    set_workspace_mode(hwnd, open, None);
+                    let next = if view == "home" {
+                        ShellMode::Pill
+                    } else {
+                        ShellMode::Workspace
+                    };
+                    set_shell_mode(hwnd, next, None, None);
                 }
-                HostAction::SetMode { mode, height } => {
-                    let open = mode == "workspace";
-                    set_workspace_mode(hwnd, open, height);
+                HostAction::SetMode { mode, width, height } => {
+                    let next = match mode.as_str() {
+                        "workspace" => ShellMode::Workspace,
+                        "voice" => ShellMode::Voice,
+                        "drawer" => ShellMode::ExecDrawer,
+                        _ => ShellMode::Pill,
+                    };
+                    set_shell_mode(hwnd, next, width, height);
                 }
                 HostAction::ResizeWindow { width, height } => {
                     resize_current_mode(hwnd, width, height);
@@ -305,6 +344,34 @@ pub fn run() -> Result<(), String> {
                             .args(["/C", "start", "", &url])
                             .spawn();
                     }
+                }
+                HostAction::PickExecutable { request_id, title } => {
+                    let selected = pick_executable_dialog(hwnd, title.as_deref());
+                    post_to_ui(serde_json::json!({
+                        "type": "executable_picked",
+                        "request_id": request_id,
+                        "path": selected,
+                    }));
+                }
+                HostAction::SetWakeIndicator { active, phrase } => {
+                    let tip = STATE.with(|slot| {
+                        let mut b = slot.borrow_mut();
+                        let st = b.as_mut()?;
+                        st.status_prefix = if active {
+                            let label = if phrase.trim().is_empty() { "Hey Wingsuit" } else { phrase.trim() };
+                            format!("Listening for '{label}'")
+                        } else {
+                            "Ready".into()
+                        };
+                        Some(format_tray_tip(&st.status_prefix, &st.hotkeys))
+                    });
+                    if let Some(tip) = tip {
+                        update_tray_tooltip(&tip);
+                    }
+                }
+                HostAction::ShowVoiceCapsule => {
+                    set_shell_mode(hwnd, ShellMode::Voice, Some(VOICE_W), Some(VOICE_H));
+                    show_window(hwnd);
                 }
                 HostAction::PauseHotkeys => pause_hotkeys(hwnd),
                 HostAction::ResumeHotkeys => resume_hotkeys(hwnd),
@@ -324,8 +391,11 @@ pub fn run() -> Result<(), String> {
             worker,
             events,
             expanded: false,
+            shell_mode: ShellMode::Pill,
             pill_w: PILL_W,
             pill_h: PILL_H,
+            exec_w: EXEC_DRAWER_W,
+            exec_h: EXEC_DRAWER_H,
             drawer_w: init_drawer_w,
             drawer_h: init_drawer_h,
             logical_w: PILL_W,
@@ -421,10 +491,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let hdc = HDC(wparam.0 as *mut _);
             let mut rc = RECT::default();
             if unsafe { GetClientRect(hwnd, &mut rc) }.is_ok() {
-                let dark = STATE.with(|s| s.borrow().as_ref().is_none_or(|st| st.dark_mode));
-                let rgb = COLORREF(if dark { 0x0010_0D0C } else { 0x00F2_F5F5 });
+                // Paint transparent black so DWM Acrylic/Mica sheet shows behind WebView2.
                 unsafe {
-                    let brush = CreateSolidBrush(rgb);
+                    let brush = CreateSolidBrush(COLORREF(0x0000_0000));
                     let _ = FillRect(hdc, &rc, brush);
                     let _ = DeleteObject(brush.into());
                 }
@@ -439,7 +508,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let zoomed = kind == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd).as_bool() };
             let dpi = unsafe { GetDpiForWindow(hwnd).max(96) } as f64;
             let scale = dpi / 96.0;
-            let inset = if zoomed {
+            let is_workspace = STATE.with(|slot| slot.borrow().as_ref().is_some_and(|st| st.shell_mode == ShellMode::Workspace));
+            let inset = if zoomed || !is_workspace {
                 0
             } else {
                 (RESIZE_INSET_DIP * scale).round() as i32
@@ -471,6 +541,25 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             // messages pumped by `SetBounds` can never re-enter `BorrowMutError`.
             if let Some(wv) = wv {
                 wv.resize_bounds(inset, inset, (width - inset).max(1), (height - inset).max(1));
+            }
+            // Force a clean full-client DWM repaint so no stale backdrop ghost rect remains
+            // after resizing or maximizing between ShellMode states.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+                let _ = RedrawWindow(
+                    Some(hwnd),
+                    None,
+                    None,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                );
             }
             if notify_state {
                 post_to_ui(serde_json::json!({
@@ -562,12 +651,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 IDM_SETTINGS => {
                     show_window(hwnd);
-                    set_workspace_mode(hwnd, true, None);
+                    set_shell_mode(hwnd, ShellMode::Workspace, None, None);
                     post_to_ui(serde_json::json!({ "type": "navigate", "view": "settings" }));
                 }
                 IDM_HISTORY => {
                     show_window(hwnd);
-                    set_workspace_mode(hwnd, true, None);
+                    set_shell_mode(hwnd, ShellMode::Workspace, None, None);
                     post_to_ui(serde_json::json!({ "type": "navigate", "view": "history" }));
                 }
                 IDM_QUIT => unsafe {
@@ -901,29 +990,58 @@ fn reset_window_position(hwnd: HWND) {
     resize_window(hwnd, w, h);
 }
 
-fn set_workspace_mode(hwnd: HWND, open: bool, requested_pill_h: Option<i32>) {
+fn set_shell_mode(hwnd: HWND, mode: ShellMode, req_w: Option<i32>, req_h: Option<i32>) {
     let (changed, target_w, target_h) = STATE.with(|s| {
         let mut borrow = s.borrow_mut();
         let Some(st) = borrow.as_mut() else {
             return (false, PILL_W, PILL_H);
         };
-        let prev = st.expanded;
-        st.expanded = open;
-        if open {
-            st.logical_w = st.drawer_w;
-            st.logical_h = st.drawer_h;
-            (prev != open, st.drawer_w, st.drawer_h)
-        } else {
-            if let Some(h) = requested_pill_h {
-                st.pill_h = h.clamp(MIN_PILL_H, MAX_PILL_H);
+        let prev_mode = st.shell_mode;
+        let prev_w = st.logical_w;
+        let prev_h = st.logical_h;
+        st.shell_mode = mode;
+        st.expanded = mode == ShellMode::Workspace;
+        match mode {
+            ShellMode::Workspace => {
+                if let (Some(w), Some(h)) = (req_w, req_h) {
+                    let (cw, ch) = config::clamp_window_dims(w, h);
+                    st.drawer_w = cw;
+                    st.drawer_h = ch;
+                }
+                st.logical_w = st.drawer_w;
+                st.logical_h = st.drawer_h;
             }
-            st.logical_w = st.pill_w;
-            st.logical_h = st.pill_h;
-            (prev != open || requested_pill_h.is_some(), st.pill_w, st.pill_h)
+            ShellMode::Voice => {
+                let w = req_w.unwrap_or(VOICE_W).clamp(520, MAX_PILL_W);
+                let h = req_h.unwrap_or(VOICE_H).clamp(112, 220);
+                st.logical_w = w;
+                st.logical_h = h;
+            }
+            ShellMode::ExecDrawer => {
+                let w = req_w.unwrap_or(st.exec_w).clamp(360, 540);
+                let h = req_h.unwrap_or(st.exec_h).clamp(240, 580);
+                st.exec_w = w;
+                st.exec_h = h;
+                st.logical_w = w;
+                st.logical_h = h;
+            }
+            ShellMode::Pill => {
+                let w = req_w.unwrap_or(PILL_W).clamp(MIN_PILL_W, MAX_PILL_W);
+                let h = req_h.unwrap_or(PILL_H).clamp(MIN_PILL_H, MAX_PILL_H);
+                st.pill_w = w;
+                st.pill_h = h;
+                st.logical_w = w;
+                st.logical_h = h;
+            }
         }
+        (
+            prev_mode != mode || prev_w != st.logical_w || prev_h != st.logical_h,
+            st.logical_w,
+            st.logical_h,
+        )
     });
     if unsafe { IsZoomed(hwnd).as_bool() } {
-        if !open {
+        if mode != ShellMode::Workspace {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
@@ -933,6 +1051,30 @@ fn set_workspace_mode(hwnd: HWND, open: bool, requested_pill_h: Option<i32>) {
     }
     if changed {
         resize_window(hwnd, target_w, target_h);
+    }
+}
+
+fn pick_executable_dialog(hwnd: HWND, title: Option<&str>) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::UI::Shell::{
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+    };
+    // SAFETY: STA COM modal file open dialog owned by `hwnd`.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+        if let Some(t) = title.filter(|s| !s.trim().is_empty()) {
+            let _ = dialog.SetTitle(&HSTRING::from(t));
+        }
+        let _ = dialog.SetDefaultExtension(&HSTRING::from("exe"));
+        dialog.Show(Some(hwnd)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = pwstr.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(pwstr.0 as *const _));
+        s.filter(|p| !p.trim().is_empty())
     }
 }
 
@@ -1050,25 +1192,26 @@ fn resize_window(hwnd: HWND, req_w: i32, req_h: i32) {
     if unsafe { IsZoomed(hwnd).as_bool() } {
         return;
     }
-    let (expanded, user_moved, anchor_cx, anchor_bottom) = STATE.with(|s| {
+    let (shell_mode, user_moved, anchor_cx, anchor_bottom) = STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.programmatic_resize = true;
             st.logical_w = req_w;
             st.logical_h = req_h;
-            (st.expanded, st.user_moved, st.anchor_cx, st.anchor_bottom)
+            (st.shell_mode, st.user_moved, st.anchor_cx, st.anchor_bottom)
         } else {
-            (false, false, 0, 0)
+            (ShellMode::Pill, false, 0, 0)
         }
     });
 
-    // SAFETY: DPI & work area positioning keeping bottom/center anchored inside work area.
+    // SAFETY: DPI & work area positioning keeping bottom/center (or lower-right for ExecDrawer) anchored cleanly.
     unsafe {
         let dpi = GetDpiForWindow(hwnd).max(96) as f64;
         let scale = dpi / 96.0;
-        let (min_lw, max_lw, min_lh, max_lh) = if expanded {
-            (MIN_DRAWER_W, 1600, MIN_DRAWER_H, 1200)
-        } else {
-            (MIN_PILL_W, MAX_PILL_W, MIN_PILL_H, MAX_PILL_H)
+        let (min_lw, max_lw, min_lh, max_lh) = match shell_mode {
+            ShellMode::Workspace => (MIN_DRAWER_W, 1600, MIN_DRAWER_H, 1200),
+            ShellMode::ExecDrawer => (360, 560, 220, 620),
+            ShellMode::Voice => (520, MAX_PILL_W, 112, 240),
+            ShellMode::Pill => (MIN_PILL_W, MAX_PILL_W, MIN_PILL_H, MAX_PILL_H),
         };
         let clamped_w = req_w.clamp(min_lw, max_lw);
         let clamped_h = req_h.clamp(min_lh, max_lh);
@@ -1095,7 +1238,11 @@ fn resize_window(hwnd: HWND, req_w: i32, req_h: i32) {
         let w = w.clamp(min_phys_w, max_w);
         let h = h.clamp(min_phys_h, max_h);
 
-        let (raw_x, raw_y) = if user_moved {
+        let (raw_x, raw_y) = if shell_mode == ShellMode::ExecDrawer && !user_moved {
+            (wa.right - w - margin, wa.bottom - h - margin)
+        } else if shell_mode == ShellMode::Workspace && !user_moved {
+            ((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2)
+        } else if user_moved {
             (anchor_cx - w / 2, anchor_bottom - h)
         } else {
             ((wa.left + wa.right - w) / 2, wa.bottom - h - margin)
@@ -1121,14 +1268,37 @@ fn resize_window(hwnd: HWND, req_w: i32, req_h: i32) {
     });
 }
 
+#[repr(C)]
+struct DwmMargins {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: *const DwmMargins) -> windows::core::HRESULT;
+}
+
 fn apply_window_chrome(hwnd: HWND, dark_mode: bool) {
-    // DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33 (DWMWCP_ROUND = 2)
-    // DWMWA_BORDER_COLOR = 34
+    // DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+    // DWMWA_WINDOW_CORNER_PREFERENCE = 33 (DWMWCP_ROUND = 2)
+    // DWMWA_BORDER_COLOR = 34 (DWMWA_COLOR_NONE = 0xFFFFFFFE removes bright grey/white outer rim)
+    // DWMWA_SYSTEMBACKDROP_TYPE = 38 (0 = None: prevents stale Win11 Acrylic ghost rect on WS_POPUP resize/maximize)
     let dark_val: i32 = if dark_mode { 1 } else { 0 };
     let round_val: i32 = 2;
-    let border: COLORREF = COLORREF(if dark_mode { 0x002B_2522 } else { 0x00DC_E0E2 });
-    // SAFETY: standard DWM attributes; ignored harmlessly on older builds.
+    let backdrop_val: i32 = 0;
+    let border: COLORREF = COLORREF(0xFFFF_FFFE);
+    let margins = DwmMargins {
+        left: -1,
+        right: -1,
+        top: -1,
+        bottom: -1,
+    };
+    // SAFETY: standard DWM attributes; ignored harmlessly on older Windows builds.
     unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         let _ = DwmSetWindowAttribute(
             hwnd,
             windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20),
@@ -1146,6 +1316,21 @@ fn apply_window_chrome(hwnd: HWND, dark_mode: bool) {
             windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
             &border as *const _ as *const _,
             std::mem::size_of::<COLORREF>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(38),
+            &backdrop_val as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
 }

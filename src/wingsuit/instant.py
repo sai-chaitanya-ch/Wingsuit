@@ -229,6 +229,92 @@ _HINGLISH_PHRASES: dict[str, tuple[str, str]] = {
 _HINGLISH_OPEN_RE = re.compile(r"^(.+?)\s+(?:kholo|khol\s+do|open\s+karo|open\s+kar\s+do)$", re.I)
 _HINGLISH_TASKY = re.compile(r"\b(aur|phir|fir|mein|par|ya|ke|ka|ki|liye)\b", re.I)
 
+_WINDOW_APPS = {
+    "chrome": "chrome.exe",
+    "google chrome": "chrome.exe",
+    "edge": "msedge.exe",
+    "msedge": "msedge.exe",
+    "microsoft edge": "msedge.exe",
+    "browser": "msedge.exe",
+    "firefox": "firefox.exe",
+    "brave": "brave.exe",
+    "notepad": "notepad.exe",
+    "calculator": "calculatorapp.exe",
+    "calc": "calculatorapp.exe",
+    "files": "explorer.exe",
+    "explorer": "explorer.exe",
+    "vscode": "code.exe",
+    "vs code": "code.exe",
+    "code": "code.exe",
+    "word": "winword.exe",
+    "excel": "excel.exe",
+    "slack": "slack.exe",
+    "spotify": "spotify.exe",
+}
+
+
+@dataclass(frozen=True)
+class WindowAction:
+    op: str  # minimize | maximize | restore | snap_left | snap_right | close
+    app: str
+    exe_name: str
+    requires_confirm: bool
+
+
+def interpret_window_command(text: str) -> WindowAction | None:
+    """Parse English or Roman Hinglish window-control requests.
+
+    ``close`` always sets ``requires_confirm=True``; Wingsuit itself is never matched.
+    """
+    if not isinstance(text, str):
+        return None
+    s = " ".join(text.strip().lower().rstrip(".!?").split())
+    if not s:
+        return None
+    for prefix, op in (
+        ("minimize ", "minimize"),
+        ("minimise ", "minimize"),
+        ("maximize ", "maximize"),
+        ("maximise ", "maximize"),
+        ("restore ", "restore"),
+        ("close ", "close"),
+    ):
+        if s.startswith(prefix):
+            name = s[len(prefix) :].removeprefix("the ").removesuffix(" window").strip()
+            if name in _WINDOW_APPS:
+                return WindowAction(op=op, app=name, exe_name=_WINDOW_APPS[name], requires_confirm=op == "close")
+    for prefix in ("snap ", "move ", "put "):
+        if s.startswith(prefix):
+            rest = s[len(prefix) :].removeprefix("the ")
+            for suffix, op in (
+                (" to the left side", "snap_left"),
+                (" to the right side", "snap_right"),
+                (" to the left", "snap_left"),
+                (" to the right", "snap_right"),
+                (" left side", "snap_left"),
+                (" right side", "snap_right"),
+                (" left", "snap_left"),
+                (" right", "snap_right"),
+            ):
+                if rest.endswith(suffix):
+                    name = rest[: -len(suffix)].removesuffix(" window").strip()
+                    if name in _WINDOW_APPS:
+                        return WindowAction(op=op, app=name, exe_name=_WINDOW_APPS[name], requires_confirm=False)
+    for suffix, op in (
+        (" band kar do", "close"),
+        (" band karo", "close"),
+        (" minimize karo", "minimize"),
+        (" maximize karo", "maximize"),
+        (" restore karo", "restore"),
+        (" left mein lagao", "snap_left"),
+        (" right mein lagao", "snap_right"),
+    ):
+        if s.endswith(suffix):
+            name = s[: -len(suffix)].removesuffix(" ko").strip()
+            if name in _WINDOW_APPS:
+                return WindowAction(op=op, app=name, exe_name=_WINDOW_APPS[name], requires_confirm=op == "close")
+    return None
+
 
 def _default_browser_name(platform: str | None) -> str:
     plat = resolve_platform(platform)

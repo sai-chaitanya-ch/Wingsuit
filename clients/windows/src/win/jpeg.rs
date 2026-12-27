@@ -5,9 +5,9 @@ use std::mem::ManuallyDrop;
 
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGRA,
-    IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
+    GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameEncode, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, IPropertyBag2, PROPBAG2};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
@@ -94,6 +94,49 @@ impl Jpeg {
             out.truncate(read as usize);
             if out.len() < 4 || out[..2] != [0xFF, 0xD8] {
                 return Err("jpeg: encoder wrote no JPEG".into());
+            }
+            Ok(out)
+        }
+    }
+
+    pub fn encode_png(&self, img: &Bgra) -> Result<Vec<u8>, String> {
+        let stride = img.width.checked_mul(4).ok_or("png: stride overflow")?;
+        // SAFETY: valid WIC COM calls on the initialized thread apartment.
+        unsafe {
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(err("png stream"))?;
+            let encoder = self
+                .factory
+                .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
+                .map_err(err("png encoder"))?;
+            encoder
+                .Initialize(&stream, WICBitmapEncoderNoCache)
+                .map_err(err("png init"))?;
+            let mut frame: Option<IWICBitmapFrameEncode> = None;
+            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut()).map_err(err("png frame"))?;
+            let frame = frame.ok_or("png: no frame")?;
+            frame.Initialize(None).map_err(err("png frame init"))?;
+            frame.SetSize(img.width, img.height).map_err(err("png size"))?;
+            let mut format: GUID = GUID_WICPixelFormat32bppBGRA;
+            frame.SetPixelFormat(&mut format).map_err(err("png format"))?;
+            frame
+                .WritePixels(img.height, stride, &img.data)
+                .map_err(err("png pixels"))?;
+            frame.Commit().map_err(err("png frame commit"))?;
+            encoder.Commit().map_err(err("png commit"))?;
+
+            let mut stat = STATSTG::default();
+            stream.Stat(&mut stat, STATFLAG_NONAME).map_err(err("png stat"))?;
+            let len = usize::try_from(stat.cbSize).map_err(|_| "png: too large")?;
+            stream.Seek(0, STREAM_SEEK_SET, None).map_err(err("png seek"))?;
+            let mut out = vec![0u8; len];
+            let mut read = 0u32;
+            stream
+                .Read(out.as_mut_ptr().cast(), len as u32, Some(&mut read))
+                .ok()
+                .map_err(err("png read"))?;
+            out.truncate(read as usize);
+            if out.len() < 8 || &out[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Err("png: encoder wrote invalid PNG".into());
             }
             Ok(out)
         }

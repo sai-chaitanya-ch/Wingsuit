@@ -11,7 +11,7 @@ use wingsuit_client_core::plan::Mapping;
 
 pub const MAX_OVERLAY_ITEMS: usize = 24;
 pub const MAX_KEPT_ITEMS: usize = 8;
-pub const DEFAULT_TTL_MS: u64 = 6_000;
+pub const DEFAULT_TTL_MS: u64 = 8_000;
 pub const RIPPLE_DURATION_MS: u64 = 520;
 pub const MAX_STEP_NUMBER: u8 = 99;
 

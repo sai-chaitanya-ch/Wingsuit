@@ -27,10 +27,14 @@ pub mod frame;
 pub mod hooks;
 pub mod keys;
 pub mod launcher;
+pub mod ocr;
 pub mod overlay;
+pub mod routing;
 pub mod tts;
 pub mod uia;
+pub mod window_ctl;
 pub mod winlist;
+pub mod workflows;
 
 #[cfg(windows)]
 pub mod win;

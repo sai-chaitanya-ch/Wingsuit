@@ -48,6 +48,8 @@ pub struct SaveSettingsPayload {
     #[serde(default)]
     pub openai_compatible_base_url: String,
     #[serde(default)]
+    pub omniroute_base_url: String,
+    #[serde(default)]
     pub ollama_base_url: String,
     #[serde(default)]
     pub lmstudio_base_url: String,
@@ -85,6 +87,16 @@ pub struct SaveSettingsPayload {
     pub confirm_app_launch: Option<bool>,
     #[serde(default)]
     pub overlay_enabled: Option<bool>,
+    #[serde(default)]
+    pub live_provider: Option<String>,
+    #[serde(default)]
+    pub live_speak: Option<bool>,
+    #[serde(default)]
+    pub wake_word_enabled: Option<bool>,
+    #[serde(default)]
+    pub wake_phrase: Option<String>,
+    #[serde(default)]
+    pub wake_stay_hidden: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,6 +228,131 @@ pub enum UiCommand {
         enabled: bool,
     },
     LiveInterrupt,
+    SaveScreenshot {
+        #[serde(default)]
+        target_app: Option<String>,
+    },
+    RunLocalOcr {
+        #[serde(default)]
+        target_app: Option<String>,
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        language: String,
+    },
+    ListOcrLanguages,
+    WindowAction {
+        app: String,
+        op: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
+    LoadWorkflows,
+    SaveWorkflow {
+        workflow: crate::workflows::Workflow,
+    },
+    DeleteWorkflow {
+        id: String,
+    },
+    RoutingGetPreferences {
+        #[serde(default)]
+        request_id: Option<String>,
+    },
+    RoutingGetDiscoveredApps {
+        #[serde(default)]
+        request_id: Option<String>,
+        #[serde(default)]
+        force_rescan: bool,
+    },
+    RoutingUpsertWebsiteMapping {
+        #[serde(default)]
+        request_id: Option<String>,
+        mapping: crate::routing::WebsiteMapping,
+    },
+    RoutingDeleteWebsiteMapping {
+        #[serde(default)]
+        request_id: Option<String>,
+        id: String,
+    },
+    RoutingUpsertAppMapping {
+        #[serde(default)]
+        request_id: Option<String>,
+        mapping: crate::routing::AppMapping,
+    },
+    RoutingDeleteAppMapping {
+        #[serde(default)]
+        request_id: Option<String>,
+        id: String,
+    },
+    RoutingSetDefaultBrowser {
+        #[serde(default)]
+        request_id: Option<String>,
+        #[serde(alias = "browserId")]
+        browser_id: String,
+        #[serde(default)]
+        profile: Option<String>,
+    },
+    RoutingTestLaunch {
+        #[serde(default)]
+        request_id: Option<String>,
+        #[serde(rename = "targetType", alias = "target_type")]
+        target_type: String,
+        id: String,
+        #[serde(default, alias = "manualPath")]
+        manual_path: Option<String>,
+    },
+    RoutingResolveAndRun {
+        #[serde(default)]
+        request_id: Option<String>,
+        text: String,
+        #[serde(default)]
+        mode: String,
+        #[serde(default, alias = "targetApp")]
+        target_app: Option<String>,
+        #[serde(default, alias = "driveConsented")]
+        drive_consented: bool,
+    },
+    RoutingResetPreferences {
+        #[serde(default)]
+        request_id: Option<String>,
+    },
+    WakeProbeAudio {
+        pcm_b64: String,
+        #[serde(default)]
+        wake_phrase: String,
+        #[serde(default)]
+        stay_hidden: bool,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        target_app: Option<String>,
+        #[serde(default)]
+        drive_consented: bool,
+    },
+    LoadStartupDashboard,
+    SaveStartupSequence {
+        sequence: win::startup::StartupSequence,
+    },
+    RunStartupSequence,
+    ServiceAction {
+        id: String,
+        action: String,
+    },
+    SaveWifiConfig {
+        config: win::wifi::WifiPortalConfig,
+        #[serde(default)]
+        password: Option<String>,
+    },
+    CheckWifiStatus,
+    RunWifiLogin,
+    SaveAgendaConfig {
+        config: win::agenda::AgendaConfig,
+        #[serde(default)]
+        ical_url: Option<String>,
+        #[serde(default)]
+        gmail_password: Option<String>,
+    },
+    RefreshAgenda,
 }
 
 fn default_live_speak_true() -> bool {
@@ -373,7 +510,107 @@ pub enum UiEvent {
         text: String,
         is_final: bool,
     },
+    LiveOcrUpdated {
+        language: String,
+        word_count: usize,
+        text_preview: String,
+        cached: bool,
+        warning: Option<String>,
+    },
     LiveAudioClear,
+    ScreenshotSaved {
+        ok: bool,
+        path: Option<String>,
+        message: String,
+    },
+    LocalOcrResult {
+        ok: bool,
+        language: String,
+        warning: Option<String>,
+        word_count: usize,
+        text_preview: String,
+        matches: Vec<crate::ocr::OcrMatch>,
+        available_languages: Vec<crate::ocr::OcrLanguageInfo>,
+        error: Option<String>,
+    },
+    OcrLanguagesList {
+        languages: Vec<crate::ocr::OcrLanguageInfo>,
+        error: Option<String>,
+    },
+    WindowActionResult {
+        ok: bool,
+        app: String,
+        op: String,
+        message: String,
+    },
+    WorkflowsUpdated {
+        workflows: Vec<crate::workflows::Workflow>,
+        message: Option<String>,
+        error: Option<String>,
+    },
+    RoutingPreferences {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        preferences: crate::routing::RoutingPreferences,
+        error: Option<String>,
+    },
+    RoutingDiscoveredApps {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        cache: crate::routing::AppDiscoveryCache,
+        error: Option<String>,
+    },
+    RoutingTestLaunchResult {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        result: crate::routing::TestLaunchResult,
+    },
+    RoutingResolved {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        result: crate::routing::RoutingResult,
+    },
+    WakeTriggered {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        stayed_hidden: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<crate::routing::RoutingResult>,
+    },
+    StartupDashboard {
+        sequence: win::startup::StartupSequence,
+        services: Vec<win::startup::ServiceStatus>,
+        wifi: win::wifi::WifiStatus,
+        wifi_config: win::wifi::WifiPortalConfig,
+        wifi_has_secret: bool,
+        agenda: win::agenda::AgendaSnapshot,
+        agenda_config: win::agenda::AgendaConfig,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    StartupStep {
+        id: String,
+        ok: bool,
+        message: String,
+    },
+    WifiStatusUpdated {
+        status: win::wifi::WifiStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    AgendaUpdated {
+        snapshot: win::agenda::AgendaSnapshot,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    QuickModeSwitched {
+        mode: String,
+        label: String,
+    },
+    ObservationState {
+        observing: bool,
+        reason: String,
+    },
     ErrorToast {
         message: String,
     },
@@ -682,6 +919,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
             match cmd {
                 UiCommand::Init => {
                     let cfg = load_app_config();
+                    // Auto-persist migrated config when legacy/deprecated `stt` was corrected on load.
+                    if let Some(p) = config::config_path()
+                        && let Ok(raw) = std::fs::read_to_string(&p)
+                        && (raw.contains("stt = \"on\"")
+                            || raw.contains("stt=\"on\"")
+                            || raw.contains("gemini:gemini-2.5-flash-lite"))
+                    {
+                        let _ = config::save_config_to(&p, &cfg);
+                    }
                     let note = ensure_brain(&mut brain_hold, &notify);
                     let (status, bnote) = match note {
                         Ok(n) => ("connected".to_string(), n),
@@ -700,6 +946,24 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         hotkeys,
                     });
                     maybe_discover_loopback_models(&cfg, &notify);
+                    // Run Windows browser & installed-app discovery asynchronously on startup.
+                    let cfg_init = cfg.clone();
+                    let notify_init = notify.clone();
+                    std::thread::spawn(move || {
+                        if let Some(p) = crate::routing::preferences_path() {
+                            let _ = crate::routing::load_or_init_preferences(&p);
+                        }
+                        let _ = win::routing::discover_and_cache();
+                        if cfg_init.stt.starts_with("windows-native") {
+                            win::sapi_stt::prewarm(cfg_init.wake_phrase.clone());
+                        }
+                        let seq = win::startup::load_sequence();
+                        if seq.auto_run_on_launch {
+                            win::startup::run_enabled_sequence(cfg_init.wake_phrase.clone(), move |id, ok, message| {
+                                notify_init(UiEvent::StartupStep { id, ok, message });
+                            });
+                        }
+                    });
                 }
                 UiCommand::RefreshApps => {
                     notify(UiEvent::AppsList { apps: shareable_apps() });
@@ -799,6 +1063,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         stt,
                         drive_allowed,
                         openai_compatible_base_url,
+                        omniroute_base_url,
                         ollama_base_url,
                         lmstudio_base_url,
                         whisper_local_base_url,
@@ -818,9 +1083,21 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         app_launch_enabled: requested_app_launch,
                         confirm_app_launch: requested_confirm_launch,
                         overlay_enabled: requested_overlay_enabled,
+                        live_provider: requested_live_provider,
+                        live_speak: requested_live_speak,
+                        wake_word_enabled: requested_wake_enabled,
+                        wake_phrase: requested_wake_phrase,
+                        wake_stay_hidden: requested_wake_hidden,
                     } = *settings;
                     let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
+                        Ok(u) => u,
+                        Err(e) => {
+                            notify(UiEvent::ErrorToast { message: e });
+                            continue;
+                        }
+                    };
+                    let omniroute_url = match config::validate_base_url(&omniroute_base_url) {
                         Ok(u) => u,
                         Err(e) => {
                             notify(UiEvent::ErrorToast { message: e });
@@ -888,6 +1165,25 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     let next_app_launch = requested_app_launch.unwrap_or(prev_cfg.app_launch_enabled);
                     let next_confirm_launch = requested_confirm_launch.unwrap_or(prev_cfg.confirm_app_launch);
                     let next_overlay_enabled = requested_overlay_enabled.unwrap_or(prev_cfg.overlay_enabled);
+                    let next_live_provider = requested_live_provider
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| prev_cfg.live_provider.clone());
+                    if !is_supported_live_provider(&next_live_provider) {
+                        notify(UiEvent::ErrorToast {
+                            message: format!(
+                                "Unsupported Live provider '{next_live_provider}'. Choose gemini-live:gemini-live-1 or gemini-live:gemini-4-live."
+                            ),
+                        });
+                        continue;
+                    }
+                    let next_live_speak = requested_live_speak.unwrap_or(prev_cfg.live_speak);
+                    let next_wake_enabled = requested_wake_enabled.unwrap_or(prev_cfg.wake_word_enabled);
+                    let next_wake_phrase = requested_wake_phrase
+                        .as_deref()
+                        .map(config::normalize_wake_phrase)
+                        .unwrap_or_else(|| prev_cfg.wake_phrase.clone());
+                    let next_wake_hidden = requested_wake_hidden.unwrap_or(prev_cfg.wake_stay_hidden);
                     if let Some(ov) = shared_w.overlay() {
                         ov.set_enabled(next_overlay_enabled);
                     }
@@ -908,13 +1204,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if !speech_output {
                         shared_w.stop_speech();
                     }
+                    let norm_stt = config::normalize_stt_spec(&stt, &provider);
                     let cfg = AppConfig {
                         provider: provider.trim().to_string(),
                         decider: decider.trim().to_string(),
-                        stt: stt.trim().to_string(),
+                        stt: norm_stt,
                         stt_language: next_stt_language,
                         drive_allowed,
                         openai_compatible_base_url: compat_url,
+                        omniroute_base_url: omniroute_url,
                         ollama_base_url: ollama_url,
                         lmstudio_base_url: lmstudio_url,
                         whisper_local_base_url: whisper_url,
@@ -934,8 +1232,11 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         confirm_app_launch: next_confirm_launch,
                         app_notes: prev_cfg.app_notes,
                         overlay_enabled: next_overlay_enabled,
-                        live_provider: prev_cfg.live_provider,
-                        live_speak: prev_cfg.live_speak,
+                        live_provider: next_live_provider,
+                        live_speak: next_live_speak,
+                        wake_word_enabled: next_wake_enabled,
+                        wake_phrase: next_wake_phrase,
+                        wake_stay_hidden: next_wake_hidden,
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
@@ -1284,6 +1585,543 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         }
                     }
                 }
+                UiCommand::SaveScreenshot { target_app } => {
+                    let res = win::screenshot::save_local_screenshot(target_app.as_deref());
+                    match res {
+                        Ok(path) => {
+                            let s = path.to_string_lossy().to_string();
+                            notify(UiEvent::ScreenshotSaved {
+                                ok: true,
+                                path: Some(s.clone()),
+                                message: format!("Screenshot saved locally: {s}"),
+                            });
+                        }
+                        Err(e) => {
+                            notify(UiEvent::ScreenshotSaved {
+                                ok: false,
+                                path: None,
+                                message: e,
+                            });
+                        }
+                    }
+                }
+                UiCommand::ListOcrLanguages => match win::ocr::list_ocr_languages() {
+                    Ok(languages) => notify(UiEvent::OcrLanguagesList { languages, error: None }),
+                    Err(e) => notify(UiEvent::OcrLanguagesList {
+                        languages: Vec::new(),
+                        error: Some(e),
+                    }),
+                },
+                UiCommand::RunLocalOcr {
+                    target_app,
+                    query,
+                    language,
+                } => {
+                    let available_languages = win::ocr::list_ocr_languages().unwrap_or_default();
+                    let cfg = load_app_config();
+                    let lang_hint = if language.trim().is_empty() {
+                        match cfg.stt_language.as_str() {
+                            "en" => "en-US",
+                            "hi" | "hi-Latn" => "hi-IN",
+                            _ => "auto",
+                        }
+                    } else {
+                        language.as_str()
+                    };
+                    let cancel_flag = &shared_w.stop_requested;
+                    let is_cancelled = || cancel_flag.load(Ordering::SeqCst);
+                    match win::ocr::ocr_current_frame(target_app.as_deref(), lang_hint, &is_cancelled) {
+                        Ok(report) => {
+                            let matches = crate::ocr::find_text_matches(&report.words, &query, 8);
+                            let preview = crate::ocr::truncate_preview(&report.text, 280);
+                            notify(UiEvent::LocalOcrResult {
+                                ok: true,
+                                language: report.language,
+                                warning: report.warning,
+                                word_count: report.words.len(),
+                                text_preview: preview,
+                                matches,
+                                available_languages,
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            notify(UiEvent::LocalOcrResult {
+                                ok: false,
+                                language: String::new(),
+                                warning: None,
+                                word_count: 0,
+                                text_preview: String::new(),
+                                matches: Vec::new(),
+                                available_languages,
+                                error: Some(e),
+                            });
+                        }
+                    }
+                }
+                UiCommand::WindowAction { app, op, confirmed } => {
+                    let Some(parsed_op) = crate::window_ctl::WindowOp::parse(&op) else {
+                        notify(UiEvent::WindowActionResult {
+                            ok: false,
+                            app,
+                            op,
+                            message: "Unsupported window action.".into(),
+                        });
+                        continue;
+                    };
+                    if parsed_op.requires_confirm() && !confirmed {
+                        notify(UiEvent::WindowActionResult {
+                            ok: false,
+                            app,
+                            op: parsed_op.as_str().into(),
+                            message: "Closing a window requires explicit user confirmation.".into(),
+                        });
+                        continue;
+                    }
+                    match win::window_ctl::execute(&app, parsed_op) {
+                        Ok(msg) => notify(UiEvent::WindowActionResult {
+                            ok: true,
+                            app,
+                            op: parsed_op.as_str().into(),
+                            message: msg,
+                        }),
+                        Err(e) => notify(UiEvent::WindowActionResult {
+                            ok: false,
+                            app,
+                            op: parsed_op.as_str().into(),
+                            message: e,
+                        }),
+                    }
+                }
+                UiCommand::LoadWorkflows => {
+                    let items = crate::workflows::workflows_path()
+                        .map(|p| crate::workflows::load_from(&p))
+                        .unwrap_or_default();
+                    notify(UiEvent::WorkflowsUpdated {
+                        workflows: items,
+                        message: None,
+                        error: None,
+                    });
+                }
+                UiCommand::SaveWorkflow { workflow } => {
+                    let Some(path) = crate::workflows::workflows_path() else {
+                        notify(UiEvent::WorkflowsUpdated {
+                            workflows: Vec::new(),
+                            message: None,
+                            error: Some("Home directory unavailable.".into()),
+                        });
+                        continue;
+                    };
+                    match crate::workflows::upsert_in(&path, workflow) {
+                        Ok(items) => notify(UiEvent::WorkflowsUpdated {
+                            workflows: items,
+                            message: Some("Workflow saved locally to ~/.wingsuit/workflows.json.".into()),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::WorkflowsUpdated {
+                            workflows: crate::workflows::load_from(&path),
+                            message: None,
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::DeleteWorkflow { id } => {
+                    let Some(path) = crate::workflows::workflows_path() else {
+                        continue;
+                    };
+                    match crate::workflows::delete_from(&path, &id) {
+                        Ok(items) => notify(UiEvent::WorkflowsUpdated {
+                            workflows: items,
+                            message: Some("Workflow deleted.".into()),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::WorkflowsUpdated {
+                            workflows: crate::workflows::load_from(&path),
+                            message: None,
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::LoadStartupDashboard => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        emit_startup_dashboard(&notify_s, None);
+                    });
+                }
+                UiCommand::SaveStartupSequence { mut sequence } => {
+                    let notify_s = notify.clone();
+                    let msg = match win::startup::save_sequence(&mut sequence) {
+                        Ok(()) => "Startup sequence saved.".into(),
+                        Err(e) => format!("Failed to save startup sequence: {e}"),
+                    };
+                    std::thread::spawn(move || {
+                        emit_startup_dashboard(&notify_s, Some(msg));
+                    });
+                }
+                UiCommand::RunStartupSequence => {
+                    let wake_p = load_app_config().wake_phrase;
+                    let notify_s = notify.clone();
+                    let notify_step = notify.clone();
+                    win::startup::run_enabled_sequence(wake_p, move |id, ok, message| {
+                        notify_step(UiEvent::StartupStep { id, ok, message });
+                    });
+                    notify_s(UiEvent::StartupStep {
+                        id: "sequence".into(),
+                        ok: true,
+                        message: "Running enabled startup sequence in priority order…".into(),
+                    });
+                }
+                UiCommand::ServiceAction { id, action } => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        let msg = match action.as_str() {
+                            "stop_all" => format!("Stopped {} managed service(s).", win::startup::stop_all()),
+                            "stop" => win::startup::stop_task(&id).unwrap_or_else(|e| e),
+                            "restart" => {
+                                let _ = win::startup::stop_task(&id);
+                                std::thread::sleep(Duration::from_millis(300));
+                                let seq = win::startup::load_sequence();
+                                seq.tasks
+                                    .iter()
+                                    .find(|t| t.id == id)
+                                    .map(|t| win::startup::start_task(t).unwrap_or_else(|e| e))
+                                    .unwrap_or_else(|| format!("Unknown service '{id}'"))
+                            }
+                            _ => {
+                                let seq = win::startup::load_sequence();
+                                seq.tasks
+                                    .iter()
+                                    .find(|t| t.id == id)
+                                    .map(|t| win::startup::start_task(t).unwrap_or_else(|e| e))
+                                    .unwrap_or_else(|| format!("Unknown service '{id}'"))
+                            }
+                        };
+                        emit_startup_dashboard(&notify_s, Some(msg));
+                    });
+                }
+                UiCommand::SaveWifiConfig { mut config, password } => {
+                    if let Some(pw) = password.filter(|s| !s.trim().is_empty())
+                        && let Err(e) = win::wifi::save_portal_secret(&pw)
+                    {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    let msg = match win::wifi::save_config(&mut config) {
+                        Ok(()) => "Wi-Fi & captive portal settings saved.".into(),
+                        Err(e) => e,
+                    };
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        emit_startup_dashboard(&notify_s, Some(msg));
+                    });
+                }
+                UiCommand::CheckWifiStatus => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        let status = win::wifi::check_status();
+                        let m = status.message.clone();
+                        notify_s(UiEvent::WifiStatusUpdated {
+                            status,
+                            message: Some(m),
+                        });
+                    });
+                }
+                UiCommand::RunWifiLogin => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        let res = win::wifi::run_auto_connect_and_portal();
+                        let status = win::wifi::check_status();
+                        notify_s(UiEvent::WifiStatusUpdated {
+                            status,
+                            message: Some(res.unwrap_or_else(|e| e)),
+                        });
+                    });
+                }
+                UiCommand::SaveAgendaConfig {
+                    config,
+                    ical_url,
+                    gmail_password,
+                } => {
+                    if let Some(u) = ical_url.filter(|s| !s.trim().is_empty())
+                        && let Err(e) = creds::save_custom(win::agenda::ICAL_URL_ACCOUNT, &u)
+                    {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    if let Some(pw) = gmail_password.filter(|s| !s.trim().is_empty())
+                        && let Err(e) = creds::save_custom(win::agenda::GMAIL_APP_PASSWORD_ACCOUNT, &pw)
+                    {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    let msg = match win::agenda::save_config(&config) {
+                        Ok(()) => "Connected account preferences saved.".into(),
+                        Err(e) => e,
+                    };
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        emit_startup_dashboard(&notify_s, Some(msg));
+                    });
+                }
+                UiCommand::RefreshAgenda => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || match win::agenda::refresh_cached_agenda() {
+                        Ok(snapshot) => {
+                            let m = snapshot.note.clone();
+                            notify_s(UiEvent::AgendaUpdated {
+                                snapshot,
+                                message: Some(m),
+                            });
+                        }
+                        Err(e) => notify_s(UiEvent::AgendaUpdated {
+                            snapshot: win::agenda::load_cached(),
+                            message: Some(e),
+                        }),
+                    });
+                }
+                UiCommand::RoutingGetPreferences { request_id } => {
+                    let prefs = crate::routing::preferences_path()
+                        .map(|p| crate::routing::load_or_init_preferences(&p))
+                        .unwrap_or_default();
+                    let cache = win::routing::load_cached_discovery();
+                    notify(UiEvent::RoutingPreferences {
+                        request_id,
+                        preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                        error: None,
+                    });
+                }
+                UiCommand::RoutingGetDiscoveredApps {
+                    request_id,
+                    force_rescan,
+                } => {
+                    let cached = if force_rescan {
+                        None
+                    } else {
+                        let c = win::routing::load_cached_discovery();
+                        (!c.browsers.is_empty() || !c.apps.is_empty()).then_some(c)
+                    };
+                    if let Some(cache) = cached {
+                        notify(UiEvent::RoutingDiscoveredApps {
+                            request_id,
+                            cache,
+                            error: None,
+                        });
+                    } else {
+                        let notify_scan = Arc::clone(&notify);
+                        std::thread::spawn(move || {
+                            let cache = win::routing::discover_and_cache();
+                            notify_scan(UiEvent::RoutingDiscoveredApps {
+                                request_id,
+                                cache,
+                                error: None,
+                            });
+                        });
+                    }
+                }
+                UiCommand::RoutingUpsertWebsiteMapping { request_id, mapping } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::default_preferences(),
+                            error: Some("Home directory unavailable.".into()),
+                        });
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::upsert_website_mapping_at(&path, mapping) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingDeleteWebsiteMapping { request_id, id } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::delete_website_mapping_at(&path, &id) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingUpsertAppMapping { request_id, mapping } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::default_preferences(),
+                            error: Some("Home directory unavailable.".into()),
+                        });
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::upsert_app_mapping_at(&path, mapping) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingDeleteAppMapping { request_id, id } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::delete_app_mapping_at(&path, &id) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingSetDefaultBrowser {
+                    request_id,
+                    browser_id,
+                    profile,
+                } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::set_default_browser_at(&path, &browser_id, profile.as_deref()) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingTestLaunch {
+                    request_id,
+                    target_type,
+                    id,
+                    manual_path,
+                } => {
+                    let prefs = crate::routing::preferences_path()
+                        .map(|p| crate::routing::load_or_init_preferences(&p))
+                        .unwrap_or_default();
+                    let cache = win::routing::get_discovered(false);
+                    let result = win::routing::test_launch(&target_type, &id, manual_path.as_deref(), &prefs, &cache);
+                    notify(UiEvent::RoutingTestLaunchResult { request_id, result });
+                }
+                UiCommand::RoutingResetPreferences { request_id } => {
+                    let Some(path) = crate::routing::preferences_path() else {
+                        continue;
+                    };
+                    let cache = win::routing::load_cached_discovery();
+                    match crate::routing::reset_preferences_at(&path) {
+                        Ok(prefs) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(&prefs, &cache),
+                            error: None,
+                        }),
+                        Err(e) => notify(UiEvent::RoutingPreferences {
+                            request_id,
+                            preferences: crate::routing::merge_discovered_browsers(
+                                &crate::routing::load_or_init_preferences(&path),
+                                &cache,
+                            ),
+                            error: Some(e),
+                        }),
+                    }
+                }
+                UiCommand::RoutingResolveAndRun {
+                    request_id,
+                    text,
+                    mode,
+                    target_app,
+                    drive_consented,
+                } => {
+                    let effective_mode = if mode.trim().is_empty() {
+                        "dry-run".to_string()
+                    } else {
+                        mode
+                    };
+                    let routing_hint = dispatch_local_router(
+                        request_id,
+                        &text,
+                        &effective_mode,
+                        target_app.as_deref(),
+                        &notify,
+                    );
+                    if let Some(hint) = routing_hint
+                        && !running_w.load(Ordering::SeqCst)
+                    {
+                        shared_w.stop_requested.store(false, Ordering::SeqCst);
+                        running_w.store(true, Ordering::SeqCst);
+                        let result = run_task(
+                            &text,
+                            &effective_mode,
+                            target_app.as_deref(),
+                            drive_consented,
+                            hint,
+                            &mut brain_hold,
+                            &shared_w,
+                            &notify,
+                        );
+                        running_w.store(false, Ordering::SeqCst);
+                        shared_w.cancel_prompts();
+                        if let Err(e) = result {
+                            let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
+                                "stopped".to_string()
+                            } else {
+                                "failed".to_string()
+                            };
+                            notify(UiEvent::TaskFinished {
+                                landed: false,
+                                outcome,
+                                summary: e,
+                                history: load_history(),
+                            });
+                        }
+                    }
+                }
                 UiCommand::ClearHistory => {
                     if let Some(p) = config::history_path() {
                         let _ = std::fs::write(&p, "[]");
@@ -1303,6 +2141,135 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         hotkeys: shared_w.get_hotkeys_state(),
                     });
                 }
+                UiCommand::WakeProbeAudio {
+                    pcm_b64,
+                    wake_phrase,
+                    stay_hidden,
+                    mode,
+                    target_app,
+                    drive_consented,
+                } => {
+                    if running_w.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let cfg = load_app_config();
+                    if cfg.stt == "off" {
+                        continue;
+                    }
+                    let out = transcribe_audio_pcm(&pcm_b64, true, false, &shared_w, &notify);
+                    if out.error.is_some() || out.text.trim().is_empty() {
+                        continue;
+                    }
+                    let phrase = if wake_phrase.trim().is_empty() {
+                        &cfg.wake_phrase
+                    } else {
+                        &wake_phrase
+                    };
+                    match crate::routing::strip_wake_phrase(&out.text, phrase) {
+                        crate::routing::WakeParse::NotWake => {}
+                        crate::routing::WakeParse::WakeOnly => {
+                            notify(UiEvent::WakeTriggered {
+                                command: None,
+                                stayed_hidden: false,
+                                result: None,
+                            });
+                        }
+                        crate::routing::WakeParse::Command(cmd_text) => {
+                            let effective_mode = if mode.trim().is_empty() {
+                                "dry-run".to_string()
+                            } else {
+                                mode
+                            };
+                            let session = crate::routing::SessionContext {
+                                mode: effective_mode.clone(),
+                                target_app: target_app.clone(),
+                            };
+                            let res = win::routing::resolve_and_run(&cmd_text, &session);
+                            if res.outcome == "executed" {
+                                let msg = res
+                                    .message
+                                    .clone()
+                                    .unwrap_or_else(|| format!("Opened {}.", res.target_name.as_deref().unwrap_or(&cmd_text)));
+                                let task_id = format!("wake-{}", now_ms());
+                                let hist_item = TaskHistoryItem {
+                                    id: task_id,
+                                    title: cmd_text.clone(),
+                                    mode: "local".into(),
+                                    target_app: res.target_name.clone().or_else(|| res.browser_name.clone()),
+                                    started_ms: now_ms(),
+                                    duration_ms: res.latency_ms,
+                                    landed: true,
+                                    outcome: "done".into(),
+                                    summary: msg.clone(),
+                                    steps: vec![StepRecord {
+                                        cmd_id: "wake-1".into(),
+                                        line: cmd_text.clone(),
+                                        status: "done".into(),
+                                        detail: format!("{} ms", res.latency_ms),
+                                    }],
+                                };
+                                let history = match config::history_path() {
+                                    Some(p) => config::append_history_to(&p, hist_item).unwrap_or_else(|_| load_history()),
+                                    None => load_history(),
+                                };
+                                if cfg.speech_output {
+                                    shared_w.speak_text(&msg, &cfg);
+                                }
+                                notify(UiEvent::WakeTriggered {
+                                    command: Some(cmd_text),
+                                    stayed_hidden: stay_hidden,
+                                    result: Some(res),
+                                });
+                                notify(UiEvent::TaskFinished {
+                                    landed: true,
+                                    outcome: "done".into(),
+                                    summary: msg,
+                                    history,
+                                });
+                            } else if res.outcome == "needs_disambiguation" {
+                                notify(UiEvent::WakeTriggered {
+                                    command: Some(cmd_text),
+                                    stayed_hidden: false,
+                                    result: Some(res),
+                                });
+                            } else if res.outcome == "pass_to_agent" {
+                                notify(UiEvent::WakeTriggered {
+                                    command: Some(cmd_text.clone()),
+                                    stayed_hidden: false,
+                                    result: Some(res.clone()),
+                                });
+                                shared_w.stop_requested.store(false, Ordering::SeqCst);
+                                running_w.store(true, Ordering::SeqCst);
+                                let run_res = run_task(
+                                    &cmd_text,
+                                    &effective_mode,
+                                    target_app.as_deref(),
+                                    drive_consented,
+                                    res.routing_hints,
+                                    &mut brain_hold,
+                                    &shared_w,
+                                    &notify,
+                                );
+                                running_w.store(false, Ordering::SeqCst);
+                                shared_w.cancel_prompts();
+                                if let Err(e) = run_res {
+                                    notify(UiEvent::TaskFinished {
+                                        landed: false,
+                                        outcome: "failed".into(),
+                                        summary: e,
+                                        history: load_history(),
+                                    });
+                                }
+                            } else {
+                                notify(UiEvent::WakeTriggered {
+                                    command: Some(cmd_text),
+                                    stayed_hidden: stay_hidden,
+                                    result: Some(res),
+                                });
+                            }
+                        }
+                    }
+                }
                 UiCommand::TranscribeAudio {
                     pcm_b64,
                     is_final,
@@ -1311,7 +2278,12 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     target_app,
                     drive_consented,
                 } => {
-                    let out = transcribe_audio_pcm(&pcm_b64, is_final, auto_run, &shared_w, &notify);
+                    // Authoritative auto-run: honor config.voice_auto_run on any finalized
+                    // recording (silence endpointing, mic click, or Ctrl+Alt+V) so stale UI
+                    // checkbox state can never skip auto-submit.
+                    let cfg_auto_run = load_app_config().voice_auto_run;
+                    let effective_auto_run = is_final && (auto_run || cfg_auto_run);
+                    let out = transcribe_audio_pcm(&pcm_b64, is_final, effective_auto_run, &shared_w, &notify);
                     let is_guide_intent = out
                         .interpreted
                         .as_ref()
@@ -1352,31 +2324,40 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if let Some(text) = run_text
                         && !running_w.load(Ordering::SeqCst)
                     {
-                        shared_w.stop_requested.store(false, Ordering::SeqCst);
-                        running_w.store(true, Ordering::SeqCst);
-                        let result = run_task(
+                        if let Some(hint) = dispatch_local_router(
+                            None,
                             &text,
                             &effective_mode,
                             target_app.as_deref(),
-                            drive_consented,
-                            &mut brain_hold,
-                            &shared_w,
                             &notify,
-                        );
-                        running_w.store(false, Ordering::SeqCst);
-                        shared_w.cancel_prompts();
-                        if let Err(e) = result {
-                            let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
-                                "stopped".to_string()
-                            } else {
-                                "failed".to_string()
-                            };
-                            notify(UiEvent::TaskFinished {
-                                landed: false,
-                                outcome,
-                                summary: e,
-                                history: load_history(),
-                            });
+                        ) {
+                            shared_w.stop_requested.store(false, Ordering::SeqCst);
+                            running_w.store(true, Ordering::SeqCst);
+                            let result = run_task(
+                                &text,
+                                &effective_mode,
+                                target_app.as_deref(),
+                                drive_consented,
+                                hint,
+                                &mut brain_hold,
+                                &shared_w,
+                                &notify,
+                            );
+                            running_w.store(false, Ordering::SeqCst);
+                            shared_w.cancel_prompts();
+                            if let Err(e) = result {
+                                let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
+                                    "stopped".to_string()
+                                } else {
+                                    "failed".to_string()
+                                };
+                                notify(UiEvent::TaskFinished {
+                                    landed: false,
+                                    outcome,
+                                    summary: e,
+                                    history: load_history(),
+                                });
+                            }
                         }
                     }
                 }
@@ -1399,6 +2380,15 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if running_w.load(Ordering::SeqCst) {
                         continue;
                     }
+                    let Some(routing_hint) = dispatch_local_router(
+                        None,
+                        &text,
+                        &mode,
+                        target_app.as_deref(),
+                        &notify,
+                    ) else {
+                        continue;
+                    };
                     shared_w.stop_requested.store(false, Ordering::SeqCst);
                     running_w.store(true, Ordering::SeqCst);
                     let result = run_task(
@@ -1406,6 +2396,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         &mode,
                         target_app.as_deref(),
                         drive_consented,
+                        routing_hint,
                         &mut brain_hold,
                         &shared_w,
                         &notify,
@@ -1548,6 +2539,72 @@ pub fn should_reconnect_live(error: &str, user_stopped: bool, attempt: u32, max_
         "drive mode requires",
     ];
     !fatal.iter().any(|k| low.contains(k))
+}
+
+fn ocr_scope_key(scope_label: &str, target_opt: Option<wingsuit_client_core::privacy::TargetBinding>) -> String {
+    match target_opt {
+        Some(target) => format!("{scope_label}:{}:{}", target.pid, target.start_time),
+        None => format!("{scope_label}:screen"),
+    }
+}
+
+fn make_ocr_fallback_handler(
+    shared: Arc<SharedControls>,
+    cache: Arc<Mutex<crate::ocr::OcrCache>>,
+    scope_label: String,
+    lang_hint: String,
+    is_live: bool,
+) -> wingsuit_client_core::session::OcrFallbackHandler {
+    Box::new(move |target_opt, jpeg, frame_size, tree, masked_rects| {
+        if let Some(target) = target_opt
+            && !crate::ocr::should_run_ocr_fallback(tree, target)
+        {
+            return Vec::new();
+        }
+        let is_cancelled = || {
+            shared.stop_requested.load(Ordering::SeqCst)
+                || (is_live && shared.live_stop_requested.load(Ordering::SeqCst))
+        };
+        if is_cancelled() {
+            return Vec::new();
+        }
+        let scope_key = ocr_scope_key(&scope_label, target_opt);
+        let hash = crate::ocr::frame_fingerprint(jpeg);
+        let now = now_ms();
+        let cached_words = {
+            let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .get_if_fresh(&scope_key, hash, now, crate::ocr::DEFAULT_OCR_CACHE_TTL_MS)
+                .map(|r| r.words.clone())
+        };
+        let words = match cached_words {
+            Some(w) => w,
+            None => match win::ocr::recognize_jpeg(jpeg, &lang_hint, &is_cancelled) {
+                Ok(report) => {
+                    let w = report.words.clone();
+                    cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .put(scope_key, hash, now, report);
+                    w
+                }
+                Err(_) => return Vec::new(),
+            },
+        };
+        let existing_rects = match target_opt {
+            Some(target) => crate::ocr::collect_target_ax_info(tree, target).2,
+            None => Vec::new(),
+        };
+        crate::ocr::ocr_words_to_elements(&words, frame_size, &existing_rects, masked_rects)
+    })
+}
+
+fn ocr_lang_hint_from_cfg(cfg: &AppConfig) -> String {
+    match cfg.stt_language.as_str() {
+        "en" => "en-US".to_string(),
+        "hi" | "hi-Latn" => "hi-IN".to_string(),
+        _ => "auto".to_string(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1695,6 +2752,17 @@ fn run_live_session(
         cfg.live = true;
 
         let mut client = Client::new(cfg, transport, backends);
+        let live_ocr_lang = ocr_lang_hint_from_cfg(&app_cfg);
+        let live_ocr_scope = target_name.unwrap_or("screen").to_string();
+        let live_ocr_label = format!("live:{live_ocr_scope}");
+        let live_ocr_cache = Arc::new(Mutex::new(crate::ocr::OcrCache::default()));
+        client.set_ocr_fallback_handler(make_ocr_fallback_handler(
+            Arc::clone(shared),
+            Arc::clone(&live_ocr_cache),
+            live_ocr_label.clone(),
+            live_ocr_lang.clone(),
+            true,
+        ));
         if let Some(ov_draw) = overlay_opt.clone() {
             client.set_overlay_handler(Box::new(move |dispatch| {
                 let clip_rect = if dispatch.is_private {
@@ -1725,6 +2793,30 @@ fn run_live_session(
         let shared_c = Arc::clone(shared);
         let notify_c = Arc::clone(notify);
         let mon_confirm = Arc::clone(&mon);
+        if let Some(ov_anchor) = overlay_opt.clone() {
+            client.set_confirm_anchor_handler(Box::new(move |info| match info {
+                Some((req, Some((gx, gy, region)))) => {
+                    let clip_rect = if is_private_scope {
+                        Some(crate::overlay::OverlayRect {
+                            x: region[0],
+                            y: region[1],
+                            w: region[2],
+                            h: region[3],
+                        })
+                    } else {
+                        None
+                    };
+                    ov_anchor.set_confirm_anchor(Some(crate::overlay::ConfirmAnchor {
+                        confirm_id: req.confirm_id.clone(),
+                        x: gx,
+                        y: gy,
+                        summary: req.summary.clone(),
+                        clip_rect,
+                    }));
+                }
+                Some(_) | None => ov_anchor.set_confirm_anchor(None),
+            }));
+        }
         client.set_confirm_preview_handler(Box::new(move |req, preview| {
             if shared_c.live_stop_requested.load(Ordering::SeqCst)
                 || shared_c.stop_requested.load(Ordering::SeqCst)
@@ -1779,6 +2871,8 @@ fn run_live_session(
         let mut last_frame = Instant::now() - Duration::from_secs(5);
         let mut last_observing = shared.live_observe_screen.load(Ordering::SeqCst);
         let mut current_phase = "connecting".to_string();
+        let mut last_ocr_seq: Option<u32> = None;
+        let mut last_ocr_at = Instant::now() - Duration::from_secs(10);
 
         let drop_reason: Option<String> = loop {
             if shared.live_stop_requested.load(Ordering::SeqCst) || shared.stop_requested.load(Ordering::SeqCst) {
@@ -1820,6 +2914,17 @@ fn run_live_session(
             let observing_now = shared.live_observe_screen.load(Ordering::SeqCst);
             if observing_now != last_observing {
                 last_observing = observing_now;
+                if !observing_now {
+                    live_ocr_cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    last_ocr_seq = None;
+                    notify(UiEvent::LiveOcrUpdated {
+                        language: String::new(),
+                        word_count: 0,
+                        text_preview: String::new(),
+                        cached: false,
+                        warning: None,
+                    });
+                }
                 if live_on {
                     current_phase = if observing_now { "observing" } else { "listening" }.into();
                     emit_status(&current_phase, true, Some(live_fps), live_audio_rate, attempt, None);
@@ -1830,6 +2935,62 @@ fn run_live_session(
                 if last_frame.elapsed() >= min_gap {
                     let _ = client.capture_once();
                     last_frame = Instant::now();
+                }
+                if last_ocr_at.elapsed() >= Duration::from_millis(crate::ocr::LIVE_OCR_MIN_INTERVAL_MS)
+                    && let Some((seq, jpeg, masks)) = client.latest_preview_frame()
+                    && last_ocr_seq != Some(seq)
+                {
+                    let hash = crate::ocr::frame_fingerprint(jpeg);
+                    let now = now_ms();
+                    let scope_key = ocr_scope_key(&live_ocr_label, target);
+                    let is_cancelled = || {
+                        shared.live_stop_requested.load(Ordering::SeqCst)
+                            || shared.stop_requested.load(Ordering::SeqCst)
+                            || !shared.live_observe_screen.load(Ordering::SeqCst)
+                    };
+                    let cached_opt = live_ocr_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_if_fresh(&scope_key, hash, now, crate::ocr::DEFAULT_OCR_CACHE_TTL_MS)
+                        .cloned();
+                    if let Some(cached_report) = cached_opt {
+                        last_ocr_seq = Some(seq);
+                        last_ocr_at = Instant::now();
+                        if let Some(preview) = crate::ocr::format_ocr_live_context_safe(
+                            &cached_report,
+                            masks,
+                            crate::ocr::MAX_OCR_CONTEXT_CHARS,
+                        ) {
+                            notify(UiEvent::LiveOcrUpdated {
+                                language: cached_report.language.clone(),
+                                word_count: cached_report.words.len(),
+                                text_preview: preview,
+                                cached: true,
+                                warning: cached_report.warning.clone(),
+                            });
+                        }
+                    } else if let Ok(report) = win::ocr::recognize_jpeg(jpeg, &live_ocr_lang, &is_cancelled) {
+                        last_ocr_seq = Some(seq);
+                        last_ocr_at = Instant::now();
+                        if let Some(preview) =
+                            crate::ocr::format_ocr_live_context_safe(&report, masks, crate::ocr::MAX_OCR_CONTEXT_CHARS)
+                        {
+                            notify(UiEvent::LiveOcrUpdated {
+                                language: report.language.clone(),
+                                word_count: report.words.len(),
+                                text_preview: preview,
+                                cached: false,
+                                warning: report.warning.clone(),
+                            });
+                        }
+                        live_ocr_cache
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .put(scope_key, hash, now, report);
+                    } else {
+                        last_ocr_seq = Some(seq);
+                        last_ocr_at = Instant::now();
+                    }
                 }
             }
 
@@ -1955,12 +3116,296 @@ fn run_live_session(
     }
 }
 
+fn emit_startup_dashboard(
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+    message: Option<String>,
+) {
+    let sequence = win::startup::load_sequence();
+    let services = win::startup::statuses();
+    let wifi = win::wifi::check_status();
+    let wifi_config = win::wifi::load_config();
+    let wifi_has_secret = win::wifi::has_portal_secret();
+    let agenda = win::agenda::load_cached();
+    let agenda_config = win::agenda::load_config();
+    notify(UiEvent::StartupDashboard {
+        sequence,
+        services,
+        wifi,
+        wifi_config,
+        wifi_has_secret,
+        agenda,
+        agenda_config,
+        message,
+    });
+}
+
+/// Fast Zero-LLM local router hook executed before starting the brain.
+/// Returns `Some(hint_opt)` if the command should pass through to the existing
+/// AI agent planner, or `None` if already handled locally (launched, blocked,
+/// disambiguation needed, or error reported).
+fn dispatch_local_router(
+    request_id: Option<String>,
+    text: &str,
+    mode: &str,
+    target_app: Option<&str>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) -> Option<Option<crate::routing::RoutingHint>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(None);
+    }
+
+    // 0. Instant zero-LLM voice mode switching, PC quick controls, and agenda queries.
+    if let Some(qi) = win::quick_ctl::parse_quick_intent(trimmed) {
+        let msg = match qi {
+            win::quick_ctl::QuickIntent::SetMode { mode: new_mode, label } => {
+                notify(UiEvent::QuickModeSwitched {
+                    mode: new_mode.to_string(),
+                    label: label.to_string(),
+                });
+                label.to_string()
+            }
+            win::quick_ctl::QuickIntent::SetObserving { observing, reason } => {
+                notify(UiEvent::ObservationState {
+                    observing,
+                    reason: reason.to_string(),
+                });
+                reason.to_string()
+            }
+            win::quick_ctl::QuickIntent::PcControl { action, label } => {
+                match win::quick_ctl::execute_pc_control(action) {
+                    Ok(()) => label.to_string(),
+                    Err(e) => e,
+                }
+            }
+            win::quick_ctl::QuickIntent::AgendaQuery => {
+                let snap = win::agenda::load_cached();
+                let spoken = win::agenda::spoken_summary(&snap);
+                notify(UiEvent::AgendaUpdated {
+                    snapshot: snap,
+                    message: Some(spoken.clone()),
+                });
+                spoken
+            }
+        };
+        let res = crate::routing::RoutingResult {
+            outcome: "executed".into(),
+            target_name: Some("Quick Control".into()),
+            browser_name: None,
+            url: None,
+            reused_window: None,
+            latency_ms: 1,
+            suggested_alias: None,
+            candidates: Vec::new(),
+            routing_hints: None,
+            message: Some(msg.clone()),
+        };
+        notify(UiEvent::RoutingResolved { request_id, result: res });
+        notify(UiEvent::Say { text: msg });
+        return None;
+    }
+
+    // Automatically pause screen observation when the user asks to watch YouTube/video media.
+    if win::quick_ctl::should_pause_observation_for_media(trimmed) {
+        notify(UiEvent::ObservationState {
+            observing: false,
+            reason: "Paused observing while playing media — call Wingsuit to resume".into(),
+        });
+    }
+    let app_cfg = load_app_config();
+    let session = crate::routing::SessionContext {
+        mode: mode.to_string(),
+        target_app: target_app
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+
+    // Respect app_launch_enabled setting for direct open commands cleanly.
+    if !app_cfg.app_launch_enabled {
+        let prefs = crate::routing::preferences_path()
+            .map(|p| crate::routing::load_or_init_preferences(&p))
+            .unwrap_or_default();
+        let cache = win::routing::load_cached_discovery();
+        if matches!(
+            crate::routing::route_command(trimmed, &prefs, &cache, &session),
+            crate::routing::RouteDecision::Launch(_)
+        ) {
+            let msg = "App and website launching is disabled in Settings > Integrations.".to_string();
+            let res = crate::routing::RoutingResult {
+                outcome: "error".into(),
+                target_name: None,
+                browser_name: None,
+                url: None,
+                reused_window: None,
+                latency_ms: 0,
+                suggested_alias: None,
+                candidates: Vec::new(),
+                routing_hints: None,
+                message: Some(msg.clone()),
+            };
+            notify(UiEvent::RoutingResolved { request_id, result: res });
+            notify(UiEvent::TaskStarted {
+                id: format!("route-{}", now_ms()),
+                title: trimmed.to_string(),
+                mode: "local".into(),
+                target_app: session.target_app.clone(),
+            });
+            notify(UiEvent::Say { text: msg.clone() });
+            notify(UiEvent::TaskFinished {
+                landed: false,
+                outcome: "failed".into(),
+                summary: msg,
+                history: load_history(),
+            });
+            return None;
+        }
+    }
+
+    let result = win::routing::resolve_and_run(trimmed, &session);
+    if result.outcome == "pass_to_agent" {
+        let hint = result.routing_hints.clone();
+        notify(UiEvent::RoutingResolved { request_id, result });
+        return Some(hint);
+    }
+
+    let task_id = format!("route-{}", now_ms());
+    let started_ms = now_ms();
+    let msg = result
+        .message
+        .clone()
+        .unwrap_or_else(|| "Routing action finished.".to_string());
+    let target_label = result
+        .target_name
+        .clone()
+        .or_else(|| result.browser_name.clone())
+        .or_else(|| session.target_app.clone());
+
+    notify(UiEvent::RoutingResolved {
+        request_id,
+        result: result.clone(),
+    });
+    notify(UiEvent::TaskStarted {
+        id: task_id.clone(),
+        title: trimmed.to_string(),
+        mode: "local".into(),
+        target_app: target_label.clone(),
+    });
+    notify(UiEvent::Say { text: msg.clone() });
+
+    match result.outcome.as_str() {
+        "executed" => {
+            let step = StepRecord {
+                cmd_id: "route-1".into(),
+                line: format!("open \"{}\"", result.target_name.as_deref().unwrap_or(trimmed)),
+                status: "done".into(),
+                detail: format!("{} ms", result.latency_ms),
+            };
+            let steps = vec![step];
+            notify(UiEvent::StepsUpdated { steps: steps.clone() });
+            notify(UiEvent::LogLine {
+                line: format!(
+                    "[timing] route_launch_ms={} reused={} target={}",
+                    result.latency_ms,
+                    result.reused_window.unwrap_or(false),
+                    result.target_name.as_deref().unwrap_or(trimmed)
+                ),
+            });
+            // Persist History asynchronously so disk flush never delays instant UI feedback.
+            let hist_item = TaskHistoryItem {
+                id: task_id,
+                title: trimmed.to_string(),
+                mode: "local".into(),
+                target_app: target_label,
+                started_ms,
+                duration_ms: result.latency_ms,
+                landed: true,
+                outcome: "done".into(),
+                summary: msg.clone(),
+                steps,
+            };
+            let notify_hist = Arc::clone(notify);
+            let msg_clone = msg.clone();
+            std::thread::spawn(move || {
+                let history = match config::history_path() {
+                    Some(p) => config::append_history_to(&p, hist_item).unwrap_or_else(|_| load_history()),
+                    None => load_history(),
+                };
+                notify_hist(UiEvent::TaskFinished {
+                    landed: true,
+                    outcome: "done".into(),
+                    summary: msg_clone,
+                    history,
+                });
+            });
+        }
+        "blocked_by_scope" => {
+            let hist_item = TaskHistoryItem {
+                id: task_id,
+                title: trimmed.to_string(),
+                mode: "local".into(),
+                target_app: session.target_app,
+                started_ms,
+                duration_ms: result.latency_ms,
+                landed: false,
+                outcome: "failed".into(),
+                summary: msg.clone(),
+                steps: Vec::new(),
+            };
+            let history = match config::history_path() {
+                Some(p) => config::append_history_to(&p, hist_item).unwrap_or_else(|_| load_history()),
+                None => load_history(),
+            };
+            notify(UiEvent::TaskFinished {
+                landed: false,
+                outcome: "failed".into(),
+                summary: msg,
+                history,
+            });
+        }
+        "needs_disambiguation" => {
+            notify(UiEvent::TaskFinished {
+                landed: false,
+                outcome: "stopped".into(),
+                summary: msg,
+                history: load_history(),
+            });
+        }
+        _ => {
+            let hist_item = TaskHistoryItem {
+                id: task_id,
+                title: trimmed.to_string(),
+                mode: "local".into(),
+                target_app: target_label,
+                started_ms,
+                duration_ms: result.latency_ms,
+                landed: false,
+                outcome: "failed".into(),
+                summary: msg.clone(),
+                steps: Vec::new(),
+            };
+            let history = match config::history_path() {
+                Some(p) => config::append_history_to(&p, hist_item).unwrap_or_else(|_| load_history()),
+                None => load_history(),
+            };
+            notify(UiEvent::TaskFinished {
+                landed: false,
+                outcome: "failed".into(),
+                summary: msg,
+                history,
+            });
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_task(
     text: &str,
     mode_str: &str,
     target_app: Option<&str>,
     drive_consented: bool,
+    routing_hint: Option<crate::routing::RoutingHint>,
     brain_hold: &mut Option<brain::Ensured>,
     shared: &Arc<SharedControls>,
     notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
@@ -2040,6 +3485,16 @@ fn run_task(
     cfg.draw = overlay_active;
 
     let mut client = Client::new(cfg, transport, backends);
+    let task_ocr_lang = ocr_lang_hint_from_cfg(&app_cfg);
+    let task_ocr_scope = target_name.unwrap_or("screen").to_string();
+    let task_ocr_cache = Arc::new(Mutex::new(crate::ocr::OcrCache::default()));
+    client.set_ocr_fallback_handler(make_ocr_fallback_handler(
+        Arc::clone(shared),
+        task_ocr_cache,
+        format!("task:{task_ocr_scope}"),
+        task_ocr_lang,
+        false,
+    ));
     if let Some(ov_draw) = overlay_opt.clone() {
         client.set_overlay_handler(Box::new(move |dispatch| {
             let clip_rect = if dispatch.is_private {
@@ -2143,12 +3598,32 @@ fn run_task(
         note: Some(created.brain.clone()),
     });
 
-    // Send user-configured local session memory (never logged) as untrusted planner context.
+    // Send user-configured local session memory (never logged) as untrusted planner context,
+    // plus any privacy-safe routing hint (no executable paths or discovered apps).
+    let mut mem_parts: Vec<String> = Vec::new();
     if let Some(mem_path) = config::session_memory_path() {
         let mem_text = config::load_session_memory_from(&mem_path);
         if !mem_text.is_empty() {
-            let _ = client.set_memory(&mem_text);
+            mem_parts.push(mem_text);
         }
+    }
+    if let Some(hint) = routing_hint {
+        let mut details: Vec<String> = Vec::new();
+        if let Some(app) = hint.display_name.or(hint.app) {
+            details.push(format!("app={app}"));
+        }
+        if let Some(url) = hint.url {
+            details.push(format!("url={url}"));
+        }
+        if let Some(browser) = hint.browser {
+            details.push(format!("preferred_browser={browser}"));
+        }
+        if !details.is_empty() {
+            mem_parts.push(format!("Routing hint: {}", details.join(", ")));
+        }
+    }
+    if !mem_parts.is_empty() {
+        let _ = client.set_memory(&mem_parts.join("\n"));
     }
 
     // Enforce ~/.wingsuit/client-consent.json disclosure prompt before sending the first frame.
@@ -2662,6 +4137,77 @@ fn transcribe_audio_pcm(
     )
 }
 
+struct SttDaemon {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: std::io::BufReader<std::process::ChildStdout>,
+}
+
+fn stt_daemon_slot() -> &'static Mutex<Option<SttDaemon>> {
+    static SLOT: std::sync::OnceLock<Mutex<Option<SttDaemon>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn try_transcribe_via_daemon(
+    pcm_b64: &str,
+    stt_spec: &str,
+    stt_lang: &str,
+) -> Option<serde_json::Value> {
+    use std::io::BufRead;
+
+    let mut guard = stt_daemon_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let needs_spawn = match guard.as_mut() {
+        Some(d) => d.child.try_wait().ok().flatten().is_some(),
+        None => true,
+    };
+    if needs_spawn {
+        let (python, isolated) = resolve_python_for_stt()?;
+        let mut cmd = Command::new(&python);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if isolated {
+            cmd.arg("-I");
+        }
+        cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--daemon"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (k, v) in creds::brain_env() {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = std::io::BufReader::new(child.stdout.take()?);
+        *guard = Some(SttDaemon { child, stdin, stdout });
+    }
+    let daemon = guard.as_mut()?;
+    let req = serde_json::json!({
+        "pcm_b64": pcm_b64,
+        "rate": 24000,
+        "stt": stt_spec,
+        "stt_language": stt_lang,
+    });
+    let mut line = serde_json::to_string(&req).ok()?;
+    line.push('\n');
+    if daemon.stdin.write_all(line.as_bytes()).is_err() || daemon.stdin.flush().is_err() {
+        let _ = daemon.child.kill();
+        *guard = None;
+        return None;
+    }
+    let mut resp = String::new();
+    match daemon.stdout.read_line(&mut resp) {
+        Ok(n) if n > 0 => serde_json::from_str::<serde_json::Value>(resp.trim()).ok(),
+        _ => {
+            let _ = daemon.child.kill();
+            *guard = None;
+            None
+        }
+    }
+}
+
 fn transcribe_audio_pcm_with(
     pcm_b64: &str,
     is_final: bool,
@@ -2701,6 +4247,50 @@ fn transcribe_audio_pcm_with(
         };
     }
 
+    // 100% local offline fast path: Windows native `System.Speech.Recognition` (SAPI).
+    // Zero cloud API calls, zero API key, zero HTTP 429 quota limits, ~20-100ms steady-state.
+    if app_cfg.stt.starts_with("windows-native") {
+        let pcm = match b64_decode(pcm_b64) {
+            Ok(bytes) => bytes,
+            Err(e) => return make_err(format!("Invalid audio buffer: {e}")),
+        };
+        if pcm.is_empty() {
+            return TranscriptOutcome {
+                text: String::new(),
+                is_final,
+                is_stop: false,
+                auto_run: false,
+                local: true,
+                error: None,
+                interpreted: None,
+                transliterated: false,
+                note: None,
+            };
+        }
+        return match win::sapi_stt::transcribe_pcm_offline(&pcm, 24_000, &app_cfg.wake_phrase) {
+            Ok(res) => {
+                notify(UiEvent::LogLine {
+                    line: format!(
+                        "[timing] stt_total_ms={} stt_api_ms=0.0 backend=windows-native:sapi conf={:.2}",
+                        res.stt_ms, res.confidence
+                    ),
+                });
+                TranscriptOutcome {
+                    text: res.text,
+                    is_final,
+                    is_stop: res.is_stop,
+                    auto_run,
+                    local: true,
+                    error: None,
+                    interpreted: None,
+                    transliterated: false,
+                    note: None,
+                }
+            }
+            Err(e) => make_err(format!("Local offline STT error: {e}")),
+        };
+    }
+
     let lookup = |v: &str| lookup_configured_base_url(v, app_cfg);
     if let Some(recipient) = disclosure::recipient(&app_cfg.stt, &lookup) {
         let recipients = vec![recipient];
@@ -2732,52 +4322,71 @@ fn transcribe_audio_pcm_with(
         }
     }
 
-    let Some((python, isolated)) = resolve_python_for_stt() else {
-        return make_err("Speech-to-text requires the bundled Python brain or WINGSUIT_PYTHON.".into());
+    let t_stt_start = Instant::now();
+    // Fast path: reuse warm persistent Python STT daemon (0ms cold start + TLS keep-alive).
+    // Only bypass daemon in unit tests using explicit fake consent_path isolation or if daemon unavailable.
+    let val = if consent_path.is_none() || consent_path == consent::default_path().as_deref() {
+        try_transcribe_via_daemon(pcm_b64, &app_cfg.stt, app_cfg.stt_language.trim())
+    } else {
+        None
     };
-    let mut cmd = Command::new(&python);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    if isolated {
-        cmd.arg("-I");
-    }
-    cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--stt"])
-        .arg(&app_cfg.stt);
-    if !app_cfg.stt_language.trim().is_empty() {
-        cmd.args(["--stt-language", app_cfg.stt_language.trim()]);
-    }
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in creds::brain_env() {
-        cmd.env(k, v);
-    }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return make_err(format!("Cannot run speech transcriber: {e}")),
+    let val = match val {
+        Some(v) => v,
+        None => {
+            let Some((python, isolated)) = resolve_python_for_stt() else {
+                return make_err("Speech-to-text requires the bundled Python brain or WINGSUIT_PYTHON.".into());
+            };
+            let mut cmd = Command::new(&python);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            if isolated {
+                cmd.arg("-I");
+            }
+            cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--stt"])
+                .arg(&app_cfg.stt);
+            if !app_cfg.stt_language.trim().is_empty() {
+                cmd.args(["--stt-language", app_cfg.stt_language.trim()]);
+            }
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            for (k, v) in creds::brain_env() {
+                cmd.env(k, v);
+            }
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => return make_err(format!("Cannot run speech transcriber: {e}")),
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(&pcm);
+            }
+            let output = match child.wait_with_output() {
+                Ok(o) => o,
+                Err(e) => return make_err(format!("Speech transcriber failed: {e}")),
+            };
+            if !output.status.success() {
+                let err_s = String::from_utf8_lossy(&output.stderr);
+                let short: String = err_s.trim().chars().take(180).collect();
+                return make_err(if short.is_empty() {
+                    "Speech transcription failed.".into()
+                } else {
+                    short
+                });
+            }
+            let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+                return make_err("Invalid response from speech transcriber.".into());
+            };
+            parsed
+        }
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(&pcm);
-    }
-    let output = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => return make_err(format!("Speech transcriber failed: {e}")),
-    };
-    if !output.status.success() {
-        let err_s = String::from_utf8_lossy(&output.stderr);
-        let short: String = err_s.trim().chars().take(180).collect();
-        return make_err(if short.is_empty() {
-            "Speech transcription failed.".into()
-        } else {
-            short
-        });
-    }
-    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
-        return make_err("Invalid response from speech transcriber.".into());
-    };
+    let total_stt_ms = t_stt_start.elapsed().as_millis();
+    let api_stt_ms = val.get("stt_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    notify(UiEvent::LogLine {
+        line: format!("[timing] stt_total_ms={total_stt_ms} stt_api_ms={api_stt_ms:.1} backend={}", app_cfg.stt),
+    });
     let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if !ok {
         let msg = val
@@ -2983,6 +4592,32 @@ fn scrub_secret(text: &str, secret: Option<&str>) -> String {
     }
 }
 
+/// Build individual `"Name: Value"` header lines for `WinHttpAddRequestHeaders`.
+/// WinHTTP returns `ERROR_INVALID_PARAMETER` (`0x80070057`) when multiple headers
+/// are combined in one call with `WINHTTP_ADDREQ_FLAG_REPLACE`, so callers must
+/// add each returned line separately. Rejects CR/LF/NUL injection characters.
+pub(crate) fn build_winhttp_header_lines(
+    has_body: bool,
+    extra_headers: &[(&str, String)],
+) -> Result<Vec<String>, String> {
+    let mut lines = vec!["Accept: application/json".to_string()];
+    if has_body {
+        lines.push("Content-Type: application/json".to_string());
+    }
+    for (k, v) in extra_headers {
+        let name = k.trim();
+        let val = v.trim();
+        if name.is_empty() || name.chars().any(|c| c == '\r' || c == '\n' || c == '\0' || c == ':') {
+            return Err("Invalid HTTP header name.".into());
+        }
+        if val.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+            return Err(format!("Invalid control character in HTTP header '{name}'."));
+        }
+        lines.push(format!("{name}: {val}"));
+    }
+    Ok(lines)
+}
+
 #[cfg(windows)]
 fn http_json(
     method: &str,
@@ -3069,20 +4704,16 @@ fn http_json(
             ));
         }
 
-        let mut req_headers = String::from("Accept: application/json\r\n");
-        if body.is_some() {
-            req_headers.push_str("Content-Type: application/json\r\n");
+        let header_lines = build_winhttp_header_lines(body.is_some(), extra_headers)?;
+        for line in &header_lines {
+            let line_utf16: Vec<u16> = line.encode_utf16().collect();
+            WinHttpAddRequestHeaders(
+                request.0,
+                &line_utf16,
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            )
+            .map_err(|e| scrub_secret(&format!("WinHttpAddRequestHeaders failed: {e}"), secret_to_scrub))?;
         }
-        for (k, v) in extra_headers {
-            req_headers.push_str(&format!("{k}: {v}\r\n"));
-        }
-        let headers_utf16: Vec<u16> = req_headers.encode_utf16().collect();
-        WinHttpAddRequestHeaders(
-            request.0,
-            &headers_utf16,
-            WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
-        )
-        .map_err(|e| scrub_secret(&format!("WinHttpAddRequestHeaders failed: {e}"), secret_to_scrub))?;
 
         let (opt_ptr, opt_len) = match body {
             Some(b) if !b.is_empty() => (Some(b.as_ptr() as *const c_void), b.len() as u32),
@@ -3133,7 +4764,8 @@ fn vendor_key_account(vendor: &str) -> Option<&'static str> {
         "openrouter" => Some("OPENROUTER_API_KEY"),
         "deepseek" => Some("DEEPSEEK_API_KEY"),
         "ollama" => Some("OLLAMA_API_KEY"),
-        "openai-compatible" | "omniroute" | "lmstudio" => Some("OPENAI_COMPATIBLE_API_KEY"),
+        "omniroute" => Some("OMNIROUTE_API_KEY"),
+        "openai-compatible" | "lmstudio" => Some("OPENAI_COMPATIBLE_API_KEY"),
         _ => None,
     }
 }
@@ -3156,7 +4788,18 @@ fn resolve_local_vendor_base_url(vendor: &str, cfg: &AppConfig) -> Option<String
                 v.trim_end_matches('/').to_string()
             }
         }
-        "openai-compatible" | "omniroute" => {
+        "omniroute" => {
+            if let Ok(env_u) = std::env::var("WINGSUIT_OMNIROUTE_BASE_URL")
+                && !env_u.trim().is_empty()
+            {
+                env_u.trim().trim_end_matches('/').to_string()
+            } else if !cfg.omniroute_base_url.trim().is_empty() {
+                cfg.omniroute_base_url.trim().trim_end_matches('/').to_string()
+            } else {
+                config::DEFAULT_OMNIROUTE_BASE_URL.to_string()
+            }
+        }
+        "openai-compatible" => {
             if let Ok(env_u) = std::env::var("WINGSUIT_OPENAI_COMPATIBLE_BASE_URL")
                 && !env_u.trim().is_empty()
             {
@@ -4125,5 +5768,73 @@ mod tests {
         shared.push_live_text("Go back.".into());
         shared.clear_live_queues();
         assert!(shared.drain_live_text().is_empty());
+    }
+
+    #[test]
+    fn winhttp_header_lines_avoid_multi_header_replace_and_reject_crlf() {
+        let lines = build_winhttp_header_lines(
+            true,
+            &[
+                ("x-goog-api-key", "test-placeholder-key".into()),
+                ("anthropic-version", "2023-06-01".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                "Accept: application/json",
+                "Content-Type: application/json",
+                "x-goog-api-key: test-placeholder-key",
+                "anthropic-version: 2023-06-01",
+            ]
+        );
+        assert!(lines.iter().all(|l| !l.contains('\r') && !l.contains('\n')));
+        assert!(build_winhttp_header_lines(false, &[("x-goog-api-key", "abc\r\nEvil: 1".into())]).is_err());
+        assert!(build_winhttp_header_lines(false, &[("Bad:Name", "val".into())]).is_err());
+        assert_eq!(vendor_key_account("gemini"), Some("GEMINI_API_KEY"));
+        assert_eq!(vendor_key_account("openai-compatible"), Some("OPENAI_COMPATIBLE_API_KEY"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn winhttp_accepts_multiple_headers_added_one_per_call() {
+        use windows::Win32::Networking::WinHttp::{
+            WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
+            WINHTTP_OPEN_REQUEST_FLAGS, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
+            WinHttpOpenRequest,
+        };
+        use windows::core::{PCWSTR, w};
+
+        unsafe {
+            let session = WinHttpOpen(w!("WingsuitTest/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            assert!(!session.is_null());
+            let conn = WinHttpConnect(session, w!("127.0.0.1"), 80, 0);
+            assert!(!conn.is_null());
+            let req = WinHttpOpenRequest(
+                conn,
+                w!("GET"),
+                w!("/v1beta/models"),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                WINHTTP_OPEN_REQUEST_FLAGS(0),
+            );
+            assert!(!req.is_null());
+
+            let lines = build_winhttp_header_lines(
+                true,
+                &[("x-goog-api-key", "offline-test-value".into())],
+            )
+            .unwrap();
+            for line in &lines {
+                let u16s: Vec<u16> = line.encode_utf16().collect();
+                WinHttpAddRequestHeaders(req, &u16s, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)
+                    .unwrap_or_else(|e| panic!("header '{line}' rejected: {e}"));
+            }
+            let _ = WinHttpCloseHandle(req);
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+        }
     }
 }

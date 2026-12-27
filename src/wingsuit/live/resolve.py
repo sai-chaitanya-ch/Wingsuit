@@ -129,12 +129,18 @@ def candidate_text(c: dict) -> str:
 
 def describe(c: dict) -> str:
     name = next((c[k] for k in ("title", "label", "placeholder", "id") if c.get(k)), "")
+    if is_ocr_candidate(c):
+        return f"ocr text '{name}'".strip()
     return f"{c.get('role', '')} '{name}'".strip()
 
 
 def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) -> float:
     cw = set(words(candidate_text(c)))
+    ocr = is_ocr_candidate(c)
     if not target_words:
+        # Never match role-only queries ("click button") against read-only OCR text.
+        if ocr:
+            return 0.0
         s = 0.6 if roles else 0.0
     else:
         hit = sum(
@@ -143,8 +149,15 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
         s = hit / len(target_words)
     role = c.get("role", "")
     if roles:
-        s = s + 0.3 if role in roles else s * 0.5
-    if role == "AXStaticText":
+        if role in roles:
+            s = s + 0.3
+        elif ocr:
+            # OCR text has no verified interactive role semantics: match by
+            # content words only without pretending it is a button/link.
+            s = s * 0.8
+        else:
+            s = s * 0.5
+    if role in {"AXStaticText", "text"}:
         s *= 0.8
     elif role not in INTERACTIVE:
         s *= 0.6
@@ -153,8 +166,32 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     return min(s, 1.0)
 
 
+def ocr_context_from_elements(candidates: list[dict], max_chars: int = 420) -> str:
+    """Build a compact passive read-only OCR summary from element candidates."""
+    seen: list[str] = []
+    for c in candidates:
+        if not is_ocr_candidate(c):
+            continue
+        text = " ".join(str(c.get("title") or c.get("label") or "").split())
+        if text and text not in seen:
+            seen.append(text)
+    if not seen:
+        return ""
+    joined = " | ".join(seen)
+    return joined[: max_chars - 1] + "…" if len(joined) > max_chars else joined
+
+
+def is_ocr_candidate(c: dict) -> bool:
+    """True for read-only fallback elements produced by on-device OCR (`id: "ocr:..."`)."""
+    return str(c.get("id") or "").startswith("ocr:")
+
+
 def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:
-    """Best AX candidate for a description, with ordinals ("second result")."""
+    """Best candidate for a description, with ordinals ("second result").
+
+    Strictly accessibility-first: if any real accessibility element clears
+    `threshold`, OCR fallback elements (`id: "ocr:..."`) are ignored.
+    """
     toks = words(target)
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
     roles: set[str] | None = None
@@ -162,35 +199,42 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         if t in ROLE_WORDS:
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
-    scored = [(score_candidate(content, roles, c), c) for c in candidates]
-    scored = [(s, c) for s, c in scored if s > 0]
-    if not scored:
-        return None
-    best = max(s for s, _ in scored)
-    if best < threshold:
-        return None
-    if ordinal is None:
-        # Equal matches: what sits in an open menu, popover, sheet or dialog
-        # wins (it is on top; the one behind may be covered), then the higher.
-        s, c = max(scored, key=lambda sc: (sc[0], bool(sc[1].get("layer")), -sc[1].get("y", 0)))
-        return c, s
-    # Ordinals: among good matches, keep the most common role (rows of
-    # results rather than the heading that also says "results"), then count
-    # in reading order.
-    group = [(s, c) for s, c in scored if s >= best - 0.15]
-    counts: dict[str, int] = {}
-    for _, c in group:
-        counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
-    role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
-    group = sorted(
-        (c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
-    )
-    if not group:
-        return None
-    i = len(group) - 1 if ordinal == -1 else ordinal - 1
-    if i >= len(group):
-        return None
-    return group[i], best
+
+    ax_cands = [c for c in candidates if not is_ocr_candidate(c)]
+    ocr_cands = [c for c in candidates if is_ocr_candidate(c)]
+    for pool in (ax_cands, ocr_cands):
+        if not pool:
+            continue
+        scored = [(score_candidate(content, roles, c), c) for c in pool]
+        scored = [(s, c) for s, c in scored if s > 0]
+        if not scored:
+            continue
+        best = max(s for s, _ in scored)
+        if best < threshold:
+            continue
+        if ordinal is None:
+            # Equal matches: what sits in an open menu, popover, sheet or dialog
+            # wins (it is on top; the one behind may be covered), then the higher.
+            s, c = max(scored, key=lambda sc: (sc[0], bool(sc[1].get("layer")), -sc[1].get("y", 0)))
+            return c, s
+        # Ordinals: among good matches, keep the most common role (rows of
+        # results rather than the heading that also says "results"), then count
+        # in reading order.
+        group = [(s, c) for s, c in scored if s >= best - 0.15]
+        counts: dict[str, int] = {}
+        for _, c in group:
+            counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
+        role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
+        group = sorted(
+            (c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
+        )
+        if not group:
+            continue
+        i = len(group) - 1 if ordinal == -1 else ordinal - 1
+        if i >= len(group):
+            continue
+        return group[i], best
+    return None
 
 
 class ProviderGrounder:
@@ -273,7 +317,8 @@ class Resolver:
         self.frame = frame
         self.chooser = chooser  # a Decider; None disables the choice tier
         self.max_choices = max_choices
-        self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
+        self.last_ocr_text = ""
+        self.stats = {"ax": 0, "ocr": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
     def _found(self, c: dict, via: str, t0: float, score: float) -> Found:
         return Found(
@@ -359,11 +404,13 @@ class Resolver:
             cands = await self.ax_query()
             if cands is None:  # client cannot answer AX queries
                 break
+            self.last_ocr_text = ocr_context_from_elements(cands)
             m = match_ax(target, cands)
             if m:
                 c, s = m
-                self.stats["ax"] += 1
-                return self._found(c, "ax", t0, s)
+                via = "ocr" if is_ocr_candidate(c) else "ax"
+                self.stats[via] += 1
+                return self._found(c, via, t0, s)
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
                 break

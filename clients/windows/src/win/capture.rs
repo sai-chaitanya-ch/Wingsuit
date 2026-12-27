@@ -264,6 +264,51 @@ pub struct WinCapture {
 
 const ES_PASSWORD_STYLE: isize = 0x0020;
 
+/// Process exe names (lowercased, without `.exe`) whose entire window is masked
+/// before capture leaves the PC or enters OCR (FreeFall-style sensitive app blackout).
+pub const SENSITIVE_PROCESSES: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepass",
+    "keepassxc",
+    "dashlane",
+    "lastpass",
+    "enpass",
+    "protonpass",
+    "roboform",
+    "credentialuibroker",
+    "consent",
+];
+
+/// Window title substrings (lowercased) that indicate an authentication/vault surface.
+pub const SENSITIVE_TITLE_HINTS: &[&str] = &[
+    "windows security",
+    "credential manager",
+    "1password",
+    "bitwarden",
+    "keepass",
+    "proton pass",
+    "enter password",
+];
+
+pub fn is_sensitive_window(exe_path: Option<&str>, title: &str) -> bool {
+    if let Some(p) = exe_path {
+        let stem = p
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(p)
+            .strip_suffix(".exe")
+            .or_else(|| p.rsplit(['\\', '/']).next().unwrap_or(p).strip_suffix(".EXE"))
+            .unwrap_or_else(|| p.rsplit(['\\', '/']).next().unwrap_or(p))
+            .to_ascii_lowercase();
+        if SENSITIVE_PROCESSES.iter().any(|s| stem == *s) {
+            return true;
+        }
+    }
+    let low = title.to_ascii_lowercase();
+    !low.is_empty() && SENSITIVE_TITLE_HINTS.iter().any(|h| low.contains(h))
+}
+
 unsafe extern "system" fn collect_password_child(hwnd: windows::Win32::Foundation::HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: lparam points to a live Vec<[f64; 4]> for the duration of EnumChildWindows.
     unsafe {
@@ -374,6 +419,18 @@ impl WinCapture {
                     );
                 }
             } else {
+                // Whole-window blackout for visible password managers / OS security prompts.
+                for (hwnd, info) in probe::windows() {
+                    if !info.on_screen {
+                        continue;
+                    }
+                    let (pid, _) = probe::owner_of(probe::hwnd(hwnd));
+                    let exe = probe::image_path(pid);
+                    let title = probe::title(hwnd);
+                    if is_sensitive_window(exe.as_deref(), &title) {
+                        rects.push(info.rect);
+                    }
+                }
                 let fg = GetForegroundWindow();
                 if !fg.0.is_null() {
                     let _ = EnumChildWindows(
@@ -407,13 +464,36 @@ impl WinCapture {
         rects
     }
 
-    fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
+    fn encode(
+        &self,
+        img: Bgra,
+        owner: Option<TargetBinding>,
+        crop_origin: [f64; 2],
+        global_masks: &[[f64; 4]],
+    ) -> Result<Frame, String> {
+        let orig_w = img.width.max(1) as f64;
+        let orig_h = img.height.max(1) as f64;
         let img = frame::fit(img, frame::MAX_EDGE);
+        let sx = img.width as f64 / orig_w;
+        let sy = img.height as f64 / orig_h;
+        let fw = img.width as f64;
+        let fh = img.height as f64;
+        let redacted_rects = global_masks
+            .iter()
+            .filter_map(|m| {
+                let x1 = ((m[0] - crop_origin[0]) * sx).clamp(0.0, fw);
+                let y1 = ((m[1] - crop_origin[1]) * sy).clamp(0.0, fh);
+                let x2 = ((m[0] + m[2] - crop_origin[0]) * sx).clamp(0.0, fw);
+                let y2 = ((m[1] + m[3] - crop_origin[1]) * sy).clamp(0.0, fh);
+                (x2 > x1 && y2 > y1).then_some([x1, y1, x2 - x1, y2 - y1])
+            })
+            .collect();
         Ok(Frame {
             jpeg: self.jpeg.encode(&img)?,
             width: img.width,
             height: img.height,
             owner,
+            redacted_rects,
         })
     }
 }
@@ -473,7 +553,7 @@ impl Capture for WinCapture {
             ];
             let masks = self.password_rects(&[]);
             frame::blackout_rects(&mut img, crop_origin, &masks);
-            return self.encode(img, None);
+            return self.encode(img, None, crop_origin, &masks);
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
@@ -525,7 +605,24 @@ impl Capture for WinCapture {
             })
             .collect();
         let mut img = frame::composite(plan.region, &layers);
-        frame::blackout_rects(&mut img, [plan.region[0], plan.region[1]], &masks);
-        self.encode(img, Some(target))
+        let origin = [plan.region[0], plan.region[1]];
+        frame::blackout_rects(&mut img, origin, &masks);
+        self.encode(img, Some(target), origin, &masks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_window_masks_password_managers_and_auth_dialogs() {
+        assert!(is_sensitive_window(Some(r"C:\Program Files\Bitwarden\Bitwarden.exe"), "Vault"));
+        assert!(is_sensitive_window(Some(r"C:\Apps\1Password.exe"), "Main"));
+        assert!(is_sensitive_window(Some(r"C:\Tools\KeePassXC.exe"), "db.kdbx"));
+        assert!(is_sensitive_window(None, "Windows Security"));
+        assert!(is_sensitive_window(None, "Credential Manager"));
+        assert!(!is_sensitive_window(Some(r"C:\Windows\System32\notepad.exe"), "notes.txt"));
+        assert!(!is_sensitive_window(Some(r"C:\Program Files\Brave\brave.exe"), "YouTube"));
     }
 }

@@ -14,6 +14,7 @@ pub const KEY_ACCOUNTS: &[&str] = &[
     "DEEPSEEK_API_KEY",
     "AI_GATEWAY_API_KEY",
     "OPENAI_COMPATIBLE_API_KEY",
+    "OMNIROUTE_API_KEY",
     "OLLAMA_API_KEY",
     "DEEPGRAM_API_KEY",
     "TYPESAFE_API_KEY",
@@ -83,6 +84,38 @@ pub fn save(account: &str, value: &str) -> Result<(), String> {
         return Err(format!("Unsupported API key name: {account}"));
     }
     save_with_prefix(&default_prefix(), account, trimmed)
+}
+
+/// Allowlisted non-LLM local integration secrets stored in Windows Credential Manager.
+pub const CUSTOM_ACCOUNTS: &[&str] = &[
+    "WIFI_PORTAL_PASSWORD",
+    "GOOGLE_CALENDAR_ICAL_URL",
+    "GMAIL_APP_PASSWORD",
+];
+
+pub fn save_custom(account: &str, value: &str) -> Result<(), String> {
+    if !CUSTOM_ACCOUNTS.contains(&account) {
+        return Err(format!("Unsupported custom credential slot: {account}"));
+    }
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Value cannot be empty".into());
+    }
+    save_with_prefix(&default_prefix(), account, trimmed)
+}
+
+pub fn read_custom(account: &str) -> Option<String> {
+    if !CUSTOM_ACCOUNTS.contains(&account) {
+        return None;
+    }
+    read_with_prefix(&default_prefix(), account).filter(|v| !v.is_empty())
+}
+
+pub fn has_custom(account: &str) -> bool {
+    if !CUSTOM_ACCOUNTS.contains(&account) {
+        return false;
+    }
+    has_with_prefix(&default_prefix(), account)
 }
 
 pub fn delete(account: &str) -> Result<(), String> {

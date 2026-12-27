@@ -16,7 +16,7 @@ use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
 use crate::plan::{self, Mapping};
-use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
+use crate::privacy::{self, AxNode, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
 use crate::transport::{Incoming, Transport};
@@ -120,6 +120,16 @@ pub struct OverlayDispatch {
 /// Callback handling `Line::Draw` commands (`observed.via = "overlay"`).
 pub type OverlayHandler = Box<dyn FnMut(&OverlayDispatch) -> Result<Value, String> + Send>;
 
+/// Optional on-device OCR fallback invoked only after accessibility tree reads
+/// (Private mode) or over the already-redacted full-screen capture (`None` target).
+/// Returns read-only `AxElement` records (`role: "text"`, `id: "ocr:..."`) with
+/// no fabricated `TargetBinding` or interactive semantics.
+pub type OcrFallbackHandler =
+    Box<dyn FnMut(Option<TargetBinding>, &[u8], [u32; 2], &[AxNode], &[[f64; 4]]) -> Vec<AxElement> + Send>;
+
+/// Borrowed view of the latest privacy-redacted preview frame: `(seq, jpeg, redacted_rects)`.
+pub type PreviewFrameRef<'a> = (u32, &'a [u8], &'a [[f64; 4]]);
+
 const KEEP_FRAMES: usize = 16;
 const KEEP_PREVIEW_FRAMES: usize = 6;
 const KEEP_TABLES: usize = 8;
@@ -164,7 +174,7 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
-    preview_frames: VecDeque<(u32, Vec<u8>)>,
+    preview_frames: VecDeque<(u32, Vec<u8>, Vec<[f64; 4]>)>,
     pending_targets: HashMap<String, (Target, Option<u32>)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
@@ -186,6 +196,7 @@ pub struct Client<T: Transport> {
     confirm_preview_handler: Option<ConfirmPreviewHandler>,
     confirm_anchor_handler: Option<ConfirmAnchorHandler>,
     overlay_handler: Option<OverlayHandler>,
+    ocr_fallback_handler: Option<OcrFallbackHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -224,6 +235,7 @@ impl<T: Transport> Client<T> {
             confirm_preview_handler: None,
             confirm_anchor_handler: None,
             overlay_handler: None,
+            ocr_fallback_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -259,6 +271,26 @@ impl<T: Transport> Client<T> {
     /// Attach a visual overlay backend for `Line::Draw` / `point` commands.
     pub fn set_overlay_handler(&mut self, handler: OverlayHandler) {
         self.overlay_handler = Some(handler);
+    }
+
+    /// Attach an on-device OCR fallback called strictly after `ax.tree()` reads.
+    pub fn set_ocr_fallback_handler(&mut self, handler: OcrFallbackHandler) {
+        self.ocr_fallback_handler = Some(handler);
+    }
+
+    /// Return the newest privacy-redacted preview JPEG, its frame sequence number,
+    /// and the frame-space coordinates of any masked password regions.
+    pub fn latest_preview_frame(&self) -> Option<PreviewFrameRef<'_>> {
+        self.preview_frames
+            .back()
+            .map(|(seq, bytes, masks)| (*seq, bytes.as_slice(), masks.as_slice()))
+    }
+
+    /// Return the newest privacy-redacted preview JPEG and its frame sequence number.
+    pub fn latest_preview_jpeg(&self) -> Option<(u32, &[u8])> {
+        self.preview_frames
+            .back()
+            .map(|(seq, bytes, _)| (*seq, bytes.as_slice()))
     }
 
     /// Emit `draw.event` feedback back to the brain (e.g. user cleared with Esc).
@@ -328,9 +360,9 @@ impl<T: Transport> Client<T> {
                 .preview_frames
                 .iter()
                 .rev()
-                .find(|(s, _)| *s == *seq)
-                .map(|(_, bytes)| bytes),
-            None => self.preview_frames.back().map(|(_, bytes)| bytes),
+                .find(|(s, _, _)| *s == *seq)
+                .map(|(_, bytes, _)| bytes),
+            None => self.preview_frames.back().map(|(_, bytes, _)| bytes),
         }?;
         Some((jpeg.clone(), target.x, target.y))
     }
@@ -568,7 +600,7 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
-        self.preview_frames.push_back((seq, frame.jpeg));
+        self.preview_frames.push_back((seq, frame.jpeg, frame.redacted_rects));
         while self.preview_frames.len() > KEEP_PREVIEW_FRAMES {
             self.preview_frames.pop_front();
         }
@@ -580,7 +612,22 @@ impl<T: Transport> Client<T> {
 
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
-        let (elements, truncated) = privacy::element_table(&tree, target, size);
+        let (mut elements, mut truncated) = privacy::element_table(&tree, target, size);
+        if let Some(handler) = self.ocr_fallback_handler.as_mut()
+            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+            && *pseq == seq
+        {
+            let extra = handler(Some(target), jpeg, size, &tree, masks);
+            let start_n = elements.iter().filter_map(|e| e.n).max().unwrap_or(0) + 1;
+            for (next_n, mut el) in (start_n..).zip(extra) {
+                if elements.len() >= privacy::MAX_ELEMENTS {
+                    truncated = true;
+                    break;
+                }
+                el.n = Some(next_n);
+                elements.push(el);
+            }
+        }
         if self.last_table.as_ref() == Some(&(elements.clone(), size))
             && let Some((table, _)) = self.tables.back()
         {
@@ -682,11 +729,31 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                // Strictly UIA-first in Private mode; in Whole-screen mode, never
+                // read another app's UIA tree — only allow read-only OCR fallback
+                // over the already-redacted preview frame matching the latest seq.
+                let (elements, frame) = match (self.binding(), self.frames.back().map(|(seq, m)| (*seq, *m))) {
+                    (Some(target), Some((seq, m))) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                        let mut els = privacy::element_table(&tree, target, m.frame).0;
+                        if let Some(handler) = self.ocr_fallback_handler.as_mut()
+                            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+                            && *pseq == seq
+                        {
+                            els.extend(handler(Some(target), jpeg, m.frame, &tree, masks));
+                        }
+                        (els, Some(m.frame))
+                    }
+                    (None, Some((seq, m))) => {
+                        let els = if let Some(handler) = self.ocr_fallback_handler.as_mut()
+                            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+                            && *pseq == seq
+                        {
+                            handler(None, jpeg, m.frame, &[], masks)
+                        } else {
+                            Vec::new()
+                        };
+                        (els, Some(m.frame))
                     }
                     _ => (Vec::new(), None),
                 };
@@ -1197,7 +1264,7 @@ mod tests {
         }));
 
         // Populate preview_frames with a synthetic JPEG for seq 1.
-        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0x01, 0x02]));
+        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0x01, 0x02], Vec::new()));
 
         brain
             .send_text(encode(
@@ -1443,5 +1510,164 @@ mod tests {
             panic!("expected live.stop");
         };
         assert!(stop_msg.contains("\"type\":\"live.stop\""), "{stop_msg}");
+    }
+
+    #[test]
+    fn ocr_fallback_handler_supplements_ax_query_with_redacted_preview_jpeg() {
+        use crate::fakes;
+        use crate::runner::FAKE_TARGET;
+        use crate::transport::{Incoming, mem_pair};
+
+        let (t, mut brain) = mem_pair();
+        let (b, _) = fakes::backends(Some(FAKE_TARGET));
+        let mut cfg = ClientConfig::new("wingsuit-test/0.1");
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: FAKE_TARGET,
+            name: "Fake".into(),
+        };
+        let mut c = Client::new(cfg, t, b);
+        c.frames.push_back((
+            1,
+            Mapping {
+                region: [0.0, 0.0, 800.0, 600.0],
+                frame: [800, 600],
+            },
+        ));
+        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0xAA, 0xBB], vec![[10.0, 20.0, 100.0, 30.0]]));
+        assert_eq!(c.latest_preview_jpeg().unwrap().0, 1);
+
+        let seen_jpeg = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_clone = std::sync::Arc::clone(&seen_jpeg);
+        let seen_masks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let masks_clone = std::sync::Arc::clone(&seen_masks);
+        c.set_ocr_fallback_handler(Box::new(move |target, jpeg, _frame, _tree, masks| {
+            assert_eq!(target, Some(FAKE_TARGET));
+            *seen_clone.lock().unwrap() = jpeg.to_vec();
+            *masks_clone.lock().unwrap() = masks.to_vec();
+            vec![AxElement {
+                n: None,
+                role: "text".into(),
+                title: Some("Canvas Submit".into()),
+                label: Some("Canvas Submit".into()),
+                placeholder: None,
+                id: Some("ocr:1".into()),
+                value: None,
+                enabled: None,
+                dialog: None,
+                x: 120,
+                y: 240,
+                w: 100,
+                h: 28,
+            }]
+        }));
+
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.1,
+                1,
+                &AxQuery {
+                    query_id: "q1".into(),
+                    app: Some("Fake".into()),
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert_eq!(*seen_jpeg.lock().unwrap(), vec![0xFF, 0xD8, 0xAA, 0xBB]);
+        assert_eq!(*seen_masks.lock().unwrap(), vec![[10.0, 20.0, 100.0, 30.0]]);
+        let Some(Incoming::Text(reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(reply.contains("\"id\":\"ocr:1\""), "{reply}");
+        assert!(reply.contains("Canvas Submit"), "{reply}");
+    }
+
+    #[test]
+    fn full_screen_ax_query_uses_redacted_ocr_without_reading_uia() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+
+        let (t, mut brain) = mem_pair();
+        let (b, handles) = fakes::backends(None);
+        let cfg = ClientConfig::new("wingsuit-test/0.1"); // FullScreen scope
+        let mut c = Client::new(cfg, t, b);
+        c.frames.push_back((
+            7,
+            Mapping {
+                region: [0.0, 0.0, 1280.0, 720.0],
+                frame: [1280, 720],
+            },
+        ));
+        c.preview_frames.push_back((7, vec![0xFF, 0xD8, 0x09, 0x08], vec![[50.0, 50.0, 200.0, 32.0]]));
+
+        c.set_ocr_fallback_handler(Box::new(|target, _jpeg, frame, tree, masks| {
+            assert!(target.is_none(), "FullScreen OCR must not forge a target binding");
+            assert!(tree.is_empty(), "FullScreen OCR must not read other apps' UIA trees");
+            assert_eq!(frame, [1280, 720]);
+            assert_eq!(masks, &[[50.0, 50.0, 200.0, 32.0]]);
+            vec![AxElement {
+                n: None,
+                role: "text".into(),
+                title: Some("Open File".into()),
+                label: Some("Open File".into()),
+                placeholder: None,
+                id: Some("ocr:1".into()),
+                value: None,
+                enabled: None,
+                dialog: None,
+                x: 400,
+                y: 300,
+                w: 90,
+                h: 24,
+            }]
+        }));
+
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.1,
+                1,
+                &AxQuery {
+                    query_id: "q_fs".into(),
+                    app: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(handles.ax_reads.borrow().is_empty(), "UIA must never be read in FullScreen mode");
+        let Some(Incoming::Text(reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(reply.contains("\"id\":\"ocr:1\""), "{reply}");
+        assert!(reply.contains("Open File"), "{reply}");
+
+        // Stale preview frame seq must NOT be reused!
+        c.frames.push_back((
+            8,
+            Mapping {
+                region: [0.0, 0.0, 1280.0, 720.0],
+                frame: [1280, 720],
+            },
+        ));
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.2,
+                2,
+                &AxQuery {
+                    query_id: "q_stale".into(),
+                    app: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let Some(Incoming::Text(stale_reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(stale_reply.contains("\"elements\":[]"), "{stale_reply}");
     }
 }

@@ -53,12 +53,15 @@ class OpenAICompatibleProvider:
         vendor: str | None = None,
         think_off: bool = False,
         reasoning_effort: str = "",
+        keep_alive: str | None = None,
     ):
         if vendor:
             self.vendor = vendor
         # Ollama thinking models spend seconds thinking before the first
         # command line; off unless config keeps it on (is_ollama, create).
         self.think_off = think_off
+        # Keep local Ollama VLMs warm in VRAM to avoid 2-8s cold reloads.
+        self.keep_alive = keep_alive
         # Config reasoning_effort, only from create() below: the OpenRouter,
         # DeepSeek and Vercel subclasses build their own and never send it.
         self.reasoning_effort = reasoning_effort.strip()
@@ -81,6 +84,8 @@ class OpenAICompatibleProvider:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
+        if self.keep_alive:
+            p["keep_alive"] = self.keep_alive
         return p
 
     async def stream(
@@ -134,7 +139,9 @@ def is_ollama(vendor: str, base_url: str) -> bool:
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
     key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
     base_url = config.base_url(vendor)
-    think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
+    ollama_server = is_ollama(vendor, base_url)
+    think_off = ollama_server and not config.ollama_think(model)
+    keep_alive = "10m" if ollama_server else None
     return OpenAICompatibleProvider(
         model,
         config.api_key(key_vendor),
@@ -142,4 +149,5 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         vendor=vendor,
         think_off=think_off,
         reasoning_effort=config.reasoning_effort,
+        keep_alive=keep_alive,
     )
