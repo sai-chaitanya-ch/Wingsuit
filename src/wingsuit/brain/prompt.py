@@ -134,10 +134,17 @@ SYSTEM_PROMPT = _platform_prompt()
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+_WINDOWS_START_LINE = "- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."
+_WINDOWS_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Notepad", open "Blender", open "Downloads"). Prefer open "Name" over pressing win or alt+tab: system-wide shortcuts do not reach the app you are working in in background or private drive mode.
+- Prefer keyboard shortcuts inside an app: ctrl+l focuses a browser address bar, ctrl+t opens a new tab, ctrl+n a new window or document."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
+)
+WINDOWS_OPEN_COMMAND_LINE = (
+    'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
+    'open "Name"               (open an app or folder, or switch to an app: open "Notepad")\n'
 )
 
 # Background mode acts inside one app at a time without the user's focus or
@@ -271,7 +278,7 @@ def system_prompt(
     """The planner prompt in the coordinate space the model writes.
 
     app_client: the Wingsuit app executes the lines (it has `open "Name"`):
-    on macOS the prompt lists it and stops suggesting Spotlight.
+    on macOS and Windows the prompt lists it and discourages Spotlight/Start.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -288,10 +295,15 @@ def system_prompt(
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
-    if app_client and not guide and platform == "macos":
-        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
-            "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
-        )
+    if app_client and not guide:
+        if platform == "macos":
+            prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
+                "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+            )
+        elif platform == "windows":
+            prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
+                "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
+            )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":

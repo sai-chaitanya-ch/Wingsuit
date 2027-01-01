@@ -22,6 +22,7 @@ if SCRIPT is None:
     pytest.skip("install.sh not present", allow_module_level=True)
 
 IS_MAC = sys.platform == "darwin" and shutil.which("hdiutil") is not None
+HAS_SH = shutil.which("sh") is not None
 DMG = "Wingsuit-macOS.dmg"
 APPIMAGE = "Wingsuit-linux-x86_64.AppImage"
 
@@ -35,6 +36,8 @@ def write_sums(release: Path, entries: dict[str, str]) -> None:
 
 
 def run(tmp_path: Path, release: Path, dest: Path, **extra: str) -> subprocess.CompletedProcess:
+    if not HAS_SH:
+        pytest.skip("POSIX sh not available")
     tmpdir = tmp_path / "t"
     tmpdir.mkdir(exist_ok=True)
     env = {
@@ -232,6 +235,8 @@ def test_windows_prints_the_msi_link(tmp_path, linux_release):
 
 
 def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
+    if not HAS_SH:
+        pytest.skip("POSIX sh not available")
     if "{{REPO_SLUG}}" not in SCRIPT.read_text(encoding="utf-8"):
         pytest.skip("rendered copy")
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "WINGSUIT_OS": "Linux"}

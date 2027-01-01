@@ -62,6 +62,52 @@ def test_match_ax_targets_and_ordinals():
     assert get("send button") is None
 
 
+def test_match_ax_windows_and_linux_normalized_roles():
+    win_nodes = [
+        dict(role="text", value="Fixture", x=900, y=520, w=60, h=20),
+        dict(role="field", placeholder="Search", id="win-search", x=900, y=550, w=250, h=24),
+        dict(role="combobox", title="Browser", id="win-combo", x=900, y=580, w=180, h=24),
+        dict(role="button", title="Settings", id="win-settings", x=1160, y=550, w=70, h=24),
+        dict(role="link", title="Learn more", id="win-link", x=900, y=610, w=90, h=18),
+        dict(role="checkbox", title="Auto start", id="win-check", x=900, y=635, w=100, h=18),
+        dict(role="tab", title="General", id="win-tab", x=900, y=490, w=80, h=24),
+        dict(role="radio", title="Dark", id="win-radio", x=1000, y=635, w=60, h=18),
+        dict(role="menuitem", title="File", id="win-menu", x=860, y=460, w=40, h=20),
+        dict(role="text", id="win-result-heading", value="Results for music", x=900, y=670, w=160, h=18),
+        dict(role="row", title="Music result 1", id="win-row-1", x=900, y=695, w=240, h=24),
+        dict(role="row", title="Music result 2", id="win-row-2", x=900, y=725, w=240, h=24),
+        dict(role="text", title="Music result 3", id="win-txt-3", x=900, y=755, w=240, h=24),
+    ]
+    get = lambda t: (match_ax(t, win_nodes) or ({},))[0].get("id")  # noqa: E731
+    assert get("search field") == "win-search"
+    assert get("Browser box") == "win-combo"
+    assert get("Settings button") == "win-settings"
+    assert get("Learn more link") == "win-link"
+    assert get("Auto start checkbox") == "win-check"
+    assert get("General tab") == "win-tab"
+    assert get("Dark tab") == "win-radio"
+    assert get("File menu") == "win-menu"
+    assert get("click button") == "win-menu"  # topmost element in BUTTON_ROLES
+    assert (match_ax("click button", [win_nodes[0], win_nodes[3]]) or ({},))[0].get("id") == "win-settings"
+    assert get("second result") == "win-row-2"
+
+    # Resolver hits Windows UIA directly without invoking the vision grounder.
+    async def run():
+        grounder = Mock()
+        grounder.locate = AsyncMock(return_value=(1, 1))
+        resolver = Resolver(AsyncMock(return_value=win_nodes), grounder, lambda: None)
+        found = await resolver.find("Settings button", wait_s=0.05)
+        assert found is not None and found.via == "ax" and found.role == "button"
+        assert resolver.stats["ax"] == 1 and resolver.stats["grounder"] == 0
+        grounder.locate.assert_not_awaited()
+
+        found_field = await resolver.find("search field", wait_s=0.05)
+        assert found_field is not None and found_field.via == "ax" and found_field.role == "field"
+        assert resolver.stats["ax"] == 2 and resolver.stats["grounder"] == 0
+
+    asyncio.run(run())
+
+
 def test_voiced_and_resample():
     assert voiced(tone(0.04)) and not voiced(silence(0.04))
     out = resample_pcm16(tone(0.1), 24000, 16000)

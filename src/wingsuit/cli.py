@@ -857,7 +857,11 @@ def cmd_doctor(args) -> int:
     if has_app:
         # Not fixes: turning these on helps only `wingsuit run` in this terminal, never Wingsuit.app.
         for fix in terminal_permission_fixes(perms, _host_app()):
-            print(f"\nNote (only for wingsuit run in this terminal, Wingsuit.app does not need it): {fix}")
+            print()
+            print_report(
+                f"Note (only for wingsuit run in this terminal, Wingsuit.app does not need it): {fix}",
+                rest="  ",
+            )
     if failed_pings:
         fixes.append(f"Check the ping results above for {', '.join(failed_pings)}. Verify the model name and access.")
     if point_fix:

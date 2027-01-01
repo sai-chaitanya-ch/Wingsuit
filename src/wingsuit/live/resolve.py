@@ -24,7 +24,8 @@ from ..elements import ElementStore, ElementTable
 from ..providers.base import Message
 from ..types import Frame
 
-TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+# Includes normalized roles reported by the Rust clients (Windows UIA, Linux AT-SPI).
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 BUTTON_ROLES = {
     "AXButton",
     "AXMenuButton",
@@ -34,6 +35,12 @@ BUTTON_ROLES = {
     "AXRadioButton",
     "AXTab",
     "AXMenuItem",
+    "button",
+    "link",
+    "checkbox",
+    "radio",
+    "tab",
+    "menuitem",
 }
 ROLE_WORDS: dict[str, set[str]] = {
     "field": TEXT_ROLES,
@@ -43,10 +50,10 @@ ROLE_WORDS: dict[str, set[str]] = {
     "searchbox": TEXT_ROLES,
     "bar": TEXT_ROLES,
     "button": BUTTON_ROLES,
-    "link": {"AXLink"},
-    "checkbox": {"AXCheckBox"},
-    "tab": {"AXTab", "AXRadioButton"},
-    "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
+    "link": {"AXLink", "link"},
+    "checkbox": {"AXCheckBox", "checkbox"},
+    "tab": {"AXTab", "AXRadioButton", "tab", "radio"},
+    "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem", "menuitem"},
 }
 ORDINALS = {
     "first": 1,
@@ -98,7 +105,21 @@ STOP = {
     "tap",
 }
 INTERACTIVE = (
-    TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "AXDisclosureTriangle", "AXImage", "AXStaticText"}
+    TEXT_ROLES
+    | BUTTON_ROLES
+    | {
+        "AXCell",
+        "AXRow",
+        "AXMenuBarItem",
+        "AXDisclosureTriangle",
+        "AXImage",
+        "AXStaticText",
+        "cell",
+        "row",
+        "image",
+        "text",
+        "slider",
+    }
 )
 
 
@@ -224,7 +245,7 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         counts: dict[str, int] = {}
         for _, c in group:
             counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
-        role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
+        role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r not in {"AXStaticText", "text"}))
         group = sorted(
             (c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
         )

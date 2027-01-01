@@ -77,7 +77,9 @@ def test_local_whisper_connection_error_does_not_show_the_address(session, monke
         raise httpx.ConnectError("private address")
 
     monkeypatch.setattr(
-        stt.LocalWhisper, "_client", lambda _: httpx.AsyncClient(transport=httpx.MockTransport(offline))
+        stt,
+        "_local_whisper_client",
+        lambda base_url, timeout_s: httpx.AsyncClient(transport=httpx.MockTransport(offline)),
     )
     asyncio.run(session.listen(SPEECH))
     # #544: names the missing local server (port public #628), still without the address.

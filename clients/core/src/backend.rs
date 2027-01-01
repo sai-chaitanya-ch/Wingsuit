@@ -34,6 +34,11 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Tight pixel bounding box `[x, y, w, h]` of changes since the previous frame,
+    /// `Some(vec![])` when identical, or `None` when unknown / full-frame change.
+    fn last_changed_rect(&self) -> Option<Vec<i64>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

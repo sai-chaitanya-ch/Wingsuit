@@ -584,7 +584,7 @@ impl<T: Transport> Client<T> {
             height: frame.height,
             display,
             scale: frame.width as f64 / plan.region[2],
-            changed_rect: None,
+            changed_rect: self.b.capture.last_changed_rect(),
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),

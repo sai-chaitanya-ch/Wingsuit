@@ -107,6 +107,8 @@ def _no_installed_wingsuit_app(tmp_path_factory: pytest.TempPathFactory, monkeyp
     home = tmp_path_factory.mktemp("app-home")
     monkeypatch.setattr(app_status, "APP_PLACES", (home / "Applications/Wingsuit.app",))
     monkeypatch.setattr(app_status, "WIN_APP_PLACES", (home / "Wingsuit/bin/wingsuit-app.exe",))
+    monkeypatch.setenv("ProgramFiles", str(home / "Program Files"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData/Local"))
     real_check = app_status.check
     monkeypatch.setattr(
         app_status,
