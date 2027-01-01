@@ -97,6 +97,32 @@ pub struct SaveSettingsPayload {
     pub wake_phrase: Option<String>,
     #[serde(default)]
     pub wake_stay_hidden: Option<bool>,
+    #[serde(default)]
+    pub companion_size: Option<i32>,
+    #[serde(default)]
+    pub companion_mascot: Option<String>,
+    #[serde(default)]
+    pub companion_edge_snap: Option<bool>,
+}
+
+/// Returns `true` only when backend/brain-relevant settings changed so pure UI/Companion
+/// edits (`theme`, `always_on_top`, `companion_*`, `overlay_enabled`, `tts_*`) apply
+/// instantaneously without restarting the bundled Python brain.
+pub(crate) fn needs_brain_restart(prev: &AppConfig, next: &AppConfig) -> bool {
+    prev.provider != next.provider
+        || prev.decider != next.decider
+        || prev.stt != next.stt
+        || prev.stt_language != next.stt_language
+        || prev.live_provider != next.live_provider
+        || prev.openai_compatible_base_url != next.openai_compatible_base_url
+        || prev.omniroute_base_url != next.omniroute_base_url
+        || prev.ollama_base_url != next.ollama_base_url
+        || prev.lmstudio_base_url != next.lmstudio_base_url
+        || prev.whisper_local_base_url != next.whisper_local_base_url
+        || prev.drive_allowed != next.drive_allowed
+        || prev.app_launch_enabled != next.app_launch_enabled
+        || prev.confirm_app_launch != next.confirm_app_launch
+        || prev.app_notes != next.app_notes
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +136,12 @@ pub enum UiCommand {
         target_app: Option<String>,
         drive_consented: bool,
     },
+    SteerTask {
+        text: String,
+        mode: String,
+        target_app: Option<String>,
+        drive_consented: bool,
+    },
     TranscribeAudio {
         pcm_b64: String,
         is_final: bool,
@@ -117,6 +149,8 @@ pub enum UiCommand {
         mode: String,
         target_app: Option<String>,
         drive_consented: bool,
+        #[serde(default)]
+        sample_rate: Option<u32>,
     },
     StopTask,
     RespondDisclosure {
@@ -182,9 +216,6 @@ pub enum UiCommand {
     ResetSessionMemory,
     ClearHistory,
     ListVoices,
-    SpeakText {
-        text: String,
-    },
     StopSpeech,
     TestVoice {
         #[serde(default)]
@@ -200,8 +231,8 @@ pub enum UiCommand {
     SetOverlayEnabled {
         enabled: bool,
     },
-    SetOverlayInteractive {
-        interactive: bool,
+    WhisperAction {
+        action: String,
     },
     StartLive {
         #[serde(default)]
@@ -328,6 +359,16 @@ pub enum UiCommand {
         target_app: Option<String>,
         #[serde(default)]
         drive_consented: bool,
+        #[serde(default)]
+        sample_rate: Option<u32>,
+        #[serde(default)]
+        after_barge_in: bool,
+    },
+    SetWakeMuted {
+        muted: bool,
+    },
+    SetWakeSessionPaused {
+        paused: bool,
     },
     LoadStartupDashboard,
     SaveStartupSequence {
@@ -342,9 +383,17 @@ pub enum UiCommand {
         config: win::wifi::WifiPortalConfig,
         #[serde(default)]
         password: Option<String>,
+        #[serde(default)]
+        network_passwords: std::collections::HashMap<String, String>,
     },
     CheckWifiStatus,
     RunWifiLogin,
+    RunWifiNetwork {
+        id: String,
+    },
+    DeleteWifiSecret {
+        id: String,
+    },
     SaveAgendaConfig {
         config: win::agenda::AgendaConfig,
         #[serde(default)]
@@ -371,6 +420,9 @@ pub enum UiEvent {
         brain_note: Option<String>,
         drive_warning: String,
         hotkeys: HotkeysState,
+        native_wake_active: bool,
+        wake_audio_state: String,
+        wake_muted: bool,
     },
     AppsList {
         apps: Vec<String>,
@@ -394,6 +446,16 @@ pub enum UiEvent {
     ApplyWindowPrefs {
         theme: String,
         always_on_top: bool,
+    },
+    CompanionPrefsUpdated {
+        mascot: String,
+        size: i32,
+        edge_snap: bool,
+        theme: String,
+    },
+    WhisperStatusUpdated {
+        status: String,
+        message: String,
     },
     AppLaunchTested {
         target: String,
@@ -443,6 +505,9 @@ pub enum UiEvent {
         warning: Option<String>,
         error: Option<String>,
     },
+    SpeechAmplitude {
+        rms: f32,
+    },
     VoiceOutAudio {
         pcm_b64: String,
     },
@@ -486,12 +551,6 @@ pub enum UiEvent {
         outcome: String,
         summary: String,
         history: Vec<TaskHistoryItem>,
-    },
-    OverlayStatus {
-        available: bool,
-        enabled: bool,
-        interactive: bool,
-        item_count: usize,
     },
     LiveStatusChanged {
         phase: String,
@@ -574,8 +633,20 @@ pub enum UiEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         command: Option<String>,
         stayed_hidden: bool,
+        #[serde(default)]
+        native_capture: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         result: Option<crate::routing::RoutingResult>,
+    },
+    WakeAudioStateChanged {
+        state: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        muted: bool,
+        native_active: bool,
+    },
+    MicAmplitude {
+        rms: f32,
     },
     StartupDashboard {
         sequence: win::startup::StartupSequence,
@@ -583,6 +654,8 @@ pub enum UiEvent {
         wifi: win::wifi::WifiStatus,
         wifi_config: win::wifi::WifiPortalConfig,
         wifi_has_secret: bool,
+        wifi_network_secrets: Vec<String>,
+        wifi_profiles: Vec<String>,
         agenda: win::agenda::AgendaSnapshot,
         agenda_config: win::agenda::AgendaConfig,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -616,11 +689,73 @@ pub enum UiEvent {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSteer {
+    pub text: String,
+    pub mode: String,
+    pub target_app: Option<String>,
+    pub drive_consented: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SteerAction {
+    Stop,
+    Redirect(String),
+}
+
+/// Classify a mid-task steering instruction (voice or typed) into a pure stop
+/// vs. a redirected command with leading stop/wait/no filler stripped.
+pub fn parse_steer_command(raw: &str) -> Option<SteerAction> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let norm = trimmed
+        .to_ascii_lowercase()
+        .trim_end_matches(['.', '!', '?', ',', ';', ':'])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if matches!(
+        norm.as_str(),
+        "stop" | "cancel" | "abort" | "never mind" | "nevermind" | "ruko" | "band karo" | "bas" | "stop it"
+    ) {
+        return Some(SteerAction::Stop);
+    }
+    let mut rest = trimmed;
+    let low = rest.to_ascii_lowercase();
+    for prefix in [
+        "stop, ",
+        "stop ",
+        "wait, ",
+        "wait ",
+        "no, ",
+        "actually, ",
+        "actually ",
+        "instead, ",
+        "instead ",
+        "hold on, ",
+        "ruko, ",
+        "ruko ",
+    ] {
+        if low.starts_with(prefix) {
+            let candidate = rest[prefix.len()..].trim();
+            if !candidate.is_empty() {
+                rest = candidate;
+                break;
+            }
+        }
+    }
+    Some(SteerAction::Redirect(rest.to_string()))
+}
+
 pub struct SharedControls {
     pub stop_requested: AtomicBool,
     pub memory_clear_pending: AtomicBool,
     pending_disclosure: Mutex<Option<mpsc::Sender<bool>>>,
     pending_confirm: Mutex<Option<(String, mpsc::Sender<bool>)>>,
+    pending_steer: Mutex<Option<PendingSteer>>,
+    continuation_q: Mutex<super::intent::ContinuationQueue>,
     hotkeys: Mutex<HotkeysState>,
     tts: Mutex<Option<Arc<crate::tts::TtsController>>>,
     overlay: Mutex<Option<win::overlay::OverlayHandle>>,
@@ -628,6 +763,10 @@ pub struct SharedControls {
     pub live_mic_muted: AtomicBool,
     pub live_observe_screen: AtomicBool,
     pub live_interrupt_requested: AtomicBool,
+    pub wake_probe_in_flight: AtomicBool,
+    pub intent_fence: super::intent::IntentFence,
+    pub speech_guard: Mutex<win::speech_guard::SpeechFeedbackGuard>,
+    wake_ctl: Mutex<Option<win::mic_capture::WakeController>>,
     live_audio_q: Mutex<std::collections::VecDeque<Vec<u8>>>,
     live_text_q: Mutex<std::collections::VecDeque<String>>,
 }
@@ -639,6 +778,8 @@ impl Default for SharedControls {
             memory_clear_pending: AtomicBool::new(false),
             pending_disclosure: Mutex::new(None),
             pending_confirm: Mutex::new(None),
+            pending_steer: Mutex::new(None),
+            continuation_q: Mutex::new(super::intent::ContinuationQueue::new()),
             hotkeys: Mutex::new(HotkeysState::default()),
             tts: Mutex::new(None),
             overlay: Mutex::new(None),
@@ -646,6 +787,10 @@ impl Default for SharedControls {
             live_mic_muted: AtomicBool::new(false),
             live_observe_screen: AtomicBool::new(false),
             live_interrupt_requested: AtomicBool::new(false),
+            wake_probe_in_flight: AtomicBool::new(false),
+            intent_fence: super::intent::IntentFence::new(),
+            speech_guard: Mutex::new(win::speech_guard::SpeechFeedbackGuard::new()),
+            wake_ctl: Mutex::new(None),
             live_audio_q: Mutex::new(std::collections::VecDeque::new()),
             live_text_q: Mutex::new(std::collections::VecDeque::new()),
         }
@@ -653,6 +798,44 @@ impl Default for SharedControls {
 }
 
 impl SharedControls {
+    pub fn set_pending_steer(&self, steer: PendingSteer) {
+        *self.pending_steer.lock().unwrap_or_else(|e| e.into_inner()) = Some(steer);
+    }
+
+    pub fn take_pending_steer(&self) -> Option<PendingSteer> {
+        self.pending_steer.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub fn clear_pending_steer(&self) {
+        *self.pending_steer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn push_continuation(
+        &self,
+        item: super::intent::QueuedContinuation,
+        now: Instant,
+    ) -> super::intent::PushContinuation {
+        let active_gen = self.intent_fence.current();
+        self.continuation_q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(item, now, active_gen)
+    }
+
+    pub fn pop_continuation(&self, now: Instant) -> Option<super::intent::QueuedContinuation> {
+        let active_gen = self.intent_fence.current();
+        self.continuation_q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_fresh(now, active_gen)
+    }
+
+    pub fn clear_continuations(&self) {
+        self.continuation_q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
     pub fn push_live_audio(&self, pcm: Vec<u8>) {
         if self.live_mic_muted.load(Ordering::SeqCst) || pcm.is_empty() {
             return;
@@ -728,16 +911,51 @@ impl SharedControls {
     }
 
     pub fn stop_speech(&self) {
+        self.speech_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mark_cancelled(std::time::Instant::now());
         if let Some(tts) = self.tts.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             tts.stop();
         }
     }
 
     pub fn speak_text(&self, text: &str, cfg: &AppConfig) {
+        self.speech_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mark_started(text);
+        if let Some(ctl) = self.wake_controller() {
+            ctl.set_tts_speaking(true);
+        }
         if let Some(tts) = self.tts.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             let rate = f64::from(config::clamp_tts_rate_pct(cfg.tts_rate_pct)) / 100.0;
             let vol = config::clamp_tts_volume(cfg.tts_volume);
             tts.speak(text, &cfg.tts_voice, &cfg.stt_language, rate, vol);
+        }
+    }
+
+    pub fn set_wake_controller(&self, ctl: win::mic_capture::WakeController) {
+        *self.wake_ctl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctl);
+    }
+
+    pub fn wake_controller(&self) -> Option<win::mic_capture::WakeController> {
+        self.wake_ctl.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_wake_muted(&self, muted: bool) {
+        if let Some(ctl) = self.wake_controller() {
+            ctl.set_muted(muted);
+        }
+    }
+
+    pub fn is_wake_muted(&self) -> bool {
+        self.wake_controller().is_some_and(|c| c.is_muted())
+    }
+
+    pub fn stop_wake_controller(&self) {
+        if let Some(ctl) = self.wake_ctl.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            ctl.stop();
         }
     }
 
@@ -772,9 +990,34 @@ impl SharedControls {
     }
 }
 
+enum WorkerMsg {
+    Ui(UiCommand),
+    WakeCommand {
+        command: String,
+        stay_hidden: bool,
+        mode: String,
+        target_app: Option<String>,
+        drive_consented: bool,
+    },
+}
+
+enum LocalRouteOutcome {
+    Handled {
+        result: crate::routing::RoutingResult,
+        message: String,
+    },
+    NeedsDisambiguation {
+        result: crate::routing::RoutingResult,
+    },
+    PassToAgent {
+        result: crate::routing::RoutingResult,
+        hint: Option<crate::routing::RoutingHint>,
+    },
+}
+
 #[derive(Clone)]
 pub struct WorkerHandle {
-    pub cmd_tx: mpsc::Sender<UiCommand>,
+    cmd_tx: mpsc::Sender<WorkerMsg>,
     pub shared: Arc<SharedControls>,
     pub running: Arc<AtomicBool>,
 }
@@ -784,6 +1027,9 @@ impl WorkerHandle {
     pub fn dispatch(&self, cmd: UiCommand) {
         match cmd {
             UiCommand::StopTask => {
+                self.shared.intent_fence.bump();
+                self.shared.clear_pending_steer();
+                self.shared.clear_continuations();
                 self.shared.stop_speech();
                 self.shared.clear_overlay();
                 self.shared.live_stop_requested.store(true, Ordering::SeqCst);
@@ -792,7 +1038,44 @@ impl WorkerHandle {
                 self.shared.stop_requested.store(true, Ordering::SeqCst);
                 self.shared.cancel_prompts();
             }
+            UiCommand::SteerTask {
+                text,
+                mode,
+                target_app,
+                drive_consented,
+            } => {
+                self.shared.intent_fence.bump();
+                self.shared.clear_continuations();
+                if self.running.load(Ordering::SeqCst) {
+                    self.shared.stop_speech();
+                    self.shared.clear_overlay();
+                    self.shared.stop_requested.store(true, Ordering::SeqCst);
+                    self.shared.cancel_prompts();
+                    match parse_steer_command(&text) {
+                        Some(SteerAction::Redirect(next_text)) => {
+                            self.shared.set_pending_steer(PendingSteer {
+                                text: next_text,
+                                mode,
+                                target_app,
+                                drive_consented,
+                            });
+                        }
+                        Some(SteerAction::Stop) | None => {
+                            self.shared.clear_pending_steer();
+                        }
+                    }
+                } else {
+                    let _ = self.cmd_tx.send(WorkerMsg::Ui(UiCommand::StartTask {
+                        text,
+                        mode,
+                        target_app,
+                        drive_consented,
+                    }));
+                }
+            }
             UiCommand::StopLive => {
+                self.shared.intent_fence.bump();
+                self.shared.clear_continuations();
                 self.shared.stop_speech();
                 self.shared.live_stop_requested.store(true, Ordering::SeqCst);
                 self.shared.live_observe_screen.store(false, Ordering::SeqCst);
@@ -817,11 +1100,21 @@ impl WorkerHandle {
                 self.shared.live_observe_screen.store(enabled, Ordering::SeqCst);
             }
             UiCommand::LiveInterrupt => {
+                self.shared.intent_fence.bump();
                 self.shared.stop_speech();
                 self.shared.live_interrupt_requested.store(true, Ordering::SeqCst);
             }
             UiCommand::StopSpeech => {
+                self.shared.intent_fence.bump();
                 self.shared.stop_speech();
+            }
+            UiCommand::SetWakeMuted { muted } => {
+                self.shared.set_wake_muted(muted);
+            }
+            UiCommand::SetWakeSessionPaused { paused } => {
+                if let Some(ctl) = self.shared.wake_controller() {
+                    ctl.set_paused_by_session(paused);
+                }
             }
             UiCommand::ClearOverlay => {
                 self.shared.clear_overlay();
@@ -830,15 +1123,6 @@ impl WorkerHandle {
                 if let Some(ov) = self.shared.overlay() {
                     ov.set_enabled(enabled);
                 }
-            }
-            UiCommand::SetOverlayInteractive { interactive } => {
-                if let Some(ov) = self.shared.overlay() {
-                    ov.set_interactive(interactive);
-                }
-            }
-            UiCommand::SpeakText { text } => {
-                let cfg = load_app_config();
-                self.shared.speak_text(&text, &cfg);
             }
             UiCommand::TestVoice {
                 voice_id,
@@ -873,35 +1157,394 @@ impl WorkerHandle {
             }
             UiCommand::ResetSessionMemory => {
                 self.shared.memory_clear_pending.store(true, Ordering::SeqCst);
-                let _ = self.cmd_tx.send(UiCommand::ResetSessionMemory);
+                let _ = self.cmd_tx.send(WorkerMsg::Ui(UiCommand::ResetSessionMemory));
             }
             other => {
-                let _ = self.cmd_tx.send(other);
+                let _ = self.cmd_tx.send(WorkerMsg::Ui(other));
             }
         }
     }
 }
 
+/// Route background wake-word standby strictly to a local STT backend so
+/// enabling wake word with a cloud STT NEVER silently burns cloud API quota.
+pub(crate) fn resolve_standby_stt_spec(configured_stt: &str) -> (String, Option<String>) {
+    let trimmed = configured_stt.trim();
+    if trimmed == "off" || trimmed.is_empty() {
+        return ("off".into(), None);
+    }
+    if trimmed.starts_with("windows-native") || trimmed.starts_with("whisper-local") {
+        return (trimmed.to_string(), None);
+    }
+    (
+        "windows-native:sapi".to_string(),
+        Some(format!(
+            "Cloud STT ({trimmed}) is not used for background wake standby to protect your quota; using local offline SAPI instead."
+        )),
+    )
+}
+
+fn ensure_wake_engine_ready<F>(cfg: &AppConfig, ctl: &win::mic_capture::WakeController, notify: &Arc<F>)
+where
+    F: Fn(UiEvent) + Send + Sync + 'static,
+{
+    let enabled = cfg.wake_word_enabled && cfg.stt != "off";
+    if !enabled {
+        ctl.set_engine_unavailable(None);
+        ctl.set_enabled(false);
+        return;
+    }
+    let (standby_stt, warning) = resolve_standby_stt_spec(&cfg.stt);
+    if let Some(warn) = warning {
+        eprintln!("[wake] {warn}");
+        notify(UiEvent::LogLine {
+            line: format!("[wake] {warn}"),
+        });
+        notify(UiEvent::ErrorToast { message: warn });
+    }
+    if standby_stt.starts_with("whisper-local") {
+        let base_url = if cfg.whisper_local_base_url.trim().is_empty() {
+            config::DEFAULT_WHISPER_LOCAL_BASE_URL.to_string()
+        } else {
+            cfg.whisper_local_base_url.clone()
+        };
+        let ctl_bg = ctl.clone();
+        let notify_bg = Arc::clone(notify);
+        ctl.set_enabled(false);
+        notify(UiEvent::WakeAudioStateChanged {
+            state: win::mic_capture::WakeAudioState::Starting.as_str().into(),
+            message: Some("Starting local whisper-local engine...".into()),
+            muted: ctl.is_muted(),
+            native_active: true,
+        });
+        std::thread::Builder::new()
+            .name("wingsuit-whisper-init".into())
+            .spawn(move || {
+                match win::whisper_supervisor::ensure_ready(&base_url, Duration::from_secs(30)) {
+                    Ok(()) => {
+                        ctl_bg.set_engine_unavailable(None);
+                        ctl_bg.set_enabled(true);
+                    }
+                    Err(err) => {
+                        eprintln!("[wake] whisper-local unavailable: {err}");
+                        ctl_bg.set_engine_unavailable(Some(err.clone()));
+                        ctl_bg.set_enabled(true);
+                        notify_bg(UiEvent::WakeAudioStateChanged {
+                            state: win::mic_capture::WakeAudioState::EngineUnavailable.as_str().into(),
+                            message: Some(err.clone()),
+                            muted: ctl_bg.is_muted(),
+                            native_active: true,
+                        });
+                        notify_bg(UiEvent::ErrorToast { message: err });
+                    }
+                }
+            })
+            .ok();
+    } else {
+        ctl.set_engine_unavailable(None);
+        ctl.set_enabled(true);
+    }
+}
+
+fn process_native_wake_utterance<F>(
+    utt: win::mic_capture::CapturedUtterance,
+    shared: &Arc<SharedControls>,
+    running: &Arc<AtomicBool>,
+    cmd_tx: &mpsc::Sender<WorkerMsg>,
+    notify: &Arc<F>,
+) where
+    F: Fn(UiEvent) + Send + Sync + 'static,
+{
+    let cfg = load_app_config();
+    if !cfg.wake_word_enabled || cfg.stt == "off" {
+        return;
+    }
+    if shared
+        .wake_probe_in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    if let Some(ctl) = shared.wake_controller() {
+        ctl.set_processing(true);
+    }
+    let captured_gen = shared.intent_fence.current();
+    let (standby_stt, _) = resolve_standby_stt_spec(&cfg.stt);
+    let mut probe_cfg = cfg.clone();
+    // Always keep idle standby local; post-bare-wake/barge-in honors configured local engine.
+    probe_cfg.stt = if utt.after_wake_or_barge {
+        if cfg.stt.starts_with("windows-native") || cfg.stt.starts_with("whisper-local") {
+            cfg.stt.clone()
+        } else {
+            standby_stt
+        }
+    } else {
+        standby_stt
+    };
+    let phrase_owned = cfg.wake_phrase.clone();
+    let mode = if cfg.drive_allowed { "drive" } else { "dry-run" }.to_string();
+    let stay_hidden = cfg.wake_stay_hidden;
+    let shared_p = Arc::clone(shared);
+    let running_p = Arc::clone(running);
+    let cmd_tx_p = cmd_tx.clone();
+    let notify_p = Arc::clone(notify);
+    let pcm_b64 = b64_encode(&utt.pcm_bytes);
+
+    std::thread::spawn(move || {
+        let out = transcribe_audio_pcm_with(
+            &pcm_b64,
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: utt.sample_rate,
+                allow_dictation: utt.after_wake_or_barge,
+                consent_path: consent::default_path().as_deref(),
+            },
+            &probe_cfg,
+            &shared_p,
+            &notify_p,
+        );
+        shared_p.wake_probe_in_flight.store(false, Ordering::SeqCst);
+        if let Some(ctl) = shared_p.wake_controller() {
+            ctl.set_processing(false);
+        }
+        if let Some(err) = out.error {
+            eprintln!("[wake] native_probe_error backend={} err={err}", probe_cfg.stt);
+            notify_p(UiEvent::LogLine {
+                line: format!("[wake] STT error ({}): {err}", probe_cfg.stt),
+            });
+            notify_p(UiEvent::WakeAudioStateChanged {
+                state: win::mic_capture::WakeAudioState::EngineUnavailable.as_str().into(),
+                message: Some(err.clone()),
+                muted: shared_p.is_wake_muted(),
+                native_active: true,
+            });
+            return;
+        }
+        if !shared_p.intent_fence.is_fresh(captured_gen) {
+            return;
+        }
+        if out.text.trim().is_empty() {
+            return;
+        }
+        let echo = shared_p
+            .speech_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .evaluate(&out.text, Instant::now());
+        if matches!(echo, win::speech_guard::EchoDecision::SuppressSelfEcho { .. }) {
+            eprintln!("[wake] suppressed_self_echo");
+            return;
+        }
+        let is_running = running_p.load(Ordering::SeqCst);
+        let kind = super::intent::classify_voice_intent(&out.text, is_running);
+        if kind == super::intent::VoiceIntentKind::Cancel {
+            shared_p.intent_fence.bump();
+            shared_p.clear_pending_steer();
+            shared_p.clear_continuations();
+            shared_p.stop_speech();
+            shared_p.stop_requested.store(true, Ordering::SeqCst);
+            shared_p.cancel_prompts();
+            return;
+        }
+        if is_running {
+            match kind {
+                super::intent::VoiceIntentKind::Correction => {
+                    shared_p.intent_fence.bump();
+                    shared_p.clear_continuations();
+                    shared_p.stop_speech();
+                    shared_p.stop_requested.store(true, Ordering::SeqCst);
+                    shared_p.cancel_prompts();
+                    let redirect = match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+                        crate::routing::WakeParse::Command(c) => c,
+                        _ => out.text.clone(),
+                    };
+                    shared_p.set_pending_steer(PendingSteer {
+                        text: redirect,
+                        mode,
+                        target_app: None,
+                        drive_consented: false,
+                    });
+                }
+                super::intent::VoiceIntentKind::Continuation => {
+                    let followup = match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+                        crate::routing::WakeParse::Command(c) => c,
+                        _ => out.text.clone(),
+                    };
+                    let _ = shared_p.push_continuation(
+                        super::intent::QueuedContinuation {
+                            text: followup,
+                            mode,
+                            target_app: None,
+                            drive_consented: false,
+                            intent_gen: captured_gen,
+                            enqueued_at: Instant::now(),
+                        },
+                        Instant::now(),
+                    );
+                }
+                _ => {}
+            }
+            return;
+        }
+        if kind == super::intent::VoiceIntentKind::Correction {
+            shared_p.intent_fence.bump();
+            shared_p.clear_continuations();
+            shared_p.stop_speech();
+            shared_p.stop_requested.store(true, Ordering::SeqCst);
+        }
+        match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+            crate::routing::WakeParse::NotWake => {
+                if utt.after_wake_or_barge && super::intent::is_routable_post_barge_in_text(&out.text) {
+                    shared_p.intent_fence.bump();
+                    shared_p.stop_speech();
+                    let _ = cmd_tx_p.send(WorkerMsg::WakeCommand {
+                        command: out.text.trim().to_string(),
+                        stay_hidden: true,
+                        mode,
+                        target_app: None,
+                        drive_consented: false,
+                    });
+                }
+            }
+            crate::routing::WakeParse::WakeOnly => {
+                shared_p.stop_speech();
+                if let Some(ctl) = shared_p.wake_controller() {
+                    ctl.enter_active_capture();
+                }
+                notify_p(UiEvent::WakeTriggered {
+                    command: None,
+                    stayed_hidden: true,
+                    native_capture: true,
+                    result: None,
+                });
+            }
+            crate::routing::WakeParse::Command(cmd_text) => {
+                shared_p.intent_fence.bump();
+                shared_p.stop_speech();
+                let _ = cmd_tx_p.send(WorkerMsg::WakeCommand {
+                    command: cmd_text,
+                    stay_hidden,
+                    mode,
+                    target_app: None,
+                    drive_consented: false,
+                });
+            }
+        }
+    });
+}
+
+fn emit_bootstrap_snapshot<F>(
+    cfg: &AppConfig,
+    shared: &Arc<SharedControls>,
+    brain_status: &str,
+    brain_note: Option<String>,
+    notify: &Arc<F>,
+) where
+    F: Fn(UiEvent) + Send + Sync + 'static,
+{
+    let native_wake_active = shared.wake_controller().is_some();
+    let wake_audio_state = shared
+        .wake_controller()
+        .map(|c| c.state().as_str().to_string())
+        .unwrap_or_else(|| "disabled".into());
+    notify(UiEvent::Bootstrap {
+        config: Box::new(cfg.clone()),
+        keys: creds::statuses(),
+        apps: shareable_apps(),
+        history: load_history(),
+        brain_status: brain_status.to_string(),
+        brain_note,
+        drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
+        hotkeys: shared.get_hotkeys_state(),
+        native_wake_active,
+        wake_audio_state,
+        wake_muted: shared.is_wake_muted(),
+    });
+}
+
 pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
-    let (cmd_tx, cmd_rx) = mpsc::channel::<UiCommand>();
+    let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerMsg>();
     let shared = Arc::new(SharedControls::default());
     let running = Arc::new(AtomicBool::new(false));
     let shared_w = Arc::clone(&shared);
     let running_w = Arc::clone(&running);
+    let cmd_tx_wake = cmd_tx.clone();
+    let cmd_tx_native = cmd_tx.clone();
     let notify = Arc::new(notify);
     let notify_tts = Arc::clone(&notify);
-    let tts_ctrl = Arc::new(win::tts::start_controller(Arc::new(move |ev| {
-        notify_tts(UiEvent::SpeechStateChanged {
-            state: ev.state.as_str().to_string(),
-            voice: ev.voice,
-            warning: ev.warning,
-            error: ev.error,
-        });
-    })));
+    let notify_tts_lvl = Arc::clone(&notify);
+    let shared_tts = Arc::clone(&shared);
+    let tts_ctrl = Arc::new(win::tts::start_controller_with_level(
+        Arc::new(move |ev| {
+            let st_str = ev.state.as_str();
+            let is_speaking = st_str == "speaking";
+            if let Some(ctl) = shared_tts.wake_controller() {
+                ctl.set_tts_speaking(is_speaking);
+            }
+            if st_str == "stopped" || st_str == "idle" || st_str == "error" {
+                shared_tts
+                    .speech_guard
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .mark_stopped(std::time::Instant::now());
+            }
+            notify_tts(UiEvent::SpeechStateChanged {
+                state: st_str.to_string(),
+                voice: ev.voice,
+                warning: ev.warning,
+                error: ev.error,
+            });
+        }),
+        Some(Arc::new(move |rms| {
+            notify_tts_lvl(UiEvent::SpeechAmplitude { rms });
+        })),
+    ));
     shared.set_tts(tts_ctrl);
     let init_cfg = load_app_config();
     let overlay_handle = win::overlay::OverlayHandle::start(init_cfg.overlay_enabled);
     shared.set_overlay(overlay_handle);
+
+    // Spawn the single authoritative native WASAPI capture controller (stays closed when disabled/muted).
+    let notify_wake_st = Arc::clone(&notify);
+    let shared_wake_st = Arc::clone(&shared);
+    let notify_wake_rms = Arc::clone(&notify);
+    let shared_wake_bi = Arc::clone(&shared);
+    let shared_wake_utt = Arc::clone(&shared);
+    let running_wake_utt = Arc::clone(&running);
+    let notify_wake_utt = Arc::clone(&notify);
+    let wake_ctl = win::mic_capture::spawn_wake_controller(
+        false,
+        || Box::new(win::mic_capture::wasapi::WasapiAudioInput::new()),
+        win::mic_capture::WakeCallbacks {
+            on_state: Arc::new(move |st, msg| {
+                notify_wake_st(UiEvent::WakeAudioStateChanged {
+                    state: st.as_str().to_string(),
+                    message: msg,
+                    muted: shared_wake_st.is_wake_muted(),
+                    native_active: true,
+                });
+            }),
+            on_rms: Arc::new(move |rms| {
+                notify_wake_rms(UiEvent::MicAmplitude { rms });
+            }),
+            on_barge_in: Arc::new(move || {
+                shared_wake_bi.intent_fence.bump();
+                shared_wake_bi.stop_speech();
+            }),
+            on_utterance: Arc::new(move |utt| {
+                process_native_wake_utterance(
+                    utt,
+                    &shared_wake_utt,
+                    &running_wake_utt,
+                    &cmd_tx_native,
+                    &notify_wake_utt,
+                );
+            }),
+        },
+    );
+    shared.set_wake_controller(wake_ctl.clone());
 
     std::thread::spawn(move || {
         // Dedicated MTA COM apartment for UIA and WGC capture.
@@ -915,55 +1558,127 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
             });
         }
 
-        while let Ok(cmd) = cmd_rx.recv() {
-            match cmd {
-                UiCommand::Init => {
-                    let cfg = load_app_config();
-                    // Auto-persist migrated config when legacy/deprecated `stt` was corrected on load.
-                    if let Some(p) = config::config_path()
-                        && let Ok(raw) = std::fs::read_to_string(&p)
-                        && (raw.contains("stt = \"on\"")
-                            || raw.contains("stt=\"on\"")
-                            || raw.contains("gemini:gemini-2.5-flash-lite"))
-                    {
-                        let _ = config::save_config_to(&p, &cfg);
+        // Idempotent backend self-bootstrap: runs immediately at launch without waiting
+        // for the secondary Workspace WebView to load or post UiCommand::Init.
+        let cfg_boot = load_app_config();
+        if let Some(p) = config::config_path()
+            && let Ok(raw) = std::fs::read_to_string(&p)
+            && (raw.contains("stt = \"on\"")
+                || raw.contains("stt=\"on\"")
+                || raw.contains("gemini:gemini-2.5-flash-lite"))
+        {
+            let _ = config::save_config_to(&p, &cfg_boot);
+        }
+        let (cached_brain_status, cached_brain_note) = match ensure_brain(&mut brain_hold, &notify) {
+            Ok(n) => ("connected".to_string(), n),
+            Err(e) => ("unreachable".to_string(), Some(e)),
+        };
+        let mut brain_status = cached_brain_status;
+        let brain_note = cached_brain_note;
+        let hotkeys = shared_w.get_hotkeys_state();
+        write_windows_readiness(&cfg_boot, uia_ready, &brain_status, &hotkeys);
+        emit_bootstrap_snapshot(&cfg_boot, &shared_w, &brain_status, brain_note.clone(), &notify);
+        maybe_discover_loopback_models(&cfg_boot, &notify);
+
+        // Start native wake standby (or whisper-local supervision) independently of Workspace UI.
+        ensure_wake_engine_ready(&cfg_boot, &wake_ctl, &notify);
+
+        let cfg_init = cfg_boot.clone();
+        let notify_init = Arc::clone(&notify);
+        std::thread::spawn(move || {
+            if let Some(p) = crate::routing::preferences_path() {
+                let _ = crate::routing::load_or_init_preferences(&p);
+            }
+            let _ = win::routing::discover_and_cache();
+            if cfg_init.stt.starts_with("windows-native") || cfg_init.wake_word_enabled {
+                win::sapi_stt::prewarm(cfg_init.wake_phrase.clone());
+            }
+            let seq = win::startup::load_sequence();
+            if seq.auto_run_on_launch {
+                win::startup::run_enabled_sequence(cfg_init.wake_phrase.clone(), move |id, ok, message| {
+                    notify_init(UiEvent::StartupStep { id, ok, message });
+                });
+            }
+        });
+
+        while let Ok(msg) = cmd_rx.recv() {
+            let cmd = match msg {
+                WorkerMsg::Ui(cmd) => cmd,
+                WorkerMsg::WakeCommand {
+                    command,
+                    stay_hidden,
+                    mode,
+                    target_app,
+                    drive_consented,
+                } => {
+                    if running_w.load(Ordering::SeqCst) {
+                        continue;
                     }
-                    let note = ensure_brain(&mut brain_hold, &notify);
-                    let (status, bnote) = match note {
-                        Ok(n) => ("connected".to_string(), n),
-                        Err(e) => ("unreachable".to_string(), Some(e)),
+                    let cfg = load_app_config();
+                    let effective_mode = if mode.trim().is_empty() {
+                        "dry-run".to_string()
+                    } else {
+                        mode
                     };
-                    let hotkeys = shared_w.get_hotkeys_state();
-                    write_windows_readiness(&cfg, uia_ready, &status, &hotkeys);
-                    notify(UiEvent::Bootstrap {
-                        config: Box::new(cfg.clone()),
-                        keys: creds::statuses(),
-                        apps: shareable_apps(),
-                        history: load_history(),
-                        brain_status: status,
-                        brain_note: bnote,
-                        drive_warning: "Drive mode moves your mouse and types keys. Move pointer or press any key to pause, or Esc twice to stop immediately.".into(),
-                        hotkeys,
-                    });
-                    maybe_discover_loopback_models(&cfg, &notify);
-                    // Run Windows browser & installed-app discovery asynchronously on startup.
-                    let cfg_init = cfg.clone();
-                    let notify_init = notify.clone();
-                    std::thread::spawn(move || {
-                        if let Some(p) = crate::routing::preferences_path() {
-                            let _ = crate::routing::load_or_init_preferences(&p);
-                        }
-                        let _ = win::routing::discover_and_cache();
-                        if cfg_init.stt.starts_with("windows-native") {
-                            win::sapi_stt::prewarm(cfg_init.wake_phrase.clone());
-                        }
-                        let seq = win::startup::load_sequence();
-                        if seq.auto_run_on_launch {
-                            win::startup::run_enabled_sequence(cfg_init.wake_phrase.clone(), move |id, ok, message| {
-                                notify_init(UiEvent::StartupStep { id, ok, message });
+                    match dispatch_local_router_detailed(
+                        None,
+                        &command,
+                        &effective_mode,
+                        target_app.as_deref(),
+                        &notify,
+                    ) {
+                        LocalRouteOutcome::Handled { result, message } => {
+                            if cfg.speech_output {
+                                shared_w.speak_text(&message, &cfg);
+                            }
+                            let stayed_hidden = stay_hidden && result.outcome == "executed";
+                            notify(UiEvent::WakeTriggered {
+                                command: Some(command),
+                                stayed_hidden,
+                                native_capture: true,
+                                result: Some(result),
                             });
                         }
-                    });
+                        LocalRouteOutcome::NeedsDisambiguation { result } => {
+                            notify(UiEvent::WakeTriggered {
+                                command: Some(command),
+                                stayed_hidden: false,
+                                native_capture: true,
+                                result: Some(result),
+                            });
+                        }
+                        LocalRouteOutcome::PassToAgent { result, hint } => {
+                            notify(UiEvent::WakeTriggered {
+                                command: Some(command.clone()),
+                                stayed_hidden: false,
+                                native_capture: true,
+                                result: Some(result),
+                            });
+                            run_task_loop(
+                                &command,
+                                &effective_mode,
+                                target_app.as_deref(),
+                                drive_consented,
+                                hint,
+                                &mut brain_hold,
+                                &shared_w,
+                                &running_w,
+                                &notify,
+                            );
+                        }
+                    }
+                    continue;
+                }
+            };
+            match cmd {
+                UiCommand::Init => {
+                    // Idempotent: worker already self-bootstrapped on spawn(). Return the latest
+                    // cached snapshot without re-running startup sequences or restarting services.
+                    let cfg = load_app_config();
+                    if brain_hold.is_some() {
+                        brain_status = "connected".to_string();
+                    }
+                    emit_bootstrap_snapshot(&cfg, &shared_w, &brain_status, brain_note.clone(), &notify);
                 }
                 UiCommand::RefreshApps => {
                     notify(UiEvent::AppsList { apps: shareable_apps() });
@@ -976,16 +1691,17 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     }),
                 },
                 UiCommand::StopSpeech
-                | UiCommand::SpeakText { .. }
                 | UiCommand::TestVoice { .. }
                 | UiCommand::ClearOverlay
                 | UiCommand::SetOverlayEnabled { .. }
-                | UiCommand::SetOverlayInteractive { .. }
                 | UiCommand::StopLive
                 | UiCommand::LiveAudioChunk { .. }
                 | UiCommand::LiveSendText { .. }
                 | UiCommand::LiveSetMuted { .. }
                 | UiCommand::LiveSetObserveScreen { .. }
+                | UiCommand::SteerTask { .. }
+                | UiCommand::SetWakeMuted { .. }
+                | UiCommand::SetWakeSessionPaused { .. }
                 | UiCommand::LiveInterrupt => {}
                 UiCommand::StartLive {
                     provider,
@@ -1016,6 +1732,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     shared_w.live_mic_muted.store(false, Ordering::SeqCst);
                     shared_w.live_observe_screen.store(observe_screen, Ordering::SeqCst);
                     shared_w.clear_live_queues();
+                    if let Some(ctl) = shared_w.wake_controller() {
+                        ctl.set_paused_by_session(true);
+                    }
                     running_w.store(true, Ordering::SeqCst);
                     let app_cfg = load_app_config();
                     let live_spec = provider
@@ -1032,6 +1751,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         &notify,
                     );
                     running_w.store(false, Ordering::SeqCst);
+                    if let Some(ctl) = shared_w.wake_controller() {
+                        ctl.set_paused_by_session(false);
+                    }
                     shared_w.live_observe_screen.store(false, Ordering::SeqCst);
                     shared_w.clear_live_queues();
                     shared_w.cancel_prompts();
@@ -1055,6 +1777,84 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             error: if phase == "stopped" { None } else { Some(err) },
                         });
                     }
+                }
+                UiCommand::WhisperAction { action } => {
+                    let cfg = load_app_config();
+                    let base_url = if cfg.whisper_local_base_url.trim().is_empty() {
+                        config::DEFAULT_WHISPER_LOCAL_BASE_URL.to_string()
+                    } else {
+                        cfg.whisper_local_base_url.clone()
+                    };
+                    let notify_wh = Arc::clone(&notify);
+                    let ctl_wh = wake_ctl.clone();
+                    let act = action.trim().to_ascii_lowercase();
+                    std::thread::spawn(move || match act.as_str() {
+                        "stop" => {
+                            win::whisper_supervisor::shutdown();
+                            notify_wh(UiEvent::WhisperStatusUpdated {
+                                status: "stopped".into(),
+                                message: "Managed whisper-local stopped.".into(),
+                            });
+                        }
+                        "restart" => {
+                            win::whisper_supervisor::shutdown();
+                            notify_wh(UiEvent::WhisperStatusUpdated {
+                                status: "starting".into(),
+                                message: "Restarting whisper-local...".into(),
+                            });
+                            match win::whisper_supervisor::ensure_ready(&base_url, Duration::from_secs(30)) {
+                                Ok(()) => {
+                                    ctl_wh.set_engine_unavailable(None);
+                                    notify_wh(UiEvent::WhisperStatusUpdated {
+                                        status: "ready".into(),
+                                        message: format!("Ready on {base_url}"),
+                                    });
+                                }
+                                Err(e) => {
+                                    notify_wh(UiEvent::WhisperStatusUpdated {
+                                        status: "error".into(),
+                                        message: e,
+                                    });
+                                }
+                            }
+                        }
+                        "start" => {
+                            notify_wh(UiEvent::WhisperStatusUpdated {
+                                status: "starting".into(),
+                                message: "Starting whisper-local...".into(),
+                            });
+                            match win::whisper_supervisor::ensure_ready(&base_url, Duration::from_secs(30)) {
+                                Ok(()) => {
+                                    ctl_wh.set_engine_unavailable(None);
+                                    notify_wh(UiEvent::WhisperStatusUpdated {
+                                        status: "ready".into(),
+                                        message: format!("Ready on {base_url}"),
+                                    });
+                                }
+                                Err(e) => {
+                                    notify_wh(UiEvent::WhisperStatusUpdated {
+                                        status: "error".into(),
+                                        message: e,
+                                    });
+                                }
+                            }
+                        }
+                        _ => {
+                            let (status, message) = match win::whisper_supervisor::check_health(&base_url) {
+                                win::whisper_supervisor::HealthStatus::Ready => {
+                                    ("ready".into(), format!("Ready on {base_url}"))
+                                }
+                                win::whisper_supervisor::HealthStatus::WarmingUp => {
+                                    ("starting".into(), "Warming up model...".into())
+                                }
+                                win::whisper_supervisor::HealthStatus::Failed(e) => ("error".into(), e),
+                                win::whisper_supervisor::HealthStatus::Offline => {
+                                    ("stopped".into(), "Not running on port 8178.".into())
+                                }
+                            };
+                            notify_wh(UiEvent::WhisperStatusUpdated { status, message });
+                        }
+                    });
                 }
                 UiCommand::SaveSettings(settings) => {
                     let SaveSettingsPayload {
@@ -1088,6 +1888,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         wake_word_enabled: requested_wake_enabled,
                         wake_phrase: requested_wake_phrase,
                         wake_stay_hidden: requested_wake_hidden,
+                        companion_size: requested_comp_size,
+                        companion_mascot: requested_comp_mascot,
+                        companion_edge_snap: requested_comp_snap,
                     } = *settings;
                     let prev_cfg = load_app_config();
                     let compat_url = match config::validate_base_url(&openai_compatible_base_url) {
@@ -1172,7 +1975,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if !is_supported_live_provider(&next_live_provider) {
                         notify(UiEvent::ErrorToast {
                             message: format!(
-                                "Unsupported Live provider '{next_live_provider}'. Choose gemini-live:gemini-live-1 or gemini-live:gemini-4-live."
+                                "Unsupported Live provider '{next_live_provider}'. Choose gemini-live:gemini-live-1, gemini-live:gemini-4-live, or openai-realtime:gpt-realtime-2.1."
                             ),
                         });
                         continue;
@@ -1237,6 +2040,16 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         wake_word_enabled: next_wake_enabled,
                         wake_phrase: next_wake_phrase,
                         wake_stay_hidden: next_wake_hidden,
+                        companion_x: prev_cfg.companion_x,
+                        companion_y: prev_cfg.companion_y,
+                        companion_size: config::clamp_companion_size(
+                            requested_comp_size.unwrap_or(prev_cfg.companion_size),
+                        ),
+                        companion_mascot: requested_comp_mascot
+                            .as_deref()
+                            .map(config::normalize_companion_mascot)
+                            .unwrap_or_else(|| prev_cfg.companion_mascot.clone()),
+                        companion_edge_snap: requested_comp_snap.unwrap_or(prev_cfg.companion_edge_snap),
                     };
                     if let Some(p) = config::config_path() {
                         if let Err(e) = config::save_config_to(&p, &cfg) {
@@ -1246,9 +2059,25 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     }
                     if prefs_changed {
                         notify(UiEvent::ApplyWindowPrefs {
-                            theme: next_theme,
+                            theme: next_theme.clone(),
                             always_on_top: next_on_top,
                         });
+                    }
+                    notify(UiEvent::CompanionPrefsUpdated {
+                        mascot: cfg.companion_mascot.clone(),
+                        size: cfg.companion_size,
+                        edge_snap: cfg.companion_edge_snap,
+                        theme: next_theme,
+                    });
+                    if cfg.wake_phrase != prev_cfg.wake_phrase && cfg.stt.starts_with("windows-native") {
+                        win::sapi_stt::invalidate_grammar();
+                        win::sapi_stt::prewarm(cfg.wake_phrase.clone());
+                    }
+                    if cfg.wake_word_enabled != prev_cfg.wake_word_enabled
+                        || cfg.stt != prev_cfg.stt
+                        || cfg.whisper_local_base_url != prev_cfg.whisper_local_base_url
+                    {
+                        ensure_wake_engine_ready(&cfg, &wake_ctl, &notify);
                     }
                     if hotkeys_changed {
                         notify(UiEvent::ApplyHotkeys {
@@ -1256,22 +2085,27 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             preferred_voice: next_voice_hotkey,
                         });
                     }
-                    brain_hold = None;
-                    let msg = match ensure_brain(&mut brain_hold, &notify) {
-                        Ok(note) => {
-                            notify(UiEvent::BrainState {
-                                status: "connected".into(),
-                                note,
-                            });
-                            "Settings saved and brain restarted.".into()
+                    let restart_needed = needs_brain_restart(&prev_cfg, &cfg) || brain_hold.is_none();
+                    let msg = if restart_needed {
+                        brain_hold = None;
+                        match ensure_brain(&mut brain_hold, &notify) {
+                            Ok(note) => {
+                                notify(UiEvent::BrainState {
+                                    status: "connected".into(),
+                                    note,
+                                });
+                                "Settings saved and brain restarted.".into()
+                            }
+                            Err(e) => {
+                                notify(UiEvent::BrainState {
+                                    status: "unreachable".into(),
+                                    note: Some(e.clone()),
+                                });
+                                format!("Settings saved, but brain restart failed: {e}")
+                            }
                         }
-                        Err(e) => {
-                            notify(UiEvent::BrainState {
-                                status: "unreachable".into(),
-                                note: Some(e.clone()),
-                            });
-                            format!("Settings saved, but brain restart failed: {e}")
-                        }
+                    } else {
+                        "Settings saved.".into()
                     };
                     let hotkeys_now = shared_w.get_hotkeys_state();
                     let b_status = if brain_hold.is_some() {
@@ -1341,9 +2175,13 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         .map(|s| s.trim_end_matches('/').to_string())
                         .or_else(|| resolve_local_vendor_base_url(&target_vendor, &cfg))
                         .unwrap_or_else(|| resolve_compat_base_url(None));
-                    let key_account = vendor_key_account(&target_vendor);
-                    let secret = key_account.and_then(creds::value_for);
-                    match fetch_compat_models(&effective, secret.as_deref()) {
+                    let key_val = if target_vendor == "omniroute" {
+                        creds::value_for("OMNIROUTE_API_KEY")
+                            .or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
+                    } else {
+                        vendor_key_account(&target_vendor).and_then(creds::value_for)
+                    };
+                    match fetch_compat_models(&effective, key_val.as_deref()) {
                         Ok(models) => notify(UiEvent::CompatModels {
                             vendor: target_vendor,
                             base_url: effective,
@@ -1379,7 +2217,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             ok: false,
                             kind: "disabled".into(),
                             resolved_to: String::new(),
-                            message: "App launching is disabled in Settings > Integrations.".into(),
+                            message: "App launching is disabled in Settings > Safety & Privacy.".into(),
                         }
                     } else {
                         match win::launch::resolve_on_windows(&target) {
@@ -1799,10 +2637,27 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         emit_startup_dashboard(&notify_s, Some(msg));
                     });
                 }
-                UiCommand::SaveWifiConfig { mut config, password } => {
+                UiCommand::SaveWifiConfig {
+                    mut config,
+                    password,
+                    network_passwords,
+                } => {
                     if let Some(pw) = password.filter(|s| !s.trim().is_empty())
                         && let Err(e) = win::wifi::save_portal_secret(&pw)
                     {
+                        notify(UiEvent::ErrorToast { message: e });
+                        continue;
+                    }
+                    let mut secret_err = None;
+                    for (net_id, pw) in network_passwords {
+                        if !pw.trim().is_empty()
+                            && let Err(e) = creds::save_wifi_secret(&net_id, &pw)
+                        {
+                            secret_err = Some(e);
+                            break;
+                        }
+                    }
+                    if let Some(e) = secret_err {
                         notify(UiEvent::ErrorToast { message: e });
                         continue;
                     }
@@ -1835,6 +2690,24 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             status,
                             message: Some(res.unwrap_or_else(|e| e)),
                         });
+                    });
+                }
+                UiCommand::RunWifiNetwork { id } => {
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        let res = win::wifi::run_network_by_id(&id);
+                        let status = win::wifi::check_status();
+                        notify_s(UiEvent::WifiStatusUpdated {
+                            status,
+                            message: Some(res.unwrap_or_else(|e| e)),
+                        });
+                    });
+                }
+                UiCommand::DeleteWifiSecret { id } => {
+                    let _ = creds::delete_wifi_secret(&id);
+                    let notify_s = notify.clone();
+                    std::thread::spawn(move || {
+                        emit_startup_dashboard(&notify_s, Some("Removed saved portal password.".into()));
                     });
                 }
                 UiCommand::SaveAgendaConfig {
@@ -2093,9 +2966,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if let Some(hint) = routing_hint
                         && !running_w.load(Ordering::SeqCst)
                     {
-                        shared_w.stop_requested.store(false, Ordering::SeqCst);
-                        running_w.store(true, Ordering::SeqCst);
-                        let result = run_task(
+                        run_task_loop(
                             &text,
                             &effective_mode,
                             target_app.as_deref(),
@@ -2103,43 +2974,22 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             hint,
                             &mut brain_hold,
                             &shared_w,
+                            &running_w,
                             &notify,
                         );
-                        running_w.store(false, Ordering::SeqCst);
-                        shared_w.cancel_prompts();
-                        if let Err(e) = result {
-                            let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
-                                "stopped".to_string()
-                            } else {
-                                "failed".to_string()
-                            };
-                            notify(UiEvent::TaskFinished {
-                                landed: false,
-                                outcome,
-                                summary: e,
-                                history: load_history(),
-                            });
-                        }
                     }
                 }
                 UiCommand::ClearHistory => {
                     if let Some(p) = config::history_path() {
                         let _ = std::fs::write(&p, "[]");
                     }
-                    notify(UiEvent::Bootstrap {
-                        config: Box::new(load_app_config()),
-                        keys: creds::statuses(),
-                        apps: shareable_apps(),
-                        history: Vec::new(),
-                        brain_status: if brain_hold.is_some() {
-                            "connected".into()
-                        } else {
-                            "off".into()
-                        },
-                        brain_note: None,
-                        drive_warning: String::new(),
-                        hotkeys: shared_w.get_hotkeys_state(),
-                    });
+                    emit_bootstrap_snapshot(
+                        &load_app_config(),
+                        &shared_w,
+                        if brain_hold.is_some() { "connected" } else { "off" },
+                        None,
+                        &notify,
+                    );
                 }
                 UiCommand::WakeProbeAudio {
                     pcm_b64,
@@ -2148,127 +2998,195 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     mode,
                     target_app,
                     drive_consented,
+                    sample_rate,
+                    after_barge_in,
                 } => {
-                    if running_w.load(Ordering::SeqCst) {
-                        continue;
-                    }
                     let cfg = load_app_config();
                     if cfg.stt == "off" {
                         continue;
                     }
-                    let out = transcribe_audio_pcm(&pcm_b64, true, false, &shared_w, &notify);
-                    if out.error.is_some() || out.text.trim().is_empty() {
+                    if running_w.load(Ordering::SeqCst) && !cfg.wake_word_enabled && !after_barge_in {
                         continue;
                     }
-                    let phrase = if wake_phrase.trim().is_empty() {
-                        &cfg.wake_phrase
+                    // Drop stale wake probes instead of queueing behind an active STT call.
+                    if shared_w
+                        .wake_probe_in_flight
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let shared_probe = Arc::clone(&shared_w);
+                    let notify_probe = Arc::clone(&notify);
+                    let running_probe = Arc::clone(&running_w);
+                    let cmd_tx_probe = cmd_tx_wake.clone();
+                    let sr = sample_rate.unwrap_or(24_000).clamp(8_000, 48_000);
+                    let phrase_owned = if wake_phrase.trim().is_empty() {
+                        cfg.wake_phrase.clone()
                     } else {
-                        &wake_phrase
+                        wake_phrase
                     };
-                    match crate::routing::strip_wake_phrase(&out.text, phrase) {
-                        crate::routing::WakeParse::NotWake => {}
-                        crate::routing::WakeParse::WakeOnly => {
-                            notify(UiEvent::WakeTriggered {
-                                command: None,
-                                stayed_hidden: false,
-                                result: None,
-                            });
+                    // Capture intent generation so stale async wake probes never execute
+                    // after a newer command, correction, or cancellation.
+                    let captured_gen = shared_w.intent_fence.current();
+                    // Run STT off the main worker thread so wake probing never stalls UI/PTT/tasks.
+                    // Dictation fallback is strictly scoped to genuine post-barge-in follow-ups;
+                    // idle background wake probes remain on the fast offline grammar only.
+                    std::thread::spawn(move || {
+                        let out = transcribe_audio_pcm_with(
+                            &pcm_b64,
+                            SttOptions {
+                                is_final: true,
+                                auto_run: false,
+                                sample_rate: sr,
+                                allow_dictation: after_barge_in,
+                                consent_path: consent::default_path().as_deref(),
+                            },
+                            &cfg,
+                            &shared_probe,
+                            &notify_probe,
+                        );
+                        shared_probe.wake_probe_in_flight.store(false, Ordering::SeqCst);
+                        if !shared_probe.intent_fence.is_fresh(captured_gen) {
+                            return;
                         }
-                        crate::routing::WakeParse::Command(cmd_text) => {
-                            let effective_mode = if mode.trim().is_empty() {
-                                "dry-run".to_string()
-                            } else {
-                                mode
-                            };
-                            let session = crate::routing::SessionContext {
-                                mode: effective_mode.clone(),
-                                target_app: target_app.clone(),
-                            };
-                            let res = win::routing::resolve_and_run(&cmd_text, &session);
-                            if res.outcome == "executed" {
-                                let msg = res
-                                    .message
-                                    .clone()
-                                    .unwrap_or_else(|| format!("Opened {}.", res.target_name.as_deref().unwrap_or(&cmd_text)));
-                                let task_id = format!("wake-{}", now_ms());
-                                let hist_item = TaskHistoryItem {
-                                    id: task_id,
-                                    title: cmd_text.clone(),
-                                    mode: "local".into(),
-                                    target_app: res.target_name.clone().or_else(|| res.browser_name.clone()),
-                                    started_ms: now_ms(),
-                                    duration_ms: res.latency_ms,
-                                    landed: true,
-                                    outcome: "done".into(),
-                                    summary: msg.clone(),
-                                    steps: vec![StepRecord {
-                                        cmd_id: "wake-1".into(),
-                                        line: cmd_text.clone(),
-                                        status: "done".into(),
-                                        detail: format!("{} ms", res.latency_ms),
-                                    }],
-                                };
-                                let history = match config::history_path() {
-                                    Some(p) => config::append_history_to(&p, hist_item).unwrap_or_else(|_| load_history()),
-                                    None => load_history(),
-                                };
-                                if cfg.speech_output {
-                                    shared_w.speak_text(&msg, &cfg);
-                                }
-                                notify(UiEvent::WakeTriggered {
-                                    command: Some(cmd_text),
-                                    stayed_hidden: stay_hidden,
-                                    result: Some(res),
-                                });
-                                notify(UiEvent::TaskFinished {
-                                    landed: true,
-                                    outcome: "done".into(),
-                                    summary: msg,
-                                    history,
-                                });
-                            } else if res.outcome == "needs_disambiguation" {
-                                notify(UiEvent::WakeTriggered {
-                                    command: Some(cmd_text),
-                                    stayed_hidden: false,
-                                    result: Some(res),
-                                });
-                            } else if res.outcome == "pass_to_agent" {
-                                notify(UiEvent::WakeTriggered {
-                                    command: Some(cmd_text.clone()),
-                                    stayed_hidden: false,
-                                    result: Some(res.clone()),
-                                });
-                                shared_w.stop_requested.store(false, Ordering::SeqCst);
-                                running_w.store(true, Ordering::SeqCst);
-                                let run_res = run_task(
-                                    &cmd_text,
-                                    &effective_mode,
-                                    target_app.as_deref(),
-                                    drive_consented,
-                                    res.routing_hints,
-                                    &mut brain_hold,
-                                    &shared_w,
-                                    &notify,
-                                );
-                                running_w.store(false, Ordering::SeqCst);
-                                shared_w.cancel_prompts();
-                                if let Err(e) = run_res {
-                                    notify(UiEvent::TaskFinished {
-                                        landed: false,
-                                        outcome: "failed".into(),
-                                        summary: e,
-                                        history: load_history(),
+                        if let Some(err) = out.error {
+                            eprintln!("[wake] probe_error backend={} err={err}", cfg.stt);
+                            notify_probe(UiEvent::LogLine {
+                                line: format!("[wake] STT probe error ({}): {err}", cfg.stt),
+                            });
+                            notify_probe(UiEvent::WakeAudioStateChanged {
+                                state: win::mic_capture::WakeAudioState::EngineUnavailable.as_str().into(),
+                                message: Some(err),
+                                muted: shared_probe.is_wake_muted(),
+                                native_active: shared_probe.wake_controller().is_some(),
+                            });
+                            return;
+                        }
+                        if out.text.trim().is_empty() {
+                            return;
+                        }
+                        // Suppress self-echo during active TTS or brief post-playback tail;
+                        // explicit stop/barge-in phrases always pass through.
+                        let echo = shared_probe
+                            .speech_guard
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .evaluate(&out.text, std::time::Instant::now());
+                        if matches!(echo, win::speech_guard::EchoDecision::SuppressSelfEcho { .. }) {
+                            return;
+                        }
+                        let is_running = running_probe.load(Ordering::SeqCst);
+                        let kind = super::intent::classify_voice_intent(&out.text, is_running);
+                        if kind == super::intent::VoiceIntentKind::Cancel {
+                            shared_probe.intent_fence.bump();
+                            shared_probe.clear_pending_steer();
+                            shared_probe.clear_continuations();
+                            shared_probe.stop_speech();
+                            shared_probe.stop_requested.store(true, Ordering::SeqCst);
+                            shared_probe.cancel_prompts();
+                            return;
+                        }
+                        if is_running {
+                            match kind {
+                                super::intent::VoiceIntentKind::Correction => {
+                                    shared_probe.intent_fence.bump();
+                                    shared_probe.clear_continuations();
+                                    shared_probe.stop_speech();
+                                    shared_probe.stop_requested.store(true, Ordering::SeqCst);
+                                    shared_probe.cancel_prompts();
+                                    let redirect = match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+                                        crate::routing::WakeParse::Command(c) => c,
+                                        _ => out.text.clone(),
+                                    };
+                                    // Never silently escalate Drive consent from voice steering.
+                                    shared_probe.set_pending_steer(PendingSteer {
+                                        text: redirect,
+                                        mode,
+                                        target_app,
+                                        drive_consented: false,
                                     });
                                 }
-                            } else {
-                                notify(UiEvent::WakeTriggered {
-                                    command: Some(cmd_text),
-                                    stayed_hidden: stay_hidden,
-                                    result: Some(res),
+                                super::intent::VoiceIntentKind::Continuation => {
+                                    let followup = match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+                                        crate::routing::WakeParse::Command(c) => c,
+                                        _ => out.text.clone(),
+                                    };
+                                    let status = shared_probe.push_continuation(
+                                        super::intent::QueuedContinuation {
+                                            text: followup.clone(),
+                                            mode,
+                                            target_app,
+                                            drive_consented: false,
+                                            intent_gen: captured_gen,
+                                            enqueued_at: Instant::now(),
+                                        },
+                                        Instant::now(),
+                                    );
+                                    if status == super::intent::PushContinuation::Enqueued {
+                                        notify_probe(UiEvent::LogLine {
+                                            line: format!("[voice] queued continuation: {followup:?}"),
+                                        });
+                                    } else if status == super::intent::PushContinuation::QueueFull {
+                                        notify_probe(UiEvent::LogLine {
+                                            line: "[voice] continuation queue full; dropped excess follow-up".into(),
+                                        });
+                                    }
+                                }
+                                _ => {}
+                            }
+                            return;
+                        }
+                        if kind == super::intent::VoiceIntentKind::Correction {
+                            shared_probe.intent_fence.bump();
+                            shared_probe.clear_continuations();
+                            shared_probe.stop_speech();
+                            shared_probe.stop_requested.store(true, Ordering::SeqCst);
+                        }
+                        match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
+                            crate::routing::WakeParse::NotWake => {
+                                if after_barge_in
+                                    && super::intent::is_routable_post_barge_in_text(&out.text)
+                                {
+                                    shared_probe.intent_fence.bump();
+                                    shared_probe.stop_speech();
+                                    // Un-waked post-barge-in dictation never escalates Drive consent
+                                    // and always traverses the exact same router & consent gates.
+                                    let _ = cmd_tx_probe.send(WorkerMsg::WakeCommand {
+                                        command: out.text.trim().to_string(),
+                                        stay_hidden: false,
+                                        mode,
+                                        target_app,
+                                        drive_consented: false,
+                                    });
+                                }
+                            }
+                            crate::routing::WakeParse::WakeOnly => {
+                                shared_probe.stop_speech();
+                                notify_probe(UiEvent::WakeTriggered {
+                                    command: None,
+                                    stayed_hidden: false,
+                                    native_capture: false,
+                                    result: None,
+                                });
+                            }
+                            crate::routing::WakeParse::Command(cmd_text) => {
+                                shared_probe.intent_fence.bump();
+                                shared_probe.stop_speech();
+                                // Hand stripped command to the main worker thread so Wake Word uses
+                                // the exact same unified router (`quick_ctl`, `app_launch_enabled`,
+                                // media auto-pause, COM-MTA routing, single history write, and
+                                // zero double-routing on `PassToAgent`).
+                                let _ = cmd_tx_probe.send(WorkerMsg::WakeCommand {
+                                    command: cmd_text,
+                                    stay_hidden,
+                                    mode,
+                                    target_app,
+                                    drive_consented,
                                 });
                             }
                         }
-                    }
+                    });
                 }
                 UiCommand::TranscribeAudio {
                     pcm_b64,
@@ -2277,13 +3195,28 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     mode,
                     target_app,
                     drive_consented,
+                    sample_rate,
                 } => {
                     // Authoritative auto-run: honor config.voice_auto_run on any finalized
                     // recording (silence endpointing, mic click, or Ctrl+Alt+V) so stale UI
                     // checkbox state can never skip auto-submit.
-                    let cfg_auto_run = load_app_config().voice_auto_run;
+                    let app_cfg = load_app_config();
+                    let cfg_auto_run = app_cfg.voice_auto_run;
                     let effective_auto_run = is_final && (auto_run || cfg_auto_run);
-                    let out = transcribe_audio_pcm(&pcm_b64, is_final, effective_auto_run, &shared_w, &notify);
+                    let sr = sample_rate.unwrap_or(24_000).clamp(8_000, 48_000);
+                    let out = transcribe_audio_pcm_with(
+                        &pcm_b64,
+                        SttOptions {
+                            is_final,
+                            auto_run: effective_auto_run,
+                            sample_rate: sr,
+                            allow_dictation: true,
+                            consent_path: consent::default_path().as_deref(),
+                        },
+                        &app_cfg,
+                        &shared_w,
+                        &notify,
+                    );
                     let is_guide_intent = out
                         .interpreted
                         .as_ref()
@@ -2306,6 +3239,8 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         mode
                     };
                     if out.is_stop {
+                        shared_w.intent_fence.bump();
+                        shared_w.clear_pending_steer();
                         shared_w.stop_speech();
                         shared_w.stop_requested.store(true, Ordering::SeqCst);
                         shared_w.cancel_prompts();
@@ -2324,6 +3259,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if let Some(text) = run_text
                         && !running_w.load(Ordering::SeqCst)
                     {
+                        shared_w.intent_fence.bump();
                         if let Some(hint) = dispatch_local_router(
                             None,
                             &text,
@@ -2331,9 +3267,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                             target_app.as_deref(),
                             &notify,
                         ) {
-                            shared_w.stop_requested.store(false, Ordering::SeqCst);
-                            running_w.store(true, Ordering::SeqCst);
-                            let result = run_task(
+                            run_task_loop(
                                 &text,
                                 &effective_mode,
                                 target_app.as_deref(),
@@ -2341,27 +3275,14 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                                 hint,
                                 &mut brain_hold,
                                 &shared_w,
+                                &running_w,
                                 &notify,
                             );
-                            running_w.store(false, Ordering::SeqCst);
-                            shared_w.cancel_prompts();
-                            if let Err(e) = result {
-                                let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
-                                    "stopped".to_string()
-                                } else {
-                                    "failed".to_string()
-                                };
-                                notify(UiEvent::TaskFinished {
-                                    landed: false,
-                                    outcome,
-                                    summary: e,
-                                    history: load_history(),
-                                });
-                            }
                         }
                     }
                 }
                 UiCommand::StopTask => {
+                    shared_w.intent_fence.bump();
                     shared_w.stop_requested.store(true, Ordering::SeqCst);
                     shared_w.cancel_prompts();
                 }
@@ -2380,6 +3301,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     if running_w.load(Ordering::SeqCst) {
                         continue;
                     }
+                    shared_w.intent_fence.bump();
                     let Some(routing_hint) = dispatch_local_router(
                         None,
                         &text,
@@ -2389,9 +3311,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     ) else {
                         continue;
                     };
-                    shared_w.stop_requested.store(false, Ordering::SeqCst);
-                    running_w.store(true, Ordering::SeqCst);
-                    let result = run_task(
+                    run_task_loop(
                         &text,
                         &mode,
                         target_app.as_deref(),
@@ -2399,23 +3319,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         routing_hint,
                         &mut brain_hold,
                         &shared_w,
+                        &running_w,
                         &notify,
                     );
-                    running_w.store(false, Ordering::SeqCst);
-                    shared_w.cancel_prompts();
-                    if let Err(e) = result {
-                        let outcome = if shared_w.stop_requested.load(Ordering::SeqCst) {
-                            "stopped".to_string()
-                        } else {
-                            "failed".to_string()
-                        };
-                        notify(UiEvent::TaskFinished {
-                            landed: false,
-                            outcome,
-                            summary: e,
-                            history: load_history(),
-                        });
-                    }
                 }
             }
         }
@@ -2496,14 +3402,182 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Only real bidirectional audio+video Live providers are offered in the Windows UI picker.
-/// OpenAI-compatible, Ollama, DeepSeek, and Anthropic chat endpoints are intentionally excluded.
-pub fn is_supported_live_provider(spec: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveProviderMeta {
+    pub vendor: &'static str,
+    pub key_account: &'static str,
+    pub label: &'static str,
+}
+
+fn is_safe_live_model_slug(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 96
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Capability registry for real bidirectional realtime Live providers offered
+/// in the Windows UI. Chat-only endpoints (Ollama, DeepSeek, Anthropic,
+/// OpenAI-compatible) and experimental/untested Qwen Omni remain excluded.
+pub fn live_provider_meta(spec: &str) -> Option<LiveProviderMeta> {
     let trimmed = spec.trim().to_ascii_lowercase();
-    matches!(
-        trimmed.as_str(),
-        "gemini-live:gemini-live-1" | "gemini-live:gemini-4-live" | "gemini-live" | "gemini:gemini-live-1"
-    )
+    if trimmed == "gemini-live" {
+        return Some(LiveProviderMeta {
+            vendor: "gemini",
+            key_account: "GEMINI_API_KEY",
+            label: "Gemini Live",
+        });
+    }
+    if trimmed == "openai-realtime" || trimmed == "realtime" {
+        return Some(LiveProviderMeta {
+            vendor: "openai",
+            key_account: "OPENAI_API_KEY",
+            label: "OpenAI Realtime",
+        });
+    }
+    let (vendor, model) = trimmed.split_once(':')?;
+    if !is_safe_live_model_slug(model) {
+        return None;
+    }
+    match vendor {
+        "gemini-live" => Some(LiveProviderMeta {
+            vendor: "gemini",
+            key_account: "GEMINI_API_KEY",
+            label: "Gemini Live",
+        }),
+        "gemini" if model.starts_with("gemini-live") || model.starts_with("gemini-4-live") => {
+            Some(LiveProviderMeta {
+                vendor: "gemini",
+                key_account: "GEMINI_API_KEY",
+                label: "Gemini Live",
+            })
+        }
+        "openai-realtime" | "realtime" => Some(LiveProviderMeta {
+            vendor: "openai",
+            key_account: "OPENAI_API_KEY",
+            label: "OpenAI Realtime",
+        }),
+        _ => None,
+    }
+}
+
+/// Only real bidirectional audio+video Live providers are offered in the Windows UI picker.
+/// OpenAI-compatible, Ollama, DeepSeek, Anthropic, and experimental Qwen remain excluded.
+pub fn is_supported_live_provider(spec: &str) -> bool {
+    live_provider_meta(spec).is_some()
+}
+
+/// Run a task and seamlessly follow up on any out-of-band mid-task steering redirect
+/// (`SteerTask`) without dropping the user's new instruction.
+#[allow(clippy::too_many_arguments)]
+fn run_task_loop(
+    initial_text: &str,
+    initial_mode: &str,
+    initial_target: Option<&str>,
+    initial_drive_consented: bool,
+    initial_hint: Option<crate::routing::RoutingHint>,
+    brain_hold: &mut Option<brain::Ensured>,
+    shared: &Arc<SharedControls>,
+    running: &Arc<AtomicBool>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) {
+    const MAX_CHAINED_STEERS: usize = 8;
+    let mut text = initial_text.to_string();
+    let mut mode = initial_mode.to_string();
+    let mut target_app = initial_target.map(str::to_string);
+    let mut drive_consented = initial_drive_consented;
+    let mut hint = initial_hint;
+
+    for _ in 0..=MAX_CHAINED_STEERS {
+        shared.stop_requested.store(false, Ordering::SeqCst);
+        running.store(true, Ordering::SeqCst);
+        let result = run_task(
+            &text,
+            &mode,
+            target_app.as_deref(),
+            drive_consented,
+            hint,
+            brain_hold,
+            shared,
+            notify,
+        );
+        running.store(false, Ordering::SeqCst);
+        shared.cancel_prompts();
+
+        let pending = shared.take_pending_steer();
+        if let Err(e) = result {
+            let outcome = if shared.stop_requested.load(Ordering::SeqCst) {
+                "stopped".to_string()
+            } else {
+                "failed".to_string()
+            };
+            notify(UiEvent::TaskFinished {
+                landed: false,
+                outcome,
+                summary: if pending.is_some() {
+                    "Redirected to your new instruction.".into()
+                } else {
+                    e
+                },
+                history: load_history(),
+            });
+        }
+
+        let (steer, is_continuation) = if let Some(s) = pending {
+            shared.clear_continuations();
+            (s, false)
+        } else if shared.stop_requested.load(Ordering::SeqCst) {
+            shared.clear_continuations();
+            break;
+        } else if let Some(cont) = shared.pop_continuation(Instant::now()) {
+            (
+                PendingSteer {
+                    text: cont.text,
+                    mode: cont.mode,
+                    target_app: cont.target_app,
+                    // Continuations never escalate Drive consent on their own.
+                    drive_consented: false,
+                },
+                true,
+            )
+        } else {
+            break;
+        };
+        let next_mode = if steer.mode.trim().is_empty() {
+            mode.clone()
+        } else {
+            steer.mode
+        };
+        let next_target = steer.target_app.or_else(|| target_app.clone());
+        // Never silently escalate Drive consent on a redirect or continuation.
+        let next_drive = steer.drive_consented;
+        notify(UiEvent::Say {
+            text: if is_continuation {
+                format!("Continuing: {}", steer.text)
+            } else {
+                format!("Redirecting: {}", steer.text)
+            },
+        });
+        match dispatch_local_router_detailed(
+            None,
+            &steer.text,
+            &next_mode,
+            next_target.as_deref(),
+            notify,
+        ) {
+            LocalRouteOutcome::PassToAgent { hint: next_hint, .. } => {
+                text = steer.text;
+                mode = next_mode;
+                target_app = next_target;
+                drive_consented = next_drive;
+                hint = next_hint;
+            }
+            LocalRouteOutcome::Handled { .. } | LocalRouteOutcome::NeedsDisambiguation { .. } => {
+                break;
+            }
+        }
+    }
 }
 
 /// True when the configured STT keeps voice strictly on this computer (Live must refuse then).
@@ -2618,9 +3692,18 @@ fn run_live_session(
     shared: &Arc<SharedControls>,
     notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
 ) -> Result<(), String> {
-    if !is_supported_live_provider(live_spec) {
+    let Some(meta) = live_provider_meta(live_spec) else {
         return Err(format!(
-            "Provider '{live_spec}' does not support real-time Live audio+video. Choose Gemini Live (gemini-live:gemini-live-1)."
+            "Provider '{live_spec}' does not support real-time Live audio+video. Choose Gemini Live (gemini-live:gemini-live-1) or OpenAI Realtime (openai-realtime:gpt-realtime-2.1)."
+        ));
+    };
+    let has_env_key = std::env::var(meta.key_account)
+        .ok()
+        .is_some_and(|v| !v.trim().is_empty());
+    if !has_env_key && creds::value_for(meta.key_account).is_none() {
+        return Err(format!(
+            "No {} saved for {}. Save it in Settings > AI Providers.",
+            meta.key_account, meta.label
         ));
     }
     let app_cfg = load_app_config();
@@ -3125,6 +4208,8 @@ fn emit_startup_dashboard(
     let wifi = win::wifi::check_status();
     let wifi_config = win::wifi::load_config();
     let wifi_has_secret = win::wifi::has_portal_secret();
+    let wifi_network_secrets = win::wifi::network_ids_with_secrets(&wifi_config);
+    let wifi_profiles = win::wifi::list_saved_profiles();
     let agenda = win::agenda::load_cached();
     let agenda_config = win::agenda::load_config();
     notify(UiEvent::StartupDashboard {
@@ -3133,6 +4218,8 @@ fn emit_startup_dashboard(
         wifi,
         wifi_config,
         wifi_has_secret,
+        wifi_network_secrets,
+        wifi_profiles,
         agenda,
         agenda_config,
         message,
@@ -3150,32 +4237,65 @@ fn dispatch_local_router(
     target_app: Option<&str>,
     notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
 ) -> Option<Option<crate::routing::RoutingHint>> {
+    match dispatch_local_router_detailed(request_id, text, mode, target_app, notify) {
+        LocalRouteOutcome::PassToAgent { hint, .. } => Some(hint),
+        LocalRouteOutcome::Handled { .. } | LocalRouteOutcome::NeedsDisambiguation { .. } => None,
+    }
+}
+
+fn dispatch_local_router_detailed(
+    request_id: Option<String>,
+    text: &str,
+    mode: &str,
+    target_app: Option<&str>,
+    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
+) -> LocalRouteOutcome {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Some(None);
+        return LocalRouteOutcome::PassToAgent {
+            result: crate::routing::RoutingResult {
+                outcome: "pass_to_agent".into(),
+                target_name: None,
+                browser_name: None,
+                url: None,
+                reused_window: None,
+                latency_ms: 0,
+                suggested_alias: None,
+                candidates: Vec::new(),
+                routing_hints: None,
+                message: None,
+            },
+            hint: None,
+        };
     }
 
     // 0. Instant zero-LLM voice mode switching, PC quick controls, and agenda queries.
     if let Some(qi) = win::quick_ctl::parse_quick_intent(trimmed) {
-        let msg = match qi {
+        let (msg, ok) = match qi {
             win::quick_ctl::QuickIntent::SetMode { mode: new_mode, label } => {
                 notify(UiEvent::QuickModeSwitched {
                     mode: new_mode.to_string(),
                     label: label.to_string(),
                 });
-                label.to_string()
+                (label.to_string(), true)
             }
             win::quick_ctl::QuickIntent::SetObserving { observing, reason } => {
                 notify(UiEvent::ObservationState {
                     observing,
                     reason: reason.to_string(),
                 });
-                reason.to_string()
+                (reason.to_string(), true)
             }
-            win::quick_ctl::QuickIntent::PcControl { action, label } => {
+            win::quick_ctl::QuickIntent::PcControl { action } => {
                 match win::quick_ctl::execute_pc_control(action) {
-                    Ok(()) => label.to_string(),
-                    Err(e) => e,
+                    Ok(status) => (status, true),
+                    Err(e) => (e, false),
+                }
+            }
+            win::quick_ctl::QuickIntent::WindowControl { op, app } => {
+                match win::quick_ctl::execute_window_control(op, &app) {
+                    Ok(status) => (status, true),
+                    Err(e) => (e, false),
                 }
             }
             win::quick_ctl::QuickIntent::AgendaQuery => {
@@ -3185,11 +4305,11 @@ fn dispatch_local_router(
                     snapshot: snap,
                     message: Some(spoken.clone()),
                 });
-                spoken
+                (spoken, true)
             }
         };
         let res = crate::routing::RoutingResult {
-            outcome: "executed".into(),
+            outcome: if ok { "executed" } else { "error" }.into(),
             target_name: Some("Quick Control".into()),
             browser_name: None,
             url: None,
@@ -3200,9 +4320,15 @@ fn dispatch_local_router(
             routing_hints: None,
             message: Some(msg.clone()),
         };
-        notify(UiEvent::RoutingResolved { request_id, result: res });
-        notify(UiEvent::Say { text: msg });
-        return None;
+        notify(UiEvent::RoutingResolved {
+            request_id,
+            result: res.clone(),
+        });
+        notify(UiEvent::Say { text: msg.clone() });
+        return LocalRouteOutcome::Handled {
+            result: res,
+            message: msg,
+        };
     }
 
     // Automatically pause screen observation when the user asks to watch YouTube/video media.
@@ -3231,7 +4357,7 @@ fn dispatch_local_router(
             crate::routing::route_command(trimmed, &prefs, &cache, &session),
             crate::routing::RouteDecision::Launch(_)
         ) {
-            let msg = "App and website launching is disabled in Settings > Integrations.".to_string();
+            let msg = "App and website launching is disabled in Settings > Safety & Privacy.".to_string();
             let res = crate::routing::RoutingResult {
                 outcome: "error".into(),
                 target_name: None,
@@ -3244,7 +4370,10 @@ fn dispatch_local_router(
                 routing_hints: None,
                 message: Some(msg.clone()),
             };
-            notify(UiEvent::RoutingResolved { request_id, result: res });
+            notify(UiEvent::RoutingResolved {
+                request_id,
+                result: res.clone(),
+            });
             notify(UiEvent::TaskStarted {
                 id: format!("route-{}", now_ms()),
                 title: trimmed.to_string(),
@@ -3255,18 +4384,24 @@ fn dispatch_local_router(
             notify(UiEvent::TaskFinished {
                 landed: false,
                 outcome: "failed".into(),
-                summary: msg,
+                summary: msg.clone(),
                 history: load_history(),
             });
-            return None;
+            return LocalRouteOutcome::Handled {
+                result: res,
+                message: msg,
+            };
         }
     }
 
     let result = win::routing::resolve_and_run(trimmed, &session);
     if result.outcome == "pass_to_agent" {
         let hint = result.routing_hints.clone();
-        notify(UiEvent::RoutingResolved { request_id, result });
-        return Some(hint);
+        notify(UiEvent::RoutingResolved {
+            request_id,
+            result: result.clone(),
+        });
+        return LocalRouteOutcome::PassToAgent { result, hint };
     }
 
     let task_id = format!("route-{}", now_ms());
@@ -3338,6 +4473,10 @@ fn dispatch_local_router(
                     history,
                 });
             });
+            LocalRouteOutcome::Handled {
+                result,
+                message: msg,
+            }
         }
         "blocked_by_scope" => {
             let hist_item = TaskHistoryItem {
@@ -3359,9 +4498,13 @@ fn dispatch_local_router(
             notify(UiEvent::TaskFinished {
                 landed: false,
                 outcome: "failed".into(),
-                summary: msg,
+                summary: msg.clone(),
                 history,
             });
+            LocalRouteOutcome::Handled {
+                result,
+                message: msg,
+            }
         }
         "needs_disambiguation" => {
             notify(UiEvent::TaskFinished {
@@ -3370,6 +4513,7 @@ fn dispatch_local_router(
                 summary: msg,
                 history: load_history(),
             });
+            LocalRouteOutcome::NeedsDisambiguation { result }
         }
         _ => {
             let hist_item = TaskHistoryItem {
@@ -3391,12 +4535,15 @@ fn dispatch_local_router(
             notify(UiEvent::TaskFinished {
                 landed: false,
                 outcome: "failed".into(),
-                summary: msg,
+                summary: msg.clone(),
                 history,
             });
+            LocalRouteOutcome::Handled {
+                result,
+                message: msg,
+            }
         }
     }
-    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4118,25 +5265,6 @@ struct TranscriptOutcome {
     note: Option<String>,
 }
 
-fn transcribe_audio_pcm(
-    pcm_b64: &str,
-    is_final: bool,
-    auto_run: bool,
-    shared: &Arc<SharedControls>,
-    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
-) -> TranscriptOutcome {
-    let app_cfg = load_app_config();
-    transcribe_audio_pcm_with(
-        pcm_b64,
-        is_final,
-        auto_run,
-        &app_cfg,
-        consent::default_path().as_deref(),
-        shared,
-        notify,
-    )
-}
-
 struct SttDaemon {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
@@ -4150,6 +5278,7 @@ fn stt_daemon_slot() -> &'static Mutex<Option<SttDaemon>> {
 
 fn try_transcribe_via_daemon(
     pcm_b64: &str,
+    sample_rate: u32,
     stt_spec: &str,
     stt_lang: &str,
 ) -> Option<serde_json::Value> {
@@ -4186,7 +5315,7 @@ fn try_transcribe_via_daemon(
     let daemon = guard.as_mut()?;
     let req = serde_json::json!({
         "pcm_b64": pcm_b64,
-        "rate": 24000,
+        "rate": sample_rate,
         "stt": stt_spec,
         "stt_language": stt_lang,
     });
@@ -4208,15 +5337,28 @@ fn try_transcribe_via_daemon(
     }
 }
 
-fn transcribe_audio_pcm_with(
-    pcm_b64: &str,
+struct SttOptions<'a> {
     is_final: bool,
     auto_run: bool,
+    sample_rate: u32,
+    allow_dictation: bool,
+    consent_path: Option<&'a std::path::Path>,
+}
+
+fn transcribe_audio_pcm_with(
+    pcm_b64: &str,
+    opts: SttOptions<'_>,
     app_cfg: &AppConfig,
-    consent_path: Option<&std::path::Path>,
     shared: &Arc<SharedControls>,
     notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static + ?Sized>,
 ) -> TranscriptOutcome {
+    let SttOptions {
+        is_final,
+        auto_run,
+        sample_rate,
+        allow_dictation,
+        consent_path,
+    } = opts;
     let make_err = |msg: String| TranscriptOutcome {
         text: String::new(),
         is_final,
@@ -4250,29 +5392,17 @@ fn transcribe_audio_pcm_with(
     // 100% local offline fast path: Windows native `System.Speech.Recognition` (SAPI).
     // Zero cloud API calls, zero API key, zero HTTP 429 quota limits, ~20-100ms steady-state.
     if app_cfg.stt.starts_with("windows-native") {
-        let pcm = match b64_decode(pcm_b64) {
-            Ok(bytes) => bytes,
-            Err(e) => return make_err(format!("Invalid audio buffer: {e}")),
-        };
-        if pcm.is_empty() {
-            return TranscriptOutcome {
-                text: String::new(),
-                is_final,
-                is_stop: false,
-                auto_run: false,
-                local: true,
-                error: None,
-                interpreted: None,
-                transliterated: false,
-                note: None,
-            };
-        }
-        return match win::sapi_stt::transcribe_pcm_offline(&pcm, 24_000, &app_cfg.wake_phrase) {
+        return match win::sapi_stt::transcribe_pcm_offline(
+            &pcm,
+            sample_rate,
+            &app_cfg.wake_phrase,
+            allow_dictation,
+        ) {
             Ok(res) => {
                 notify(UiEvent::LogLine {
                     line: format!(
-                        "[timing] stt_total_ms={} stt_api_ms=0.0 backend=windows-native:sapi conf={:.2}",
-                        res.stt_ms, res.confidence
+                        "[timing] stt_total_ms={} stt_api_ms=0.0 backend=windows-native:sapi peak={} dur_ms={} gram={} conf={:.2} text={:?}",
+                        res.stt_ms, res.peak, res.dur_ms, res.grammar, res.confidence, res.text
                     ),
                 });
                 TranscriptOutcome {
@@ -4326,7 +5456,7 @@ fn transcribe_audio_pcm_with(
     // Fast path: reuse warm persistent Python STT daemon (0ms cold start + TLS keep-alive).
     // Only bypass daemon in unit tests using explicit fake consent_path isolation or if daemon unavailable.
     let val = if consent_path.is_none() || consent_path == consent::default_path().as_deref() {
-        try_transcribe_via_daemon(pcm_b64, &app_cfg.stt, app_cfg.stt_language.trim())
+        try_transcribe_via_daemon(pcm_b64, sample_rate, &app_cfg.stt, app_cfg.stt_language.trim())
     } else {
         None
     };
@@ -4345,7 +5475,8 @@ fn transcribe_audio_pcm_with(
             if isolated {
                 cmd.arg("-I");
             }
-            cmd.args(["-B", "-m", "wingsuit.audio", "--rate", "24000", "--stt"])
+            let sr_str = sample_rate.to_string();
+            cmd.args(["-B", "-m", "wingsuit.audio", "--rate", &sr_str, "--stt"])
                 .arg(&app_cfg.stt);
             if !app_cfg.stt_language.trim().is_empty() {
                 cmd.args(["--stt-language", app_cfg.stt_language.trim()]);
@@ -4628,9 +5759,8 @@ fn http_json(
 ) -> Result<(u32, Vec<u8>), String> {
     use std::ffi::c_void;
     use windows::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
-        WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-        WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpenRequest,
         WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
     };
     use windows::core::{HSTRING, PCWSTR};
@@ -4654,13 +5784,7 @@ fn http_json(
             .trim_matches(|c| c == '[' || c == ']')
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback());
-    let access_type = if is_loopback {
-        WINHTTP_ACCESS_TYPE_NO_PROXY
-    } else {
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
-    };
-
-    let agent_w = HSTRING::from("Wingsuit/0.3");
+    let session_ptr = crate::win::http::shared_session(is_loopback)?;
     let host_w = HSTRING::from(parsed.host.trim_matches(|c| c == '[' || c == ']'));
     let verb_w = HSTRING::from(method);
     let path_str = if parsed.base_path.is_empty() {
@@ -4670,15 +5794,10 @@ fn http_json(
     };
     let path_w = HSTRING::from(path_str);
 
-    // SAFETY: WinHTTP handles are managed via HandleGuard and pointers remain valid during synchronous calls.
+    // SAFETY: shared WinHTTP session handle stays alive for process lifetime; connect/request
+    // handles are managed via HandleGuard and pointers remain valid during synchronous calls.
     unsafe {
-        let session = HandleGuard(WinHttpOpen(&agent_w, access_type, PCWSTR::null(), PCWSTR::null(), 0));
-        if session.0.is_null() {
-            return Err(format!("WinHttpOpen failed: {}", std::io::Error::last_os_error()));
-        }
-        let _ = WinHttpSetTimeouts(session.0, 5000, 5000, 8000, 20000);
-
-        let connect = HandleGuard(WinHttpConnect(session.0, &host_w, parsed.port, 0));
+        let connect = HandleGuard(WinHttpConnect(session_ptr, &host_w, parsed.port, 0));
         if connect.0.is_null() {
             return Err(format!("WinHttpConnect failed: {}", std::io::Error::last_os_error()));
         }
@@ -4703,6 +5822,7 @@ fn http_json(
                 std::io::Error::last_os_error()
             ));
         }
+        let _ = WinHttpSetTimeouts(request.0, 5000, 5000, 8000, 20000);
 
         let header_lines = build_winhttp_header_lines(body.is_some(), extra_headers)?;
         for line in &header_lines {
@@ -4912,6 +6032,13 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
             "gemini" => "https://generativelanguage.googleapis.com/v1beta".into(),
             "openrouter" => "https://openrouter.ai/api/v1".into(),
             "deepseek" => "https://api.deepseek.com".into(),
+            "omniroute" => {
+                if !cfg.omniroute_base_url.trim().is_empty() {
+                    cfg.omniroute_base_url.clone()
+                } else {
+                    config::DEFAULT_OMNIROUTE_BASE_URL.into()
+                }
+            }
             "ollama" => {
                 if !cfg.ollama_base_url.trim().is_empty() {
                     cfg.ollama_base_url.clone()
@@ -4932,7 +6059,12 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
     caps.local = config::is_loopback_url(&effective_base);
 
     let key_account = vendor_key_account(&vendor);
-    let secret = key_account.and_then(creds::value_for);
+    let secret = if vendor == "omniroute" {
+        creds::value_for("OMNIROUTE_API_KEY")
+            .or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
+    } else {
+        key_account.and_then(creds::value_for)
+    };
 
     #[cfg(not(windows))]
     {
@@ -5108,7 +6240,15 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
                         .chars()
                         .take(140)
                         .collect();
-                    msg = format!("Connected, but vision probe returned HTTP {vs}: {short}");
+                    if (vs == 401 || vs == 403) && matches!(vendor.as_str(), "omniroute" | "openai-compatible") {
+                        msg = format!(
+                            "Gateway accepted your key ({} models), but the upstream provider for '{}' returned HTTP {vs}. Check that provider's key inside {vendor} or choose another model. ({short})",
+                            models.len(),
+                            model.trim()
+                        );
+                    } else {
+                        msg = format!("Connected, but vision probe returned HTTP {vs}: {short}");
+                    }
                 }
                 Err(e) => {
                     vision_ok = Some(false);
@@ -5365,6 +6505,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unified_local_router_handles_quick_controls_and_passes_complex_tasks() {
+        let events = Arc::new(Mutex::new(Vec::<UiEvent>::new()));
+        let sink = Arc::clone(&events);
+        let notify = Arc::new(move |ev: UiEvent| {
+            sink.lock().unwrap().push(ev);
+        });
+
+        let mode_res = dispatch_local_router_detailed(None, "switch to drive mode", "dry-run", None, &notify);
+        match mode_res {
+            LocalRouteOutcome::Handled { result, message } => {
+                assert_eq!(result.outcome, "executed");
+                assert_eq!(result.target_name.as_deref(), Some("Quick Control"));
+                assert_eq!(message, "Switched to Drive mode");
+            }
+            _ => panic!("expected quick control to be handled locally"),
+        }
+
+        let obs_res = dispatch_local_router_detailed(None, "pause observing", "drive", None, &notify);
+        assert!(matches!(obs_res, LocalRouteOutcome::Handled { .. }));
+
+        let empty_res = dispatch_local_router_detailed(None, "   ", "drive", None, &notify);
+        assert!(matches!(empty_res, LocalRouteOutcome::PassToAgent { hint: None, .. }));
+
+        let complex_res = dispatch_local_router_detailed(
+            None,
+            "summarize the last three unread emails",
+            "drive",
+            None,
+            &notify,
+        );
+        assert!(matches!(complex_res, LocalRouteOutcome::PassToAgent { .. }));
+
+        let seen = events.lock().unwrap();
+        assert!(seen.iter().any(|e| matches!(e, UiEvent::QuickModeSwitched { mode, .. } if mode == "drive")));
+        assert!(seen.iter().any(|e| matches!(e, UiEvent::ObservationState { observing: false, .. })));
+    }
+
+    #[test]
     fn dispatch_resolves_prompts_and_stop_without_draining_cmd_rx() {
         let (cmd_tx, _cmd_rx) = mpsc::channel();
         let handle = WorkerHandle {
@@ -5498,10 +6676,8 @@ mod tests {
         // 1. Empty audio returns empty without error.
         let empty = transcribe_audio_pcm_with(
             "",
-            true,
-            false,
+            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &AppConfig::default(),
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5514,10 +6690,8 @@ mod tests {
         };
         let off = transcribe_audio_pcm_with(
             &pcm,
-            true,
-            false,
+            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &off_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5530,10 +6704,8 @@ mod tests {
         };
         let partial = transcribe_audio_pcm_with(
             &pcm,
-            false,
-            false,
+            SttOptions { is_final: false, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &fake_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5542,10 +6714,8 @@ mod tests {
         assert!(!partial.is_final && !partial.is_stop);
         let final_out = transcribe_audio_pcm_with(
             &pcm,
-            true,
-            false,
+            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &fake_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5560,10 +6730,8 @@ mod tests {
         };
         let stop_out = transcribe_audio_pcm_with(
             &pcm,
-            true,
-            true,
+            SttOptions { is_final: true, auto_run: true, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &stop_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5578,10 +6746,8 @@ mod tests {
         };
         let h_stop = transcribe_audio_pcm_with(
             &pcm,
-            true,
-            true,
+            SttOptions { is_final: true, auto_run: true, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &hinglish_stop_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5596,10 +6762,8 @@ mod tests {
         let long_pcm = b64_encode(&vec![1u8; 48000]);
         let h_open = transcribe_audio_pcm_with(
             &long_pcm,
-            true,
-            false,
+            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &hinglish_open_cfg,
-            Some(tmp_consent.as_path()),
             &shared,
             &notify,
         );
@@ -5627,10 +6791,8 @@ mod tests {
         });
         let declined = transcribe_audio_pcm_with(
             &pcm,
-            true,
-            false,
+            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
             &cloud_cfg,
-            Some(tmp_consent.as_path()),
             &shared_decl,
             &notify_decl,
         );
@@ -5735,11 +6897,58 @@ mod tests {
     fn live_provider_capability_local_guard_and_reconnect_rules() {
         assert!(is_supported_live_provider("gemini-live:gemini-live-1"));
         assert!(is_supported_live_provider("gemini-live:gemini-4-live"));
+        assert!(is_supported_live_provider("openai-realtime:gpt-realtime-2.1"));
+        assert!(is_supported_live_provider("openai-realtime"));
+        assert_eq!(
+            live_provider_meta("openai-realtime:gpt-realtime-2.1").map(|m| (m.vendor, m.key_account)),
+            Some(("openai", "OPENAI_API_KEY"))
+        );
+        assert_eq!(
+            live_provider_meta("gemini-live:gemini-4-live").map(|m| (m.vendor, m.key_account)),
+            Some(("gemini", "GEMINI_API_KEY"))
+        );
         assert!(!is_supported_live_provider("openai-compatible:gpt-4o"));
         assert!(!is_supported_live_provider("ollama:llama3"));
         assert!(!is_supported_live_provider("deepseek:deepseek-chat"));
         assert!(!is_supported_live_provider("anthropic:claude-sonnet-4-5"));
+        assert!(!is_supported_live_provider("qwen:qwen3.8-omni-flash-realtime"));
+        assert!(!is_supported_live_provider("gemini-live:bad;slug"));
         assert!(!is_supported_live_provider("fake:fixture"));
+
+        assert_eq!(parse_steer_command("stop"), Some(SteerAction::Stop));
+        assert_eq!(parse_steer_command("Ruko!"), Some(SteerAction::Stop));
+        assert_eq!(
+            parse_steer_command("Stop, use Spotify instead."),
+            Some(SteerAction::Redirect("use Spotify instead.".into()))
+        );
+        assert_eq!(
+            parse_steer_command("wait, mute volume"),
+            Some(SteerAction::Redirect("mute volume".into()))
+        );
+        assert_eq!(
+            parse_steer_command("switch to Chrome"),
+            Some(SteerAction::Redirect("switch to Chrome".into()))
+        );
+        assert_eq!(parse_steer_command("   "), None);
+
+        // Out-of-band SteerTask while running sets stop_requested + pending_steer without blocking.
+        let (tx, _rx) = mpsc::channel();
+        let handle = WorkerHandle {
+            cmd_tx: tx,
+            shared: Arc::new(SharedControls::default()),
+            running: Arc::new(AtomicBool::new(true)),
+        };
+        handle.dispatch(UiCommand::SteerTask {
+            text: "Stop, use Spotify instead".into(),
+            mode: "drive".into(),
+            target_app: Some("Spotify".into()),
+            drive_consented: false,
+        });
+        assert!(handle.shared.stop_requested.load(Ordering::SeqCst));
+        let steer = handle.shared.take_pending_steer().expect("expected pending steer");
+        assert_eq!(steer.text, "use Spotify instead");
+        assert_eq!(steer.target_app.as_deref(), Some("Spotify"));
+        assert!(!steer.drive_consented);
 
         assert!(is_local_voice_stt("whisper-local:whisper-1"));
         assert!(is_local_voice_stt("parakeet:v3"));
@@ -5835,6 +7044,162 @@ mod tests {
             let _ = WinHttpCloseHandle(req);
             let _ = WinHttpCloseHandle(conn);
             let _ = WinHttpCloseHandle(session);
+        }
+    }
+
+    #[test]
+    fn voice_fence_echo_guard_and_steering_safety_matrix() {
+        let shared = SharedControls::default();
+        let cfg = AppConfig::default();
+
+        // 1. TTS starts -> self-echo suppressed during active speech
+        shared.speak_text("Opening Brave browser and checking your calendar today", &cfg);
+        let gen_before_echo = shared.intent_fence.current();
+        {
+            let mut guard = shared.speech_guard.lock().unwrap();
+            assert!(matches!(
+                guard.evaluate("opening brave browser and checking", std::time::Instant::now()),
+                win::speech_guard::EchoDecision::SuppressSelfEcho { .. }
+            ));
+            // Stop / barge-in always passes through even while TTS is active
+            assert_eq!(
+                guard.evaluate("stop talking", std::time::Instant::now()),
+                win::speech_guard::EchoDecision::Accept
+            );
+        }
+
+        // 2. Stopping speech cancels guard window cleanly with short tail and invalidates stale async probes
+        shared.stop_speech();
+        let gen_after_stop = shared.intent_fence.bump();
+        assert!(!shared.intent_fence.is_fresh(gen_before_echo));
+        assert!(shared.intent_fence.is_fresh(gen_after_stop));
+
+        // 3. Follow-up continues context when task active; correction supersedes; cancel aborts
+        assert_eq!(
+            super::super::intent::classify_voice_intent("continue", true),
+            super::super::intent::VoiceIntentKind::Continuation
+        );
+        assert_eq!(
+            super::super::intent::classify_voice_intent("no, open Firefox instead", true),
+            super::super::intent::VoiceIntentKind::Correction
+        );
+        assert_eq!(
+            super::super::intent::classify_voice_intent("cancel that", true),
+            super::super::intent::VoiceIntentKind::Cancel
+        );
+
+        // 4. Mid-task correction steer must never silently escalate Drive consent
+        shared.set_pending_steer(PendingSteer {
+            text: "open Firefox".into(),
+            mode: "drive".into(),
+            target_app: None,
+            drive_consented: false,
+        });
+        let taken = shared.take_pending_steer().expect("steer queued");
+        assert!(!taken.drive_consented);
+        assert_eq!(taken.text, "open Firefox");
+
+        // 5. Continuation queue: FIFO preserved during active task, cleared by Cancel / Correction / StopTask
+        let g = shared.intent_fence.current();
+        let now = std::time::Instant::now();
+        assert_eq!(
+            shared.push_continuation(
+                super::super::intent::QueuedContinuation {
+                    text: "and then scroll down".into(),
+                    mode: "drive".into(),
+                    target_app: Some("brave".into()),
+                    drive_consented: true,
+                    intent_gen: g,
+                    enqueued_at: now,
+                },
+                now,
+            ),
+            super::super::intent::PushContinuation::Enqueued
+        );
+        let popped = shared.pop_continuation(now).expect("fresh continuation popped");
+        assert_eq!(popped.text, "and then scroll down");
+        assert!(!popped.drive_consented, "queued voice continuation must not escalate Drive consent");
+
+        // Stale continuation dropped immediately when intent_fence bumps (StopTask / Cancel / Correction)
+        assert_eq!(
+            shared.push_continuation(
+                super::super::intent::QueuedContinuation {
+                    text: "then open gmail".into(),
+                    mode: "guide".into(),
+                    target_app: None,
+                    drive_consented: false,
+                    intent_gen: g,
+                    enqueued_at: now,
+                },
+                now,
+            ),
+            super::super::intent::PushContinuation::Enqueued
+        );
+        shared.intent_fence.bump();
+        shared.clear_continuations();
+        assert!(shared.pop_continuation(now).is_none(), "stale continuation must not execute after stop/correction");
+    }
+
+    #[test]
+    fn save_settings_skips_brain_restart_on_ui_only_changes() {
+        let base = AppConfig::default();
+        let mut ui_only = base.clone();
+        ui_only.theme = "oled".into();
+        ui_only.always_on_top = false;
+        ui_only.companion_size = 176;
+        ui_only.companion_mascot = "aurora-prism".into();
+        ui_only.companion_edge_snap = false;
+        ui_only.overlay_enabled = false;
+        ui_only.speech_output = true;
+        ui_only.tts_rate_pct = 120;
+        assert!(!needs_brain_restart(&base, &ui_only));
+
+        let mut backend_changed = base.clone();
+        backend_changed.provider = "ollama:llama3.2".into();
+        assert!(needs_brain_restart(&base, &backend_changed));
+
+        let mut drive_changed = base.clone();
+        drive_changed.drive_allowed = true;
+        assert!(needs_brain_restart(&base, &drive_changed));
+    }
+
+    #[test]
+    fn wake_standby_never_silently_uses_cloud_stt() {
+        let (sapi, warn) = resolve_standby_stt_spec("windows-native:sapi");
+        assert_eq!(sapi, "windows-native:sapi");
+        assert!(warn.is_none());
+
+        let (wh, warn2) = resolve_standby_stt_spec("whisper-local:whisper-1");
+        assert_eq!(wh, "whisper-local:whisper-1");
+        assert!(warn2.is_none());
+
+        let (fallback, warn3) = resolve_standby_stt_spec("openai:gpt-4o-mini-transcribe");
+        assert_eq!(fallback, "windows-native:sapi");
+        assert!(warn3.is_some());
+
+        let (off, warn4) = resolve_standby_stt_spec("off");
+        assert_eq!(off, "off");
+        assert!(warn4.is_none());
+    }
+
+    #[test]
+    fn wake_probe_audio_defaults_after_barge_in_false_and_parses_true() {
+        let legacy: UiCommand = serde_json::from_str(
+            r#"{"type":"wake_probe_audio","pcm_b64":"AA==","wake_phrase":"hey wingsuit"}"#,
+        )
+        .expect("legacy payload parses");
+        match legacy {
+            UiCommand::WakeProbeAudio { after_barge_in, .. } => assert!(!after_barge_in),
+            _ => panic!("expected WakeProbeAudio"),
+        }
+
+        let barge: UiCommand = serde_json::from_str(
+            r#"{"type":"wake_probe_audio","pcm_b64":"AA==","wake_phrase":"hey wingsuit","after_barge_in":true}"#,
+        )
+        .expect("barge-in payload parses");
+        match barge {
+            UiCommand::WakeProbeAudio { after_barge_in, .. } => assert!(after_barge_in),
+            _ => panic!("expected WakeProbeAudio"),
         }
     }
 }

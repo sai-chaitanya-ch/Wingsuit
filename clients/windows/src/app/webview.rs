@@ -18,39 +18,81 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 
 const UI_HTML: &str = include_str!("ui.html");
+const UI_COMPANION_HTML: &str = include_str!("ui/companion.html");
+const UI_DESIGN_SYSTEM_CSS: &str = include_str!("ui/design-system.css");
+const UI_MASCOT_JS: &str = include_str!("ui/mascot.js");
+const UI_COMPANION_JS: &str = include_str!("ui/companion.js");
+const UI_AUDIO_WORKLET_JS: &str = include_str!("ui/audio-worklet.js");
 const EMBEDDED_URL: &str = "https://wingsuit.local/";
+const EMBEDDED_COMPANION_URL: &str = "https://wingsuit.local/?mode=companion";
+pub(crate) const EMBEDDED_COMPANION_PAGE_URL: &str = "https://wingsuit.local/companion.html";
+
+pub(crate) fn embedded_asset(uri: &str) -> Option<(&'static [u8], &'static str)> {
+    let base = uri.split('?').next().unwrap_or(uri);
+    match base {
+        EMBEDDED_URL => Some((UI_HTML.as_bytes(), "text/html; charset=utf-8")),
+        EMBEDDED_COMPANION_PAGE_URL => Some((UI_COMPANION_HTML.as_bytes(), "text/html; charset=utf-8")),
+        "https://wingsuit.local/ui/design-system.css" => {
+            Some((UI_DESIGN_SYSTEM_CSS.as_bytes(), "text/css; charset=utf-8"))
+        }
+        "https://wingsuit.local/ui/mascot.js" => {
+            Some((UI_MASCOT_JS.as_bytes(), "application/javascript; charset=utf-8"))
+        }
+        "https://wingsuit.local/ui/companion.js" => {
+            Some((UI_COMPANION_JS.as_bytes(), "application/javascript; charset=utf-8"))
+        }
+        "https://wingsuit.local/ui/audio-worklet.js" => {
+            Some((UI_AUDIO_WORKLET_JS.as_bytes(), "application/javascript; charset=utf-8"))
+        }
+        _ => None,
+    }
+}
 
 #[derive(Clone)]
 pub struct WebViewHost {
+    env: ICoreWebView2Environment,
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
 }
 
+/// Create the shared `ICoreWebView2Environment` once at app startup so both
+/// `CompanionWindow` and the lazy Workspace `WebViewHost` share one runtime environment.
+pub(crate) fn create_shared_environment() -> Result<ICoreWebView2Environment, String> {
+    let user_data = webview_data_dir()?;
+    let _ = std::fs::create_dir_all(&user_data);
+    let user_data_w = HSTRING::from(user_data.as_os_str());
+    let (tx, rx) = mpsc::channel();
+    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &user_data_w, None, &handler)
+                .map_err(webview2_com::Error::WindowsError)
+        }),
+        Box::new(move |error_code, env| {
+            error_code?;
+            tx.send(env.ok_or_else(|| windows::core::Error::from(E_POINTER)))
+                .map_err(|_| windows::core::Error::from(E_POINTER))?;
+            Ok(())
+        }),
+    )
+    .map_err(|e| format!("WebView2 environment failed (is Edge WebView2 Runtime installed?): {e}"))?;
+    rx.recv()
+        .map_err(|_| "WebView2 environment channel closed".to_string())?
+        .map_err(|e| format!("WebView2 environment error: {e}"))
+}
+
 impl WebViewHost {
     pub fn create(parent: HWND, dark_mode: bool, on_message: impl Fn(String) + 'static) -> Result<Self, String> {
-        let user_data = webview_data_dir()?;
-        let _ = std::fs::create_dir_all(&user_data);
-        let user_data_w = HSTRING::from(user_data.as_os_str());
+        let env = create_shared_environment()?;
+        Self::create_with_env(&env, parent, dark_mode, on_message)
+    }
 
-        let env = {
-            let (tx, rx) = mpsc::channel();
-            CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
-                Box::new(move |handler| unsafe {
-                    CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &user_data_w, None, &handler)
-                        .map_err(webview2_com::Error::WindowsError)
-                }),
-                Box::new(move |error_code, env| {
-                    error_code?;
-                    tx.send(env.ok_or_else(|| windows::core::Error::from(E_POINTER)))
-                        .map_err(|_| windows::core::Error::from(E_POINTER))?;
-                    Ok(())
-                }),
-            )
-            .map_err(|e| format!("WebView2 environment failed (is Edge WebView2 Runtime installed?): {e}"))?;
-            rx.recv()
-                .map_err(|_| "WebView2 environment channel closed".to_string())?
-                .map_err(|e| format!("WebView2 environment error: {e}"))?
-        };
+    pub fn create_with_env(
+        env: &ICoreWebView2Environment,
+        parent: HWND,
+        dark_mode: bool,
+        on_message: impl Fn(String) + 'static,
+    ) -> Result<Self, String> {
+        let env = env.clone();
 
         let env_for_ctrl = env.clone();
         let controller = {
@@ -133,13 +175,13 @@ impl WebViewHost {
                         } else {
                             String::new()
                         };
-                        if target == EMBEDDED_URL {
-                            if let Some(stream) = html_mem_stream(UI_HTML.as_bytes())
+                        if let Some((bytes, mime)) = embedded_asset(&target) {
+                            if let Some(stream) = html_mem_stream(bytes)
                                 && let Ok(resp) = env_for_res.CreateWebResourceResponse(
                                     &stream,
                                     200,
                                     &HSTRING::from("OK"),
-                                    &HSTRING::from("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store"),
+                                    &HSTRING::from(format!("Content-Type: {mime}\r\nCache-Control: no-store")),
                                 )
                             {
                                 let _ = args.SetResponse(&resp);
@@ -238,12 +280,17 @@ impl WebViewHost {
                 .Navigate(&HSTRING::from(EMBEDDED_URL))
                 .map_err(|e| format!("Navigate: {e}"))?;
 
-            Ok(Self { controller, webview })
+            Ok(Self { env, controller, webview })
         }
     }
 
+    pub fn env(&self) -> ICoreWebView2Environment {
+        self.env.clone()
+    }
+
     pub fn resize_bounds(&self, left: i32, top: i32, right: i32, bottom: i32) {
-        // SAFETY: updating controller bounds inside the parent client rect.
+        // SAFETY: updating controller bounds inside the parent client rect and notifying
+        // WebView2 so its DComp swapchain never retains a stale Pill/Workspace frame.
         unsafe {
             let _ = self.controller.SetBounds(RECT {
                 left: left.max(0),
@@ -251,6 +298,26 @@ impl WebViewHost {
                 right: right.max(left + 1),
                 bottom: bottom.max(top + 1),
             });
+            let _ = self.controller.NotifyParentWindowPositionChanged();
+        }
+    }
+
+    pub fn set_opaque_background(&self, opaque: bool, dark_mode: bool) {
+        // Workspace uses an opaque swapchain background so DWM never shows a stale
+        // inner border rect when maximizing/resizing; Pill/Voice/Drawer keep A=0 for glass.
+        unsafe {
+            if let Ok(c2) = self.controller.cast::<ICoreWebView2Controller2>() {
+                let bg = if opaque {
+                    if dark_mode {
+                        COREWEBVIEW2_COLOR { A: 255, R: 5, G: 11, B: 31 }
+                    } else {
+                        COREWEBVIEW2_COLOR { A: 255, R: 238, G: 244, B: 255 }
+                    }
+                } else {
+                    COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }
+                };
+                let _ = c2.SetDefaultBackgroundColor(bg);
+            }
         }
     }
 
@@ -283,7 +350,7 @@ impl WebViewHost {
     }
 }
 
-unsafe fn html_mem_stream(bytes: &[u8]) -> Option<windows::Win32::System::Com::IStream> {
+pub(crate) unsafe fn html_mem_stream(bytes: &[u8]) -> Option<windows::Win32::System::Com::IStream> {
     unsafe {
         let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
         let ptr = GlobalLock(hmem);
@@ -296,11 +363,11 @@ unsafe fn html_mem_stream(bytes: &[u8]) -> Option<windows::Win32::System::Com::I
     }
 }
 
-fn is_embedded_origin_uri(uri: &str) -> bool {
-    uri == EMBEDDED_URL
+pub(crate) fn is_embedded_origin_uri(uri: &str) -> bool {
+    uri == EMBEDDED_URL || uri == EMBEDDED_COMPANION_URL || uri == EMBEDDED_COMPANION_PAGE_URL
 }
 
-fn is_microphone_permission_allowed(is_microphone: bool, origin_ok: bool) -> bool {
+pub(crate) fn is_microphone_permission_allowed(is_microphone: bool, origin_ok: bool) -> bool {
     is_microphone && origin_ok
 }
 
@@ -341,5 +408,18 @@ mod tests {
             true,
             is_embedded_origin_uri("about:blank")
         ));
+    }
+
+    #[test]
+    fn embedded_asset_allowlist_serves_only_known_local_ui_files() {
+        assert!(embedded_asset("https://wingsuit.local/").is_some());
+        assert!(embedded_asset("https://wingsuit.local/companion.html").is_some());
+        assert!(embedded_asset("https://wingsuit.local/ui/design-system.css").is_some());
+        assert!(embedded_asset("https://wingsuit.local/ui/mascot.js").is_some());
+        assert!(embedded_asset("https://wingsuit.local/ui/companion.js").is_some());
+        assert!(embedded_asset("https://wingsuit.local/ui/audio-worklet.js").is_some());
+        assert!(embedded_asset("https://wingsuit.local/ui/../secret").is_none());
+        assert!(embedded_asset("https://wingsuit.local/other.js").is_none());
+        assert!(embedded_asset("https://example.com/ui/mascot.js").is_none());
     }
 }

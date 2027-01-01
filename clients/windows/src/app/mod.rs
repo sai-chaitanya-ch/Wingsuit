@@ -3,7 +3,10 @@
 pub mod config;
 pub mod creds;
 pub mod hotkey;
+pub mod intent;
 
+#[cfg(windows)]
+pub mod companion_win;
 #[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]

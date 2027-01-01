@@ -17,8 +17,8 @@ pub const DEFAULT_LMSTUDIO_BASE_URL: &str = "http://localhost:1234/v1";
 pub const DEFAULT_WHISPER_LOCAL_BASE_URL: &str = "http://127.0.0.1:8178/v1";
 
 pub const DEFAULT_HOTKEY_NOTE: &str = "Ctrl+Alt+Space";
-pub const DEFAULT_WINDOW_WIDTH: i32 = 820;
-pub const DEFAULT_WINDOW_HEIGHT: i32 = 620;
+pub const DEFAULT_WINDOW_WIDTH: i32 = 1240;
+pub const DEFAULT_WINDOW_HEIGHT: i32 = 760;
 
 fn default_hotkey() -> String {
     DEFAULT_HOTKEY.to_string()
@@ -112,6 +112,36 @@ pub struct AppConfig {
     pub wake_phrase: String,
     #[serde(default = "default_true")]
     pub wake_stay_hidden: bool,
+    #[serde(default)]
+    pub companion_x: Option<i32>,
+    #[serde(default)]
+    pub companion_y: Option<i32>,
+    #[serde(default = "default_companion_size")]
+    pub companion_size: i32,
+    #[serde(default = "default_companion_mascot")]
+    pub companion_mascot: String,
+    #[serde(default = "default_true")]
+    pub companion_edge_snap: bool,
+}
+
+fn default_companion_size() -> i32 {
+    144
+}
+
+fn default_companion_mascot() -> String {
+    "wingsuit-orb".to_string()
+}
+
+pub fn normalize_companion_mascot(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "aurora-prism" => "aurora-prism".to_string(),
+        "ember-spark" => "ember-spark".to_string(),
+        _ => "wingsuit-orb".to_string(),
+    }
+}
+
+pub fn clamp_companion_size(raw: i32) -> i32 {
+    raw.clamp(96, 240)
 }
 
 fn default_live_provider() -> String {
@@ -156,6 +186,11 @@ impl Default for AppConfig {
             wake_word_enabled: false,
             wake_phrase: default_wake_phrase(),
             wake_stay_hidden: true,
+            companion_x: None,
+            companion_y: None,
+            companion_size: default_companion_size(),
+            companion_mascot: default_companion_mascot(),
+            companion_edge_snap: true,
         }
     }
 }
@@ -217,6 +252,7 @@ pub fn normalize_wake_phrase(raw: &str) -> String {
 pub fn normalize_theme(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "dark" => "dark".into(),
+        "oled" => "oled".into(),
         "light" => "light".into(),
         _ => "system".into(),
     }
@@ -629,6 +665,31 @@ pub fn load_config_from(path: &Path) -> AppConfig {
                         cfg.wake_stay_hidden = b;
                     }
                 }
+                "companion_x" => {
+                    if let Ok(n) = val.parse::<i32>() {
+                        cfg.companion_x = Some(n);
+                    }
+                }
+                "companion_y" => {
+                    if let Ok(n) = val.parse::<i32>() {
+                        cfg.companion_y = Some(n);
+                    }
+                }
+                "companion_size" => {
+                    if let Ok(n) = val.parse::<i32>() {
+                        cfg.companion_size = clamp_companion_size(n);
+                    }
+                }
+                "companion_mascot" => {
+                    if let Some(s) = parse_toml_string(val) {
+                        cfg.companion_mascot = normalize_companion_mascot(&s);
+                    }
+                }
+                "companion_edge_snap" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        cfg.companion_edge_snap = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -683,6 +744,11 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         "wake_word_enabled",
         "wake_phrase",
         "wake_stay_hidden",
+        "companion_x",
+        "companion_y",
+        "companion_size",
+        "companion_mascot",
+        "companion_edge_snap",
     ];
     for line in existing.lines() {
         let trimmed = line.trim();
@@ -743,6 +809,18 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
         dst.push(format!("wake_word_enabled = {}", cfg.wake_word_enabled));
         dst.push(format!("wake_phrase = {}", format_toml_string(&norm_wake)));
         dst.push(format!("wake_stay_hidden = {}", cfg.wake_stay_hidden));
+        if let Some(cx) = cfg.companion_x {
+            dst.push(format!("companion_x = {cx}"));
+        }
+        if let Some(cy) = cfg.companion_y {
+            dst.push(format!("companion_y = {cy}"));
+        }
+        dst.push(format!("companion_size = {}", clamp_companion_size(cfg.companion_size)));
+        dst.push(format!(
+            "companion_mascot = {}",
+            format_toml_string(&normalize_companion_mascot(&cfg.companion_mascot))
+        ));
+        dst.push(format!("companion_edge_snap = {}", cfg.companion_edge_snap));
         *wrote = true;
     };
 
@@ -890,6 +968,31 @@ fn format_toml_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oled_theme_and_companion_mascot_and_edge_snap_round_trip() {
+        let dir = std::env::temp_dir().join(format!("wingsuit-cfg-p3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.companion_mascot, "wingsuit-orb");
+        assert!(cfg.companion_edge_snap);
+
+        cfg.theme = "oled".into();
+        cfg.companion_mascot = "aurora-prism".into();
+        cfg.companion_edge_snap = false;
+        cfg.companion_size = 176;
+        save_config_to(&path, &cfg).expect("save oled cfg");
+
+        let loaded = load_config_from(&path);
+        assert_eq!(loaded.theme, "oled");
+        assert_eq!(loaded.companion_mascot, "aurora-prism");
+        assert!(!loaded.companion_edge_snap);
+        assert_eq!(loaded.companion_size, 176);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn normalizes_legacy_stt_on_value_and_preserves_valid_specs() {
