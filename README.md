@@ -212,12 +212,12 @@ cargo test --locked --manifest-path clients\Cargo.toml -p wingsuit-client-core -
 - **Unsigned binaries:** `Wingsuit-0.3.0-x64.msi` and its shipped Rust binaries are not Authenticode-signed yet (Windows SmartScreen warning on first run); `Wingsuit-macOS.dmg` is ad-hoc signed until Apple Developer ID signing is added.
 - **Windows UIPI & browser password fields:** Standard/medium-integrity Wingsuit hooks and UIA/input cannot automate elevated Administrator windows, and unfocused custom-drawn/Chromium DOM password inputs outside Win32 `ES_PASSWORD` controls are protected best-effort (focused UIA `IsPassword` elements are masked before encoding; exclude password managers when needed).
 - **Self-hosted gateways:** `http://` OpenAI-compatible URLs are limited to loopback hosts (`127.0.0.1`, `localhost`, `::1`); remote gateways must use `https://`.
-- **Voice UI on Windows:** Push-to-talk local STT model downloads are integrated in the macOS app; the Windows GUI currently uses text prompts and the `Ctrl+Alt+Space` global hotkey launcher.
-- **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini Computer Use are supported providers.
+- **Voice UI on Windows:** The Windows desktop app (`wingsuit-app.exe`) includes WebView2 microphone capture, push-to-talk (>280 ms hold) or click-to-toggle recording, global voice shortcut (`Ctrl+Alt+V`, configurable), live waveform, editable-first vs auto-run transcripts, cloud STT consent disclosure, and WebView/system speech output. On-device ONNX STT model downloads (`parakeet`, `canary`, `whisper`) are currently integrated in the macOS app and CLI (`whisper-local` loopback servers work on Windows).
+- **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini Computer Use are supported providers in the Python brain (GUI Live mode is currently wired on macOS; Windows GUI wiring is tracked in `docs/REFERENCE_PARITY_AUDIT.md`).
 - **Live mode (preview).** An always-on voice and screen session: one realtime model hears you, watches the screen and acts through tools while you talk. See [Live mode](#live-mode-preview).
 - **Six clocks.** Every action logs observation, transport, inference, dispatch, app response and feedback time to local JSONL. `wingsuit replay` prints the table; `wingsuit bench` measures capture and provider latency.
 - **MCP server.** `wingsuit mcp` lets other agents (Claude Code, Codex, Cursor) watch the screen, start tasks and send commands through the same safety gate. See [Use it from other agents](#use-it-from-other-agents-mcp).
-- **Brain server.** `wingsuit serve` runs the planner, decision model, safety gate and task list behind a local WebSocket. The macOS app streams frames and audio to it.
+- **Brain server.** `wingsuit serve` runs the planner, decision model, safety gate and task list behind a local WebSocket. The macOS and Windows desktop apps stream frames to it.
 - **Out of your way.** The app acts in Background mode by default and asks only before sending, deleting, paying or entering a password. Esc twice stops everything. The command line stays dry-run unless you pass `--live`. See [Safety](#safety).
 
 ## Command line
@@ -502,7 +502,7 @@ Measured from the end of speech to feedback, the first action and the first answ
 |---|---|---|---|
 | Open source | Yes, MIT | No | No (an old MIT snapshot exists) |
 | Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI only | Chosen by the vendor |
-| Platforms | macOS, Windows and Linux (Windows and Linux in preview) | macOS | macOS and Windows |
+| Platforms | macOS, Windows and Linux (Windows and Linux in preview) | macOS and Windows | macOS and Windows |
 | Price | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
 
 Details for other products as of December 2026.

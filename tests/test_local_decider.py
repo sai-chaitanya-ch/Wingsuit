@@ -72,8 +72,14 @@ def test_addressed_to_agent_follows_imperative_words():
 
 def test_other_predicates_have_fixed_answers():
     replan = Question("needs_replan", "predicate", "Did the screen change?")
-    other = Question("step_done", "predicate", "Is it done?")
+    other = Question("other_predicate", "predicate", "Should we proceed?")
     assert [a.probability for a in decide(replan, other)] == [0.1, 0.5]
+
+
+def test_step_done_is_never_auto_approved():
+    done_q = Question("step_done", "predicate", "Is it done?")
+    (a,) = decide(done_q, text="Task: type hello")
+    assert a.probability is None
 
 
 def test_choice_prefers_the_option_sharing_most_words():

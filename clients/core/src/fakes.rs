@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
+use crate::backend::{Accessibility, AppOpener, AxAction, Backends, Capture, Frame, Input, OpenedTarget};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -71,6 +71,7 @@ impl Capture for FakeCapture {
             width: FIXTURE_SIZE[0],
             height: FIXTURE_SIZE[1],
             owner,
+            redacted_rects: Vec::new(),
         })
     }
 }
@@ -220,7 +221,52 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             ax: Box::new(ax),
             input: Box::new(input),
             probe: Box::new(probe),
+            opener: None,
         },
         handles,
     )
+}
+
+pub type OpenedLog = Rc<RefCell<Vec<(String, Mode)>>>;
+
+#[derive(Default, Clone)]
+pub struct FakeOpener {
+    pub opened: OpenedLog,
+    pub allowed: Vec<String>,
+}
+
+impl AppOpener for FakeOpener {
+    fn validate(&self, target: &str) -> Result<(), String> {
+        let low = target.trim().to_ascii_lowercase();
+        if low.is_empty() || low.contains('&') || low == "cmd" || low == "powershell" {
+            return Err(format!("bad_command: launching '{target}' is denied"));
+        }
+        Ok(())
+    }
+    fn open(&mut self, target: &str, mode: Mode, _scope_target: Option<&str>) -> Result<OpenedTarget, String> {
+        self.validate(target)?;
+        let low = target.trim().to_ascii_lowercase();
+        if !self.allowed.is_empty() && !self.allowed.iter().any(|a| a.eq_ignore_ascii_case(&low)) {
+            return Err("open_not_found".into());
+        }
+        self.opened.borrow_mut().push((target.trim().to_string(), mode));
+        Ok(OpenedTarget {
+            kind: "app",
+            app_name: Some(target.trim().to_string()),
+        })
+    }
+}
+
+pub fn backends_with_opener(
+    target: Option<TargetBinding>,
+    allowed_apps: Vec<String>,
+) -> (Backends, FakeHandles, OpenedLog) {
+    let (mut b, h) = backends(target);
+    let opener = FakeOpener {
+        opened: Rc::new(RefCell::new(Vec::new())),
+        allowed: allowed_apps,
+    };
+    let log = opener.opened.clone();
+    b.opener = Some(Box::new(opener));
+    (b, h, log)
 }

@@ -521,7 +521,7 @@ _WIN_COMMAND = r"""
 # after `powershell` took 44 ms at the type cap.
 _WIN_GAP = r"""(?:[\s,;=]++|(?=/\w+\s))"""
 WINDOWS_DENY_COMMAND = re.compile(
-    r"""(?:^|[;&|({'\r\n"]|\b(?:cmd|powershell|pwsh)(?:\.exe)?"""
+    r"""(?:^|[;&|({'"]|(?<![\r\n])[\r\n]|\b(?:cmd|powershell|pwsh)(?:\.exe)?"""
     + _WIN_GAP
     + r"""(?:(?![/-](?:cmd|powershell|pwsh)\b|"""
     + _WIN_COMMAND

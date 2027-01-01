@@ -250,6 +250,60 @@ def act_failed(status: str) -> bool:
     return outcome.startswith(_ACT_FAIL)
 
 
+def classify_steering(text: str) -> str:
+    """Classify a mid-task Live user message (voice or typed) cleanly.
+
+    Returns one of:
+    - ``"stop"``: pause/cancel active actions & speech while keeping the Live session open.
+    - ``"continue"``: resume after a spoken/typed pause (never bypasses Drive confirmation).
+    - ``"explain"``: interrupt pending clicks and ask the model to explain first.
+    - ``"steer"``: interrupt stale actions and forward the new instruction to the Live model.
+    - ``"normal"``: ordinary conversational message or question during Live.
+    """
+    low = " ".join((text or "").strip().lower().rstrip(".!?,;").split())
+    if not low:
+        return "normal"
+    if is_stop(low) or low in {
+        "wait",
+        "hold on",
+        "pause",
+        "stop and show me first",
+        "show me first",
+        "ruko",
+        "ek minute",
+    }:
+        return "stop"
+    if low in {"continue", "go ahead", "carry on", "resume", "aage badho"}:
+        return "continue"
+    if any(
+        p in low
+        for p in (
+            "explain what you're doing",
+            "explain what you are doing",
+            "what are you doing",
+            "why are you doing",
+            "stop and explain",
+            "kya kar rahe ho",
+        )
+    ):
+        return "explain"
+    if any(
+        p in low
+        for p in (
+            "don't click",
+            "do not click",
+            "wrong button",
+            "other button",
+            "use the other",
+            "go back",
+            "not that one",
+            "no, ",
+        )
+    ):
+        return "steer"
+    return "normal"
+
+
 class LiveAgent:
     def __init__(
         self,
@@ -556,6 +610,79 @@ class LiveAgent:
         await s.emit("live.activity", who="agent", active=False, interrupted=True)
         await s.stop()
 
+    async def send_user_text(self, text: str) -> str:
+        """Send typed text into the active Live session with mid-task steering.
+
+        Never bypasses safety gates, Drive confirmation, or Private App isolation.
+        Returns the steering classification (`stop`, `continue`, `explain`, `steer`, `normal`).
+        """
+        cleaned = (text or "").strip()
+        if not cleaned or self.closed:
+            return "normal"
+        kind = classify_steering(cleaned)
+        s = self.s
+        await s.emit("live.transcript", role="user", text=cleaned[-400:], final=True)
+        self.trace.append({"t": round(s.clock.now(), 3), "user_text": cleaned[-200:], "steering": kind})
+        if kind == "stop":
+            await self._spoken_stop()
+            return kind
+        if kind == "continue":
+            self.heard_stop = False
+            await self.backend.send_text(cleaned)
+            return kind
+        if kind in {"explain", "steer"}:
+            self.heard_stop = False
+            for cid, task in list(self._tool_tasks.items()):
+                if not task.done():
+                    self._barged.add(cid)
+                    task.cancel()
+            self.playing_until = NOT_PLAYING
+            self.agent_text = ""
+            self.metrics.interrupts += 1
+            await s.emit("live.activity", who="agent", active=False, interrupted=True)
+            prefix = (
+                "The user paused actions and asked you to explain first (do not click or type yet): "
+                if kind == "explain"
+                else "The user corrected your current action mid-task. Do not repeat the interrupted action: "
+            )
+            await self.backend.send_text(prefix + cleaned)
+            return kind
+        self.heard_stop = False
+        await self.backend.send_text(cleaned)
+        return kind
+
+    async def inject_ocr_context(self, text: str) -> bool:
+        """Buffer passive read-only OCR context for future requested tool results.
+
+        Never calls `backend.send_text()` / `realtimeInput.text`, never emits a
+        user transcript, never triggers steering, and never starts unsolicited turns.
+        """
+        cleaned = " ".join((text or "").split())[:420]
+        if not cleaned or self.closed or self.heard_stop:
+            return False
+        if getattr(self, "_last_ocr_context", None) == cleaned:
+            return False
+        self._last_ocr_context = cleaned
+        return True
+
+    def _passive_ocr_text(self) -> str:
+        from .resolve import ocr_context_from_elements
+
+        # Prefer fresh OCR elements observed on the resolver's latest ax.query.
+        resolver_ocr = (
+            str(getattr(self.resolver, "last_ocr_text", "") or "").strip() if getattr(self, "resolver", None) else ""
+        )
+        if resolver_ocr:
+            return resolver_ocr[:420]
+        buffered = str(getattr(self, "_last_ocr_context", "") or "").strip()
+        if buffered:
+            return buffered[:420]
+        elements = getattr(getattr(self, "s", None), "elements", None)
+        latest = getattr(elements, "latest", None)
+        if latest is not None and getattr(latest, "elements", None):
+            return ocr_context_from_elements(list(latest.elements.values()), max_chars=420)
+        return ""
+
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
         t0 = self.s.clock.now()
@@ -610,16 +737,26 @@ class LiveAgent:
 
     async def tool_find(self, target: str = "") -> dict:
         f = await self.resolver.find(target, wait_s=0.6)
+        ocr_text = self._passive_ocr_text()
         if f is None:
-            return {"ok": True, "found": False, "target": target}
+            out: dict[str, Any] = {"ok": True, "found": False, "target": target}
+            if ocr_text:
+                out["ocr_text"] = ocr_text
+            return out
         await self.s.emit(
             "ink.draw",
             shape="circle",
-            params={"x": f.x - 14, "y": f.y - 14, "w": 28, "h": 28},
-            color="#4285ff",
-            ttl_ms=900,
+            params={"x": f.x - 22, "y": f.y - 22, "w": 44, "h": 44},
+            color="#FF6433",
+            ttl_ms=6000,
         )
-        return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        res: dict[str, Any] = {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
+        if f.via == "ocr":
+            res["read_only"] = True
+            res["source"] = "ocr"
+        if ocr_text:
+            res["ocr_text"] = ocr_text
+        return res
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
@@ -749,14 +886,21 @@ class LiveAgent:
         frame = self.s.ring.newest()
         if frame is None:
             return {"ok": False, "error": "no screen frame"}
-        q = Question(name="check", kind="predicate", instructions=question or "Is the task done?")
+        ocr_text = self._passive_ocr_text()
+        instructions = question or "Is the task done?"
+        if ocr_text:
+            instructions = f"{instructions}\n[Read-only on-device OCR text]: {ocr_text}"
+        q = Question(name="check", kind="predicate", instructions=instructions)
         async with asyncio.timeout(8):
             answers = await self.decider.decide([q], images=[frame])
         self.metrics.decisions += 1
         p = answers[0].probability if answers else None
         if p is None:
             return {"ok": False, "error": "no answer"}
-        return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+        out: dict[str, Any] = {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+        if ocr_text:
+            out["ocr_text"] = ocr_text
+        return out
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ..datadir import harden_windows_dir
 
@@ -32,6 +34,17 @@ CREATE TABLE IF NOT EXISTS history (
   text TEXT NOT NULL,
   created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_checkpoints (
+  task_id INTEGER PRIMARY KEY,
+  goal TEXT NOT NULL,
+  plan_json TEXT NOT NULL,
+  completed_steps TEXT NOT NULL,
+  next_index INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('running','interrupted','failed','done')),
+  target_app TEXT,
+  last_error TEXT,
+  updated REAL NOT NULL
+);
 """
 
 
@@ -40,6 +53,19 @@ class Task:
     id: int
     title: str
     status: str
+
+
+@dataclass
+class TaskCheckpoint:
+    task_id: int
+    goal: str
+    plan: list[dict[str, Any]]
+    completed_steps: list[dict[str, Any]]
+    next_index: int
+    status: str  # running | interrupted | failed | done
+    target_app: str | None
+    last_error: str | None
+    updated: float
 
 
 class TaskStore:
@@ -162,3 +188,96 @@ class TaskStore:
     def summary(self) -> str:
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")
         return "\n".join(f"#{task_id} [{status}] {title}" for task_id, title, status in rows) or "none"
+
+    def _checkpoint_row(self, r) -> TaskCheckpoint:
+        return TaskCheckpoint(
+            task_id=r[0],
+            goal=r[1],
+            plan=json.loads(r[2]),
+            completed_steps=json.loads(r[3]),
+            next_index=r[4],
+            status=r[5],
+            target_app=r[6],
+            last_error=r[7],
+            updated=r[8],
+        )
+
+    def save_checkpoint(
+        self,
+        task_id: int,
+        goal: str,
+        plan: list[dict[str, Any]],
+        completed_steps: list[dict[str, Any]],
+        next_index: int,
+        status: str = "running",
+        target_app: str | None = None,
+        last_error: str | None = None,
+    ) -> TaskCheckpoint:
+        if status not in ("running", "interrupted", "failed", "done"):
+            raise ValueError(f"invalid checkpoint status: {status!r}")
+        now = time.time()
+        with self.db:
+            self.db.execute(
+                """
+                INSERT INTO task_checkpoints
+                  (task_id, goal, plan_json, completed_steps, next_index, status, target_app, last_error, updated)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                  goal=excluded.goal,
+                  plan_json=excluded.plan_json,
+                  completed_steps=excluded.completed_steps,
+                  next_index=excluded.next_index,
+                  status=excluded.status,
+                  target_app=excluded.target_app,
+                  last_error=excluded.last_error,
+                  updated=excluded.updated
+                """,
+                (
+                    task_id,
+                    goal,
+                    json.dumps(plan),
+                    json.dumps(completed_steps),
+                    max(0, int(next_index)),
+                    status,
+                    target_app,
+                    last_error,
+                    now,
+                ),
+            )
+        return TaskCheckpoint(
+            task_id=task_id,
+            goal=goal,
+            plan=list(plan),
+            completed_steps=list(completed_steps),
+            next_index=max(0, int(next_index)),
+            status=status,
+            target_app=target_app,
+            last_error=last_error,
+            updated=now,
+        )
+
+    def get_checkpoint(self, task_id: int) -> TaskCheckpoint | None:
+        r = self.db.execute(
+            """
+            SELECT task_id, goal, plan_json, completed_steps, next_index, status, target_app, last_error, updated
+            FROM task_checkpoints WHERE task_id=?
+            """,
+            (task_id,),
+        ).fetchone()
+        return self._checkpoint_row(r) if r else None
+
+    def latest_resumable_checkpoint(self) -> TaskCheckpoint | None:
+        r = self.db.execute(
+            """
+            SELECT task_id, goal, plan_json, completed_steps, next_index, status, target_app, last_error, updated
+            FROM task_checkpoints
+            WHERE status IN ('interrupted', 'failed', 'running')
+            ORDER BY updated DESC, task_id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        return self._checkpoint_row(r) if r else None
+
+    def clear_checkpoint(self, task_id: int) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM task_checkpoints WHERE task_id=?", (task_id,))

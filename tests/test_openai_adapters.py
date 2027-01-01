@@ -30,6 +30,7 @@ def mock_http(handler):
         patch("httpx.AsyncClient", return_value=client),
         patch("wingsuit.decide.openai_decisions.client", return_value=client),
         patch("wingsuit.decide.nemotron.client", return_value=client),
+        patch("wingsuit.providers.openai_responses.http_client", return_value=client),
     ):
         yield client
 
@@ -260,3 +261,57 @@ class AdapterTests(IsolatedAsyncioTestCase):
             stream = OpenAIResponses(api_key="fake-test-key").stream([Message("user", "Hello")])
             with self.assertRaisesRegex(ProviderError, "HTTP 503"):
                 await anext(stream)
+
+    async def test_responses_reuses_pooled_client_and_keeps_auth_per_request(self):
+        auths = []
+        used_clients = []
+
+        class OkStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"type":"response.output_text.delta","delta":"ok"}\n\n'
+                yield b'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
+
+        def handle(request):
+            auths.append(request.headers.get("authorization"))
+            return httpx.Response(200, stream=OkStream())
+
+        pooled = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+        def get_pooled(origin):
+            used_clients.append((origin, pooled))
+            return pooled
+
+        try:
+            with patch("wingsuit.providers.openai_responses.http_client", side_effect=get_pooled):
+                s1 = OpenAIResponses(api_key="key-one").stream([Message("user", "Hi")])
+                self.assertEqual([x async for x in s1], ["ok"])
+                self.assertFalse(pooled.is_closed)
+                s2 = OpenAIResponses(api_key="key-two").stream([Message("user", "Again")])
+                self.assertEqual([x async for x in s2], ["ok"])
+                self.assertFalse(pooled.is_closed)
+            self.assertEqual(len(used_clients), 2)
+            self.assertIs(used_clients[0][1], used_clients[1][1])
+            self.assertEqual(auths, ["Bearer key-one", "Bearer key-two"])
+        finally:
+            await pooled.aclose()
+
+    async def test_pooled_http_client_disables_redirects_applies_timeouts_and_scrubs_errors(self):
+        from wingsuit.providers import _http
+
+        remote = _http.client("https://api.openai.com")
+        local = _http.client("http://127.0.0.1:11434")
+        try:
+            self.assertIs(remote.follow_redirects, False)
+            self.assertIs(local.follow_redirects, False)
+            self.assertEqual(remote.timeout.read, 60.0)
+            self.assertEqual(local.timeout.read, 300.0)
+            self.assertIsNot(remote, local)
+        finally:
+            await _http.aclose_all()
+
+        # Secret positioned across the truncation boundary must be redacted BEFORE slicing.
+        prefix = "x" * 18
+        body = f'{{"error":{{"message":"{prefix} sk-supersecretkeyvalue1234567890"}}}}'.encode("utf-8")
+        scrubbed = _http._safe_error_text(body, limit=30)
+        self.assertNotIn("sk-supersecret", scrubbed)
+        self.assertNotIn("1234567890", scrubbed)

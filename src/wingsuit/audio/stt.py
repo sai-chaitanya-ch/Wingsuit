@@ -60,23 +60,305 @@ LANGUAGES = {
 _CODE = re.compile(r"^[a-z]{2,3}$")
 
 
+def is_hinglish(code: str | None) -> bool:
+    """True when the user selected Roman-script Hinglish (`hi-Latn` / `hinglish`)."""
+    raw = (code or "").strip().lower().replace("_", "-")
+    return raw in {"hi-latn", "hinglish"}
+
+
+def normalize_stt_language_setting(code: str | None) -> str:
+    """Normalize a user-facing language setting while preserving `hi-Latn`.
+
+    `""` / `"auto"` -> `""`; `"hi-Latn"` / `"hinglish"` -> `"hi-Latn"`;
+    any other value delegates to `normalize_language`.
+    """
+    raw = (code or "").strip().lower().replace("_", "-")
+    if raw in {"", "auto", "detect"}:
+        return ""
+    if raw in {"hi-latn", "hinglish"}:
+        return "hi-Latn"
+    return normalize_language(raw)
+
+
 def normalize_language(code: str | None) -> str:
     """ "es", "ES", "pt-BR", "pt_BR" -> "es", "es", "pt", "pt". "" or "auto" -> "".
 
     Whisper takes the bare ISO 639-1 code; the region only matters to the
-    planner, which reads the same language either way."""
+    planner, which reads the same language either way. Hinglish (`hi-Latn` /
+    `hinglish`) maps to `"hi"` for STT backends that only accept ISO 639-1."""
     raw = (code or "").strip().lower().replace("_", "-")
     if raw in {"", "auto", "detect"}:
         return ""
+    if raw == "hinglish":
+        return "hi"
     base = raw.split("-", 1)[0]
     if not _CODE.match(base):
-        raise ValueError(f"unknown language {code!r}: use an ISO 639-1 code such as es, fr or pt-BR, or auto")
+        raise ValueError(f"unknown language {code!r}: use an ISO 639-1 code such as es, fr, pt-BR, hi-Latn, or auto")
     return base
 
 
 def language_name(code: str | None) -> str:
+    if is_hinglish(code):
+        return "Hinglish (Hindi in Latin script)"
     base = normalize_language(code)
     return LANGUAGES.get(base, base)
+
+
+# Lightweight deterministic Devanagari -> Roman (Hinglish) transliterator.
+# Used only when the user explicitly selects `hi-Latn` (Hinglish) so transcripts
+# remain editable in Roman script; it NEVER translates meaning.
+_DEV_VOWELS = {
+    "अ": "a",
+    "आ": "aa",
+    "इ": "i",
+    "ई": "ee",
+    "उ": "u",
+    "ऊ": "oo",
+    "ऋ": "ri",
+    "ए": "e",
+    "ऐ": "ai",
+    "ओ": "o",
+    "औ": "au",
+    "ऑ": "o",
+}
+_DEV_MATRAS = {
+    "ा": "a",
+    "ि": "i",
+    "ी": "ee",
+    "ु": "u",
+    "ू": "oo",
+    "ृ": "ri",
+    "े": "e",
+    "ै": "ai",
+    "ो": "o",
+    "ौ": "au",
+    "ॉ": "o",
+}
+_DEV_CONSONANTS = {
+    "क": "k",
+    "ख": "kh",
+    "ग": "g",
+    "घ": "gh",
+    "ङ": "ng",
+    "च": "ch",
+    "छ": "chh",
+    "ज": "j",
+    "झ": "jh",
+    "ञ": "ny",
+    "ट": "t",
+    "ठ": "th",
+    "ड": "d",
+    "ढ": "dh",
+    "ण": "n",
+    "त": "t",
+    "थ": "th",
+    "द": "d",
+    "ध": "dh",
+    "न": "n",
+    "प": "p",
+    "फ": "ph",
+    "ब": "b",
+    "भ": "bh",
+    "म": "m",
+    "य": "y",
+    "र": "r",
+    "ल": "l",
+    "ळ": "l",
+    "व": "v",
+    "श": "sh",
+    "ष": "sh",
+    "स": "s",
+    "ह": "h",
+    "क़": "q",
+    "ख़": "kh",
+    "ग़": "gh",
+    "ज़": "z",
+    "ड़": "r",
+    "ढ़": "rh",
+    "फ़": "f",
+}
+_DEV_SIGNS = {"ं": "n", "ँ": "n", "ः": "h", "।": ".", "॥": "."}
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_DEV_WORDS = {
+    "नोटपैड": "notepad",
+    "ब्राउज़र": "browser",
+    "ब्राउजर": "browser",
+    "खोलो": "kholo",
+    "बंद": "band",
+    "करो": "karo",
+    "रुको": "ruko",
+    "स्क्रीन": "screen",
+    "दिखाओ": "dikhao",
+    "इसको": "isko",
+    "इसे": "ise",
+    "समझाओ": "samjhao",
+    "नीचे": "neeche",
+    "ऊपर": "upar",
+    "अगला": "agla",
+    "पिछला": "pichla",
+    "टैब": "tab",
+    "नया": "naya",
+    "वापस": "wapas",
+    "जाओ": "jao",
+    "क्लिक": "click",
+    "ज़ूम": "zoom",
+    "जूम": "zoom",
+}
+_DEV_RE = re.compile(r"[\u0900-\u097F]")
+
+
+def has_devanagari(text: str) -> bool:
+    return bool(_DEV_RE.search(text or ""))
+
+
+def transliterate_devanagari(text: str) -> str:
+    """Transliterate Devanagari script to readable Roman Hinglish (NOT translation)."""
+    if not text or not has_devanagari(text):
+        return text
+    out_words: list[str] = []
+    for token in text.split():
+        punct_tail = ""
+        core = token
+        while core and core[-1] in ".,!?;:।॥":
+            punct_tail = ("." if core[-1] in "।॥" else core[-1]) + punct_tail
+            core = core[:-1]
+        if core in _DEV_WORDS:
+            out_words.append(_DEV_WORDS[core] + punct_tail)
+            continue
+        buf: list[str] = []
+        i = 0
+        n = len(core)
+        while i < n:
+            ch = core[i]
+            nxt = core[i + 1] if i + 1 < n else ""
+            if ch in _DEV_CONSONANTS and nxt == "़" and (ch + nxt) in _DEV_CONSONANTS:
+                cons = _DEV_CONSONANTS[ch + nxt]
+                i += 2
+                nxt2 = core[i] if i < n else ""
+                if nxt2 == "्":
+                    buf.append(cons)
+                    i += 1
+                elif nxt2 in _DEV_MATRAS:
+                    buf.append(cons + _DEV_MATRAS[nxt2])
+                    i += 1
+                elif i == n:
+                    buf.append(cons)
+                else:
+                    buf.append(cons + "a")
+                continue
+            if ch in _DEV_CONSONANTS:
+                cons = _DEV_CONSONANTS[ch]
+                i += 1
+                if nxt == "्":
+                    buf.append(cons)
+                    i += 1
+                elif nxt in _DEV_MATRAS:
+                    buf.append(cons + _DEV_MATRAS[nxt])
+                    i += 1
+                elif i == n:
+                    buf.append(cons)
+                else:
+                    buf.append(cons + "a")
+            elif ch in _DEV_VOWELS:
+                buf.append(_DEV_VOWELS[ch])
+                i += 1
+            elif ch in _DEV_MATRAS:
+                buf.append(_DEV_MATRAS[ch])
+                i += 1
+            elif ch in _DEV_SIGNS:
+                buf.append(_DEV_SIGNS[ch])
+                i += 1
+            elif ch == "्" or ch == "़":
+                i += 1
+            else:
+                buf.append(ch.translate(_DEV_DIGITS))
+                i += 1
+        out_words.append("".join(buf) + punct_tail)
+    return " ".join(out_words)
+
+
+def stt_capabilities(spec: str) -> dict:
+    """Accurate language support metadata for an STT spec."""
+    vendor, model = split_spec((spec or "").strip())
+    if vendor == "off":
+        return {
+            "spec": spec,
+            "supports_auto": False,
+            "supports_en": False,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "Speech-to-text is turned off.",
+        }
+    if vendor == "deepseek":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "DeepSeek ASR auto-detects language and ignores stt_language. Devanagari output is transliterated locally when Hinglish is selected.",
+        }
+    if spec == "parakeet:v3":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": False,
+            "note": "Parakeet v3 targets European languages with auto-detect and does not support Hindi.",
+        }
+    if spec == "canary:180m-flash":
+        return {
+            "spec": spec,
+            "supports_auto": False,
+            "supports_en": True,
+            "supports_hi": False,
+            "supports_hinglish": False,
+            "explicit_language": True,
+            "note": "Canary 180M Flash supports only English, German, Spanish, and French (no Hindi).",
+        }
+    if vendor == "gemini":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Gemini transcribes English, Hindi, and mixed Hinglish speech via prompt hint.",
+        }
+    if vendor in {"openai", "groq", "openai-compatible", LOCAL_VENDOR, "whisper"}:
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Sends ISO 639-1 'hi' for Hindi/Hinglish. When Hinglish is selected, Devanagari output is transliterated to Roman script locally (not translated).",
+        }
+    if vendor == "fake":
+        return {
+            "spec": spec,
+            "supports_auto": True,
+            "supports_en": True,
+            "supports_hi": True,
+            "supports_hinglish": True,
+            "explicit_language": True,
+            "note": "Test STT backend (simulated audio only).",
+        }
+    return {
+        "spec": spec,
+        "supports_auto": True,
+        "supports_en": True,
+        "supports_hi": False,
+        "supports_hinglish": False,
+        "explicit_language": False,
+        "note": "Language support depends on the configured provider; Hindi/Hinglish is unverified.",
+    }
 
 
 VENDOR_LABELS = {"openai": "OpenAI", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
@@ -115,6 +397,67 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
     return buf.getvalue()
 
 
+def trim_silence_pcm(pcm: bytes, rate: int, threshold: int = 280, pad_ms: int = 80) -> bytes:
+    """Trim leading and trailing silence from mono 16-bit PCM while keeping small padding."""
+    if len(pcm) < 4 or rate <= 0:
+        return pcm
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    n = len(samples)
+    if n == 0:
+        return pcm
+    # Scan in 10ms frames for speed.
+    win = max(1, rate // 100)
+    first = -1
+    for i in range(0, n, win):
+        end = min(n, i + win)
+        chunk = samples[i:end]
+        if max(chunk) >= threshold or min(chunk) <= -threshold:
+            first = i
+            break
+    if first < 0:
+        return pcm
+    last = n
+    for i in range(n - 1, first - 1, -win):
+        start = max(first, i - win + 1)
+        chunk = samples[start : i + 1]
+        if max(chunk) >= threshold or min(chunk) <= -threshold:
+            last = i + 1
+            break
+    pad = int(rate * pad_ms / 1000)
+    s_idx = max(0, first - pad)
+    e_idx = min(n, last + pad)
+    if s_idx == 0 and e_idx == n:
+        return pcm
+    return samples[s_idx:e_idx].tobytes()
+
+
+def compact_wav(pcm: bytes, rate: int, target_rate: int = LOCAL_RATE) -> bytes:
+    """Trim silence and downsample mono PCM16 to compact 16kHz WAV for fast upload."""
+    from .sources import resample
+
+    trimmed = trim_silence_pcm(pcm, rate)
+    compact = resample(trimmed, rate, target_rate) if rate != target_rate else trimmed
+    return pcm_to_wav(compact, target_rate)
+
+
+_LOCAL_WHISPER_CLIENTS: dict[str, httpx.AsyncClient] = {}
+
+
+def _local_whisper_client(base_url: str, timeout_s: float) -> httpx.AsyncClient:
+    c = _LOCAL_WHISPER_CLIENTS.get(base_url)
+    if c is None or c.is_closed:
+        c = httpx.AsyncClient(
+            trust_env=False,
+            follow_redirects=False,
+            timeout=httpx.Timeout(timeout_s, connect=2.0),
+        )
+        _LOCAL_WHISPER_CLIENTS[base_url] = c
+    return c
+
+
 # Local OpenAI-compatible servers (LiteLLM, vLLM, faster-whisper-server, ...)
 # often run without a key, like the openai-compatible planner provider.
 KEYLESS_VENDORS = {"openai-compatible"}
@@ -151,7 +494,7 @@ class OpenAITranscription:
             f"{self.base_url}/audio/transcriptions",
             headers={"authorization": f"Bearer {self._key}"} if self._key else {},
             data=data,
-            files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
+            files={"file": ("audio.wav", compact_wav(pcm, rate), "audio/wav")},
             timeout=httpx.Timeout(30.0),
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
@@ -161,7 +504,7 @@ class OpenAITranscription:
 
 
 class GeminiTranscription:
-    _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
+    _PROMPT = "Transcribe verbatim. Output only the spoken words."
 
     def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
@@ -184,7 +527,12 @@ class GeminiTranscription:
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         if self.key_missing:
             raise MissingSTTKey(self.name)
-        audio_b64 = base64.b64encode(pcm_to_wav(pcm, rate)).decode("ascii")
+        audio_b64 = base64.b64encode(compact_wav(pcm, rate)).decode("ascii")
+        gen_cfg: dict = {"temperature": 0.0, "maxOutputTokens": 64}
+        # Only set thinkingBudget=0 for Gemini 2.5 models that support thinkingConfig;
+        # omit on 3.x/other models so they never return HTTP 400.
+        if self.model.startswith("gemini-2.5"):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
         payload = {
             "contents": [
                 {
@@ -195,14 +543,14 @@ class GeminiTranscription:
                     ],
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+            "generationConfig": gen_cfg,
         }
         t0 = time.perf_counter()
         resp = await client(self.base_url).post(
             f"{self.base_url}/models/{self.model}:generateContent",
             headers={"x-goog-api-key": self._key, "content-type": "application/json"},
             json=payload,
-            timeout=httpx.Timeout(30.0),
+            timeout=httpx.Timeout(20.0),
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
@@ -264,16 +612,14 @@ class LocalWhisper(OpenAITranscription):
         )
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
-        from .sources import resample
-
         t0 = time.perf_counter()
         data = self.form()
         self.last_request = data
-        wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
+        wav = compact_wav(pcm, rate)
         url = f"{self.base_url}/audio/transcriptions"
         try:
-            async with self._client() as c:
-                resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
+            c = _local_whisper_client(self.base_url, self.timeout_s)
+            resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
         except httpx.TransportError as exc:
             # The message is the whole hint the app's 40-character overlay
             # shows; brain.log gets the detail. Only the loopback host and
@@ -434,3 +780,145 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
     raise ValueError(f"unknown STT {spec!r}")
+
+
+async def transcribe_pcm_bytes(
+    pcm: bytes,
+    rate: int = 24000,
+    spec: str | None = None,
+    config: Config | None = None,
+    language: str | None = None,
+) -> dict:
+    """Transcribe mono PCM16 bytes through the configured STT backend cleanly."""
+    from ..config import load_config
+    from ..redact import redact
+    from .utterance import clean_transcript, heard_speech, is_stop
+
+    cfg = config or load_config()
+    active_spec = spec or cfg.stt
+    active_lang = normalize_stt_language_setting(cfg.stt_language if language is None else language)
+    if language is not None:
+        cfg.stt_language = active_lang
+    caps = stt_capabilities(active_spec)
+    try:
+        stt = make_stt(active_spec, cfg)
+        if isinstance(stt, OffSTT):
+            await stt.transcribe(pcm, rate)
+        if not heard_speech(pcm, rate) and split_spec(active_spec)[0] != "fake":
+            return {
+                "ok": True,
+                "text": "",
+                "silent": True,
+                "stop": False,
+                "local": voice_stays_local(cfg),
+                "language": active_lang,
+                "transliterated": False,
+                "capabilities": caps,
+            }
+        t_stt = time.perf_counter()
+        raw = await stt.transcribe(pcm, rate)
+        stt_ms = round((time.perf_counter() - t_stt) * 1000, 1)
+        original = clean_transcript(raw)
+        text = original
+        transliterated = False
+        note = ""
+        if is_hinglish(active_lang) and has_devanagari(original):
+            text = transliterate_devanagari(original)
+            transliterated = text != original
+            if transliterated:
+                note = "Transliterated to Roman Hinglish (not translated)."
+        from ..instant import interpret_hinglish
+
+        interp = interpret_hinglish(text) if text else None
+        out = {
+            "ok": True,
+            "text": text,
+            "silent": not bool(text),
+            "stop": (is_stop(text) or is_stop(original)) if original else False,
+            "local": voice_stays_local(cfg),
+            "language": active_lang,
+            "transliterated": transliterated,
+            "stt_ms": stt_ms,
+            "capabilities": caps,
+        }
+        if interp is not None:
+            out["interpreted"] = {
+                "phrase": interp.phrase,
+                "english": interp.english,
+                "kind": interp.kind,
+            }
+        if transliterated:
+            out["original_text"] = original
+            out["note"] = note
+        return out
+    except MissingSTTKey as exc:
+        return {
+            "ok": False,
+            "code": "missing_key",
+            "error": f"No API key for {exc.vendor_label} speech-to-text.",
+        }
+    except (SpeechOff, AudioTooLong, LocalSpeechError, LocalURLError, ValueError) as exc:
+        return {
+            "ok": False,
+            "code": type(exc).__name__.lower(),
+            "error": redact(str(exc)),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "stt_error",
+            "error": redact(f"{type(exc).__name__}: {exc}")[:280],
+        }
+
+
+def cli_main() -> int:
+    import argparse
+    import asyncio
+    import json
+    import sys
+
+    p = argparse.ArgumentParser(description="Transcribe mono PCM16 from stdin via Wingsuit STT")
+    p.add_argument("--rate", type=int, default=24000)
+    p.add_argument("--stt", default=None)
+    p.add_argument("--stt-language", default=None)
+    p.add_argument("--capabilities", action="store_true", help="Print JSON language capabilities for --stt and exit")
+    p.add_argument(
+        "--daemon", action="store_true", help="Persistent keep-alive JSON-lines STT worker over stdin/stdout"
+    )
+    args = p.parse_args()
+    if args.capabilities:
+        sys.stdout.write(json.dumps(stt_capabilities(args.stt or "")))
+        return 0
+    if args.daemon:
+
+        async def _serve() -> int:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    req = json.loads(line)
+                    pcm_b = base64.b64decode(req.get("pcm_b64", ""))
+                    if len(pcm_b) > 24000 * 2 * 120:
+                        res = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}
+                    else:
+                        res = await transcribe_pcm_bytes(
+                            pcm_b,
+                            rate=int(req.get("rate") or args.rate),
+                            spec=req.get("stt") or args.stt,
+                            language=req.get("stt_language") if "stt_language" in req else args.stt_language,
+                        )
+                except Exception as exc:
+                    res = {"ok": False, "code": "daemon_error", "error": f"{type(exc).__name__}: {exc}"[:200]}
+                sys.stdout.write(json.dumps(res) + "\n")
+                sys.stdout.flush()
+            return 0
+
+        return asyncio.run(_serve())
+    pcm = sys.stdin.buffer.read(24000 * 2 * 120 + 1)
+    if len(pcm) > 24000 * 2 * 120:
+        out = {"ok": False, "code": "audio_too_long", "error": "Recording exceeds 120 seconds."}
+    else:
+        out = asyncio.run(transcribe_pcm_bytes(pcm, rate=args.rate, spec=args.stt, language=args.stt_language))
+    sys.stdout.write(json.dumps(out))
+    return 0

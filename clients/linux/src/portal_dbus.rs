@@ -397,6 +397,7 @@ impl Capture for PortalCapture {
             width: canvas.width,
             height: canvas.height,
             owner,
+            redacted_rects: Vec::new(),
         })
     }
 }

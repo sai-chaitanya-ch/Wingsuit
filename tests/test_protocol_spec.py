@@ -114,6 +114,20 @@ def test_bad_frames_are_rejected():
     assert errors({"type": "unknown.event", "data": {}})
 
 
+def test_input_pointer_field_validation():
+    # input.audio.end and input.text.append accept optional pointer {x, y}
+    assert not errors(envelope("input.audio.end", {}))
+    assert not errors(envelope("input.audio.end", {"pointer": {"x": 120.5, "y": 340}}))
+    assert not errors(envelope("input.text.append", {"text": "click", "pointer": {"x": 10, "y": 20}}))
+    # Invalid pointers rejected
+    assert errors(envelope("input.audio.end", {"pointer": {"x": 10}}))
+    assert errors(envelope("input.audio.end", {"pointer": {"x": 10, "y": 20, "z": 30}}))
+    assert errors(envelope("input.text.append", {"text": "click", "pointer": {"x": "bad", "y": 20}}))
+    # live.stop remains strictly empty
+    assert not errors(envelope("live.stop", {}))
+    assert errors(envelope("live.stop", {"pointer": {"x": 10, "y": 20}}))
+
+
 def test_media_header_and_modes_match_the_brain():
     media = SPEC["x-media"]
     assert media["header_struct"] == HEADER.format

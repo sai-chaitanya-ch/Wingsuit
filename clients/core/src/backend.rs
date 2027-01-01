@@ -14,6 +14,9 @@ pub struct Frame {
     /// The process the pixels came from: Some(binding) for a Private-mode
     /// frame built only from that process's windows, None for full screen.
     pub owner: Option<TargetBinding>,
+    /// Masked/password regions mapped into encoded frame pixels (`[x, y, w, h]`),
+    /// kept locally for defense-in-depth OCR filtering (never sent over the wire).
+    pub redacted_rects: Vec<[f64; 4]>,
 }
 
 pub trait Capture {
@@ -31,6 +34,11 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Tight pixel bounding box `[x, y, w, h]` of changes since the previous frame,
+    /// `Some(vec![])` when identical, or `None` when unknown / full-frame change.
+    fn last_changed_rect(&self) -> Option<Vec<i64>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,10 +91,34 @@ pub trait Input {
     }
 }
 
+/// Metadata returned when a client safely launches an app, folder, or link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedTarget {
+    /// Protocol kind: `"app"`, `"folder"`, `"url"`, or `"draft"`.
+    pub kind: &'static str,
+    /// Display name reported back in `observed.opened_app` (Drive mode).
+    pub app_name: Option<String>,
+}
+
+/// Optional platform app/folder/link launcher behind explicit validation.
+pub trait AppOpener {
+    /// Return true when this valid target should trigger a user confirmation prompt
+    /// even if global app-launch confirmation is off (e.g. external links/drafts).
+    fn needs_confirm(&self, _target: &str) -> bool {
+        false
+    }
+    /// Validate target syntax/policy before optional confirmation so denied targets fail immediately.
+    fn validate(&self, _target: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn open(&mut self, target: &str, mode: Mode, scope_target: Option<&str>) -> Result<OpenedTarget, String>;
+}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    pub opener: Option<Box<dyn AppOpener>>,
 }

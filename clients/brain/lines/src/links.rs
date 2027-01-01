@@ -241,8 +241,8 @@ fn ipv6(s: &str) -> bool {
     if parts.len() < 3 {
         return false;
     }
-    if parts.last().is_some_and(|p| p.contains('.')) {
-        let Some(v4) = ipv4(&parts.pop().unwrap()) else {
+    if let Some(last) = parts.pop_if(|p| p.contains('.')) {
+        let Some(v4) = ipv4(&last) else {
             return false;
         };
         parts.push(format!("{:x}", v4 >> 16 & 0xFFFF));

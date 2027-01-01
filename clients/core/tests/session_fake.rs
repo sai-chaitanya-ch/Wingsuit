@@ -827,6 +827,57 @@ fn open_is_planned_in_dry_run_and_never_leaves_the_target() {
 }
 
 #[test]
+fn open_with_opener_launches_validated_apps_and_gates_invalid_or_denied() {
+    let open = |name: &str, mode: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": mode}]);
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _, launched) = fakes::backends_with_opener(None, vec!["brave".into(), "notepad".into()]);
+    let mut cfg = ClientConfig::new("wingsuit-test/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    cfg.confirm = ConfirmPolicy::Approve;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "wingsuit/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let _ = brain.expect("session.create");
+
+    let r = command(&mut brain, &mut c, open("Brave", "drive"));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("launcher"));
+    assert_eq!(r[0]["observed"]["open"], json!("app"));
+    assert_eq!(r[0]["observed"]["opened_app"], json!("Brave"));
+    assert_eq!(launched.borrow().as_slice(), &[("Brave".into(), Mode::Drive)]);
+
+    // Unknown app returns open_not_found.
+    let r = command(&mut brain, &mut c, open("NonexistentBrowser", "drive"));
+    assert_eq!(r[0]["ok"], json!(false));
+    assert_eq!(r[0]["error"], json!("open_not_found"));
+
+    // Denied target fails validation before launching.
+    let r = command(&mut brain, &mut c, open("cmd", "drive"));
+    assert_eq!(r[0]["ok"], json!(false));
+    assert!(r[0]["error"].as_str().unwrap().contains("denied"));
+
+    // Confirmation denial blocks launch when confirm_open is enabled.
+    let (client_c, brain_c_end) = mem_pair();
+    let (backends_c, _, launched_c) = fakes::backends_with_opener(None, vec!["brave".into()]);
+    let mut cfg_c = ClientConfig::new("wingsuit-test/0.1");
+    cfg_c.mode = Mode::Drive;
+    cfg_c.drive_consent = true;
+    cfg_c.confirm = ConfirmPolicy::Deny;
+    cfg_c.confirm_open = true;
+    let mut brain_c = Brain(brain_c_end);
+    brain_c.say("session.created", json!({"session": "s_1", "brain": "wingsuit/0.2"}));
+    let mut client = Client::new(cfg_c, client_c, backends_c);
+    client.start(Duration::from_secs(1)).unwrap();
+    let _ = brain_c.expect("session.create");
+    let r = command(&mut brain_c, &mut client, open("Brave", "drive"));
+    assert_eq!(r[0]["ok"], json!(false));
+    assert!(r[0]["error"].as_str().unwrap().contains("denied by user"));
+    assert!(launched_c.borrow().is_empty());
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };

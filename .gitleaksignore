@@ -1,0 +1,5 @@
+# Reviewed false positives for gitleaks detect (see Makefile ci-secrets).
+# Prose reference to integration names in the voice-first roadmap triggered a generic key rule.
+37e25fff49a223733ffbb01509cc32d26d1341d7:docs/WINGSUIT_VOICE_FIRST_ROADMAP.md:generic-api-key:174
+# Historical comment in this file quoted the same prose phrase.
+e3ac054f1091ecd7bfb4178f60d5e59e2688128f:.gitleaksignore:generic-api-key:2

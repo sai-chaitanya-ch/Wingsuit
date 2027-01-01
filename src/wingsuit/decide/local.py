@@ -239,6 +239,9 @@ class LocalDecider:
                     a.probability = 0.85 if imperative(text) else 0.3
                 elif q.name == "needs_replan":
                     a.probability = 0.1
+                elif q.name == "step_done":
+                    # LocalDecider has no visual inspection; never auto-approve step_done.
+                    a.probability = None
                 else:
                     a.probability = 0.5
             elif q.kind == "choice":

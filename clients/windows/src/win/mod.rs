@@ -1,12 +1,31 @@
 //! The real Windows backends. Compiled on Windows only; every decision they
 //! make lives in the OS-neutral modules next to this one, tested on any OS.
 
+pub mod agenda;
+pub mod audio_ctl;
 pub mod ax;
+pub mod brightness_ctl;
 pub mod capture;
+pub mod http;
 pub mod input;
 pub mod jpeg;
+pub mod launch;
+pub mod media_ctl;
+pub mod mic_capture;
 pub mod monitor;
+pub mod ocr;
+pub mod overlay;
 pub mod probe;
+pub mod quick_ctl;
+pub mod routing;
+pub mod sapi_stt;
+pub mod screenshot;
+pub mod speech_guard;
+pub mod startup;
+pub mod tts;
+pub mod whisper_supervisor;
+pub mod wifi;
+pub mod window_ctl;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
@@ -43,13 +62,23 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     )
 }
 
-/// Capture, UI Automation, input and the process probe. `target` is the
-/// bound instance in Private mode; None for full screen.
-pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
+/// Capture, UI Automation, input, process probe, and safe app launcher.
+pub fn backends_with_opener(
+    target: Option<TargetBinding>,
+    background: bool,
+    app_launch: bool,
+) -> Result<Backends, String> {
     Ok(Backends {
         capture: Box::new(capture::WinCapture::new(target)?),
         ax: Box::new(ax::WinAx::new(background)?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
+        opener: Some(Box::new(launch::WinOpener::new(app_launch))),
     })
+}
+
+/// Capture, UI Automation, input and the process probe. `target` is the
+/// bound instance in Private mode; None for full screen.
+pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
+    backends_with_opener(target, background, true)
 }

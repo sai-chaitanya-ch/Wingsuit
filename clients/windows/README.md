@@ -116,10 +116,11 @@ particular apps, Windows versions and display configurations.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Wingsuit-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), the python.org Windows
+the release clients (`wingsuit-windows.exe` and `wingsuit-app.exe`) in `bin\` (added to PATH), the python.org Windows
 embeddable Python in `brain\python\` (version and SHA-256 pinned in the
 script), the brain and its dependencies next to it, `wingsuit-brain.cmd`
-to start it on loopback, and `wingsuit.cmd`, the Start menu entry. Only
+to start it on loopback, and `wingsuit.cmd` as a legacy CLI dry-run launcher.
+The Start menu entry "Wingsuit" launches `bin\wingsuit-app.exe`. Only
 `bin\` goes on PATH, so `bin\wingsuit-brain.cmd` runs the brain launcher one
 folder up: `wingsuit-brain.cmd` (arguments pass through, e.g. `--port 8799`)
 and `wingsuit-windows` both work by name in a new terminal (public #1105).
@@ -180,22 +181,20 @@ and `wingsuit-windows` both work by name in a new terminal (public #1105).
 - **What a user sees.** The installer shows the license, its progress and a
   last page that says where Wingsuit was installed and that it is in the
   Start menu (WiX's UI extension, pinned to the WiX version). The Start menu
-  entry "Wingsuit" (all users) runs `wingsuit.cmd`. It first says that the
-  Windows preview plans each task and shows what it would do, and does not
-  click or type yet. It starts the brain in its own minimized window through
-  `wingsuit-brain.cmd`, unless a brain already answers. It waits up to a
-  minute for the connection check to pass (`wingsuit-windows --fake` with no
-  task: fake backends, so the check installs no input hooks and captures no
-  screen), then asks for tasks and runs each one with `wingsuit-windows` in
-  dry-run. `cmd.exe` runs both launchers, so no new program ships for them;
-  the build writes them with CRLF line ends. Apps and features lists Wingsuit
-  with links to the project and its issues, and removes it.
+  entry "Wingsuit" (all users) launches `bin\wingsuit-app.exe` (system-tray
+  desktop app with floating pill, expanded workspace, WebView2 voice UI,
+  Credential Manager API keys, and zero console windows). `wingsuit.cmd`
+  remains staged as a legacy CLI dry-run launcher. `cmd.exe` runs both `.cmd`
+  launchers, so no new program ships for them; the build writes them with
+  CRLF line ends. Apps and features lists Wingsuit with links to the project
+  and its issues, and removes it.
 - **Package check.** Before installing anything, the `msi` CI job and the
   release job run `scripts/ci/check_msi.py tables` on the built MSI. It reads
   the MSI's own database and fails unless it ships `wingsuit.cmd`, both
-  `wingsuit-brain.cmd` copies, the client, the brain's `python.exe` and
-  `LICENSE.txt`, the Start menu entry running `wingsuit.cmd`, the PATH entry,
-  the setup pages and the upgrade code. The v0.2.0 MSI had no launchers, no
+  `wingsuit-brain.cmd` copies, `wingsuit-windows.exe`, `wingsuit-app.exe`, the
+  brain's `python.exe` and `LICENSE.txt`, the Start menu entry running
+  `bin\wingsuit-app.exe`, the PATH entry, the setup pages and the upgrade
+  code. The v0.2.0 MSI had no launchers, no
   Start menu entry and no setup pages (public #1440, #1462). The same script
   runs locally with msitools: `python3 scripts/ci/check_msi.py tables <msi>`.
 - **No Visual C++ runtime needed.** The client links the C runtime in

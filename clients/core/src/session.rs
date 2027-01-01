@@ -5,7 +5,7 @@
 //! capture unless the user picks Private mode, confirmations denied by a
 //! client without UI, Esc twice stops everything.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -16,7 +16,7 @@ use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
 use crate::plan::{self, Mapping};
-use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
+use crate::privacy::{self, AxNode, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
 use crate::transport::{Incoming, Transport};
@@ -32,10 +32,14 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
-    /// The token the launcher started the brain with. Set: `start` sends
-    /// the owner proof and fails unless the brain proves the same token, so
-    /// nothing is captured for a program that only holds the port.
+    /// Confirm before invoking `opener.open` for app/folder/link launches.
+    pub confirm_open: bool,
+    /// Optional explicit owner token proof expected from a launcher-owned brain.
     pub owner_token: Option<String>,
+    /// Advertise the `draw` capability when the native overlay is active.
+    pub draw: bool,
+    /// Advertise `live` and `voice.out` when running a Live session.
+    pub live: bool,
 }
 
 impl ClientConfig {
@@ -46,8 +50,11 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
+            confirm_open: false,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
+            draw: false,
+            live: false,
         }
     }
 }
@@ -88,7 +95,43 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 /// Interactive confirmation handler used by GUI clients (`ConfirmRequest`).
 pub type ConfirmHandler = Box<dyn FnMut(&ConfirmRequest) -> bool + Send>;
 
+/// Optional visual target preview accompanying a `ConfirmRequest`:
+/// `(jpeg_bytes, target_x_px, target_y_px)` in the captured frame's coordinate space.
+pub type ConfirmPreview = (Vec<u8>, f64, f64);
+
+/// Enriched confirmation handler receiving an optional cropped target preview frame.
+pub type ConfirmPreviewHandler = Box<dyn FnMut(&ConfirmRequest, Option<&ConfirmPreview>) -> bool + Send>;
+
+/// Optional callback notified with global screen coordinates `(gx, gy, region)` when confirmation starts/ends.
+pub type ConfirmAnchorHandler = Box<dyn FnMut(Option<(&ConfirmRequest, Option<(f64, f64, [f64; 4])>)>) + Send>;
+
+/// One overlay instruction handed to the OS overlay backend (never posts input).
+#[derive(Debug, Clone)]
+pub struct OverlayDispatch {
+    pub cmd_id: String,
+    pub verb: String,
+    pub raw: String,
+    pub mapping: Option<Mapping>,
+    pub element_rect: Option<[f64; 4]>,
+    pub element_n: Option<u32>,
+    pub is_private: bool,
+}
+
+/// Callback handling `Line::Draw` commands (`observed.via = "overlay"`).
+pub type OverlayHandler = Box<dyn FnMut(&OverlayDispatch) -> Result<Value, String> + Send>;
+
+/// Optional on-device OCR fallback invoked only after accessibility tree reads
+/// (Private mode) or over the already-redacted full-screen capture (`None` target).
+/// Returns read-only `AxElement` records (`role: "text"`, `id: "ocr:..."`) with
+/// no fabricated `TargetBinding` or interactive semantics.
+pub type OcrFallbackHandler =
+    Box<dyn FnMut(Option<TargetBinding>, &[u8], [u32; 2], &[AxNode], &[[f64; 4]]) -> Vec<AxElement> + Send>;
+
+/// Borrowed view of the latest privacy-redacted preview frame: `(seq, jpeg, redacted_rects)`.
+pub type PreviewFrameRef<'a> = (u32, &'a [u8], &'a [[f64; 4]]);
+
 const KEEP_FRAMES: usize = 16;
+const KEEP_PREVIEW_FRAMES: usize = 6;
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -131,6 +174,8 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    preview_frames: VecDeque<(u32, Vec<u8>, Vec<[f64; 4]>)>,
+    pending_targets: HashMap<String, (Target, Option<u32>)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
@@ -148,11 +193,16 @@ pub struct Client<T: Transport> {
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
     confirm_handler: Option<ConfirmHandler>,
+    confirm_preview_handler: Option<ConfirmPreviewHandler>,
+    confirm_anchor_handler: Option<ConfirmAnchorHandler>,
+    overlay_handler: Option<OverlayHandler>,
+    ocr_fallback_handler: Option<OcrFallbackHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    pub voice_out: Vec<Vec<u8>>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
 }
@@ -169,6 +219,8 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            preview_frames: VecDeque::new(),
+            pending_targets: HashMap::new(),
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -180,10 +232,15 @@ impl<T: Transport> Client<T> {
             stopped: false,
             monitor: None,
             confirm_handler: None,
+            confirm_preview_handler: None,
+            confirm_anchor_handler: None,
+            overlay_handler: None,
+            ocr_fallback_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            voice_out: Vec::new(),
             refusals: Vec::new(),
         }
     }
@@ -198,6 +255,142 @@ impl<T: Transport> Client<T> {
 
     pub fn set_confirm_handler(&mut self, handler: ConfirmHandler) {
         self.confirm_handler = Some(handler);
+        self.confirm_preview_handler = None;
+    }
+
+    pub fn set_confirm_preview_handler(&mut self, handler: ConfirmPreviewHandler) {
+        self.confirm_preview_handler = Some(handler);
+        self.confirm_handler = None;
+    }
+
+    /// Attach a visual overlay anchor callback notified when confirmation begins/ends.
+    pub fn set_confirm_anchor_handler(&mut self, handler: ConfirmAnchorHandler) {
+        self.confirm_anchor_handler = Some(handler);
+    }
+
+    /// Attach a visual overlay backend for `Line::Draw` / `point` commands.
+    pub fn set_overlay_handler(&mut self, handler: OverlayHandler) {
+        self.overlay_handler = Some(handler);
+    }
+
+    /// Attach an on-device OCR fallback called strictly after `ax.tree()` reads.
+    pub fn set_ocr_fallback_handler(&mut self, handler: OcrFallbackHandler) {
+        self.ocr_fallback_handler = Some(handler);
+    }
+
+    /// Return the newest privacy-redacted preview JPEG, its frame sequence number,
+    /// and the frame-space coordinates of any masked password regions.
+    pub fn latest_preview_frame(&self) -> Option<PreviewFrameRef<'_>> {
+        self.preview_frames
+            .back()
+            .map(|(seq, bytes, masks)| (*seq, bytes.as_slice(), masks.as_slice()))
+    }
+
+    /// Return the newest privacy-redacted preview JPEG and its frame sequence number.
+    pub fn latest_preview_jpeg(&self) -> Option<(u32, &[u8])> {
+        self.preview_frames
+            .back()
+            .map(|(seq, bytes, _)| (*seq, bytes.as_slice()))
+    }
+
+    /// Emit `draw.event` feedback back to the brain (e.g. user cleared with Esc).
+    pub fn send_draw_event(&mut self, event: &DrawEvent) -> Result<(), String> {
+        self.send(ev::DRAW_EVENT, event)
+    }
+
+    /// Return the frame-to-global mapping for `seq`, or the latest frame mapping.
+    pub fn mapping_for(&self, seq: Option<u32>) -> Option<Mapping> {
+        match seq {
+            Some(s) => self.frames.iter().rev().find(|(id, _)| *id == s).map(|(_, m)| *m),
+            None => self.frames.back().map(|(_, m)| *m),
+        }
+    }
+
+    /// Convert a pending command's target pixel coordinate into global screen coordinates.
+    pub fn pending_target_global(&self, cmd_id: Option<&str>) -> Option<(f64, f64, Option<[f64; 4]>)> {
+        let id = cmd_id?;
+        let (target, frame_seq) = self.pending_targets.get(id)?;
+        let mapping = self.mapping_for(*frame_seq)?;
+        let (gx, gy) = mapping
+            .to_global(target.x.round() as i64, target.y.round() as i64)
+            .ok()?;
+        Some((gx, gy, Some(mapping.region)))
+    }
+
+    /// Update or clear (`""`) the active brain session's in-memory context (`memory.set`).
+    /// Clearing also drops earlier task history inside the brain session.
+    pub fn set_memory(&mut self, text: &str) -> Result<(), String> {
+        let capped: String = text.trim().chars().take(2000).collect();
+        self.send(ev::MEMORY_SET, &json!({ "text": capped }))
+    }
+
+    /// Start a real-time Live session (`live.start`).
+    pub fn live_start(&mut self, provider: Option<&str>, speak: bool) -> Result<(), String> {
+        self.send(
+            ev::LIVE_START,
+            &LiveStart {
+                provider: provider.map(str::to_string),
+                speak: Some(speak),
+            },
+        )
+    }
+
+    /// Stop the active Live session (`live.stop`).
+    pub fn live_stop(&mut self) -> Result<(), String> {
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// Stream one PCM16 24 kHz mono microphone chunk into the active Live session.
+    pub fn send_audio_in(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        let msg = media::encode(MediaKind::AudioIn, self.now(), self.seq, pcm);
+        self.t.send_binary(msg)
+    }
+
+    /// Send an emergency escape NACK (`computer.input.nack { scope: "escape" }`) ending both tasks and Live.
+    pub fn send_escape_nack(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_NACK, &json!({ "scope": "escape" }))
+    }
+
+    fn preview_for_confirm(&self, cmd_id: Option<&str>) -> Option<ConfirmPreview> {
+        let id = cmd_id?;
+        let (target, frame_seq) = self.pending_targets.get(id)?;
+        let jpeg = match frame_seq {
+            Some(seq) => self
+                .preview_frames
+                .iter()
+                .rev()
+                .find(|(s, _, _)| *s == *seq)
+                .map(|(_, bytes, _)| bytes),
+            None => self.preview_frames.back().map(|(_, bytes, _)| bytes),
+        }?;
+        Some((jpeg.clone(), target.x, target.y))
+    }
+
+    fn ask_confirm(&mut self, req: &ConfirmRequest) -> bool {
+        if self.stopped {
+            return false;
+        }
+        let preview = self.preview_for_confirm(req.cmd_id.as_deref());
+        let global_target = self
+            .pending_target_global(req.cmd_id.as_deref())
+            .and_then(|(gx, gy, region)| Some((gx, gy, region?)));
+        if let Some(cb) = self.confirm_anchor_handler.as_mut() {
+            cb(Some((req, global_target)));
+        }
+        let ok = if let Some(handler) = self.confirm_preview_handler.as_mut() {
+            handler(req, preview.as_ref())
+        } else if let Some(handler) = self.confirm_handler.as_mut() {
+            handler(req)
+        } else {
+            self.cfg.confirm == ConfirmPolicy::Approve
+        };
+        if let Some(cb) = self.confirm_anchor_handler.as_mut() {
+            cb(None);
+        }
+        ok && !self.stopped
     }
 
     /// Stop an active run explicitly from UI Stop / Tray without needing Esc twice.
@@ -251,6 +444,13 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.cfg.draw {
+            capabilities.push(CAPABILITY_DRAW.to_string());
+        }
+        if self.cfg.live {
+            capabilities.push(CAPABILITY_LIVE.to_string());
+            capabilities.push(CAPABILITY_VOICE_OUT.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -326,6 +526,26 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Stream raw 24 kHz mono PCM16 audio chunk (`MediaKind::AudioIn`) to the brain.
+    pub fn send_audio_pcm(&mut self, pcm24k: &[u8]) -> Result<(), String> {
+        if pcm24k.is_empty() {
+            return Ok(());
+        }
+        self.seq += 1;
+        let payload = media::encode(MediaKind::AudioIn, self.now(), self.seq, pcm24k);
+        self.t.send_binary(payload)
+    }
+
+    /// Signal end of push-to-talk utterance (`input.audio.end`).
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// Drain any agent speech output (`MediaKind::VoiceOut` 24 kHz PCM16) received since last call.
+    pub fn take_voice_out(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.voice_out)
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
@@ -366,7 +586,7 @@ impl<T: Transport> Client<T> {
             height: frame.height,
             display,
             scale: frame.width as f64 / plan.region[2],
-            changed_rect: None,
+            changed_rect: self.b.capture.last_changed_rect(),
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),
@@ -382,6 +602,10 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
+        self.preview_frames.push_back((seq, frame.jpeg, frame.redacted_rects));
+        while self.preview_frames.len() > KEEP_PREVIEW_FRAMES {
+            self.preview_frames.pop_front();
+        }
         if let Some(target) = self.binding() {
             self.send_table(target, seq, plan.region, size)?;
         }
@@ -390,7 +614,22 @@ impl<T: Transport> Client<T> {
 
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
-        let (elements, truncated) = privacy::element_table(&tree, target, size);
+        let (mut elements, mut truncated) = privacy::element_table(&tree, target, size);
+        if let Some(handler) = self.ocr_fallback_handler.as_mut()
+            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+            && *pseq == seq
+        {
+            let extra = handler(Some(target), jpeg, size, &tree, masks);
+            let start_n = elements.iter().filter_map(|e| e.n).max().unwrap_or(0) + 1;
+            for (next_n, mut el) in (start_n..).zip(extra) {
+                if elements.len() >= privacy::MAX_ELEMENTS {
+                    truncated = true;
+                    break;
+                }
+                el.n = Some(next_n);
+                elements.push(el);
+            }
+        }
         if self.last_table.as_ref() == Some(&(elements.clone(), size))
             && let Some((table, _)) = self.tables.back()
         {
@@ -435,7 +674,14 @@ impl<T: Transport> Client<T> {
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
-            Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            Some(Incoming::Binary(bytes)) => {
+                if let Ok((MediaKind::VoiceOut, _, _, payload)) = media::decode(&bytes)
+                    && !payload.is_empty()
+                {
+                    self.voice_out.push(payload.to_vec());
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err(closed(self.t.close_reason())),
             Some(Incoming::Text(t)) => t,
         };
@@ -459,18 +705,22 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            BrainEvent::SafetyStarted(s) => {
+                if let Some(target) = s.target {
+                    self.pending_targets.insert(s.cmd_id.clone(), (target, s.frame_seq));
+                }
+            }
+            BrainEvent::SafetyFinished(s) => {
+                if s.withdrawn == Some(true) || s.outcome.as_deref() == Some("block") {
+                    self.pending_targets.remove(&s.cmd_id);
+                }
+            }
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = if self.stopped {
-                    false
-                } else if let Some(handler) = self.confirm_handler.as_mut() {
-                    handler(r) && !self.stopped
-                } else {
-                    self.cfg.confirm == ConfirmPolicy::Approve
-                };
+                let approved = self.ask_confirm(r);
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
                 self.send(
                     ev::CONFIRM_REPLY,
@@ -481,11 +731,31 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                // Strictly UIA-first in Private mode; in Whole-screen mode, never
+                // read another app's UIA tree — only allow read-only OCR fallback
+                // over the already-redacted preview frame matching the latest seq.
+                let (elements, frame) = match (self.binding(), self.frames.back().map(|(seq, m)| (*seq, *m))) {
+                    (Some(target), Some((seq, m))) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                        let mut els = privacy::element_table(&tree, target, m.frame).0;
+                        if let Some(handler) = self.ocr_fallback_handler.as_mut()
+                            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+                            && *pseq == seq
+                        {
+                            els.extend(handler(Some(target), jpeg, m.frame, &tree, masks));
+                        }
+                        (els, Some(m.frame))
+                    }
+                    (None, Some((seq, m))) => {
+                        let els = if let Some(handler) = self.ocr_fallback_handler.as_mut()
+                            && let Some((pseq, jpeg, masks)) = self.preview_frames.back()
+                            && *pseq == seq
+                        {
+                            handler(None, jpeg, m.frame, &[], masks)
+                        } else {
+                            Vec::new()
+                        };
+                        (els, Some(m.frame))
                     }
                     _ => (Vec::new(), None),
                 };
@@ -503,7 +773,12 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::InkDraw(_)
+            | BrainEvent::LiveState(_)
+            | BrainEvent::LiveTranscript(_)
+            | BrainEvent::LiveActivity(_)
+            | BrainEvent::TaskUpdated(_)
+            | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -527,6 +802,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.pending_targets.remove(&c.cmd_id);
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -568,6 +844,35 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::Draw { verb, raw } = &line {
+            let mapping = self.mapping_for(c.frame_seq.or(c.seq));
+            let (element_rect, element_n) = match &c.element {
+                Some(el) => {
+                    let found = self
+                        .tables
+                        .iter()
+                        .rev()
+                        .find(|(tid, _)| tid == &el.table)
+                        .and_then(|(_, elems)| elems.iter().find(|e| e.n == Some(el.n)))
+                        .map(|e| [e.x as f64, e.y as f64, e.w as f64, e.h as f64]);
+                    (found, Some(el.n))
+                }
+                None => (None, None),
+            };
+            let dispatch = OverlayDispatch {
+                cmd_id: c.cmd_id.clone(),
+                verb: verb.clone(),
+                raw: raw.clone(),
+                mapping,
+                element_rect,
+                element_n,
+                is_private: self.binding().is_some(),
+            };
+            if let Some(handler) = self.overlay_handler.as_mut() {
+                return handler(&dispatch);
+            }
+            return Ok(json!({ "via": "noop" }));
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -585,7 +890,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "hid-events", "released": released }));
         }
         if let Line::Open { target } = &line {
-            return self.open(target);
+            return self.open(&c.cmd_id, target);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
@@ -673,19 +978,61 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; acting runs
+    /// through the validated `AppOpener` backend when present.
+    fn open(&mut self, cmd_id: &str, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
-            && app(name) != app(target)
-        {
-            return Err("off_target_app".into());
-        }
+        let scope_target = match &self.cfg.scope {
+            CaptureScope::Private { name: target, .. } => {
+                if app(name) != app(target) {
+                    return Err("off_target_app".into());
+                }
+                Some(target.clone())
+            }
+            CaptureScope::FullScreen { .. } => None,
+        };
         if self.cfg.mode == Mode::DryRun {
+            if let Some(opener) = self.b.opener.as_ref() {
+                opener.validate(name)?;
+            }
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let needs_confirm = match self.b.opener.as_ref() {
+            Some(opener) => {
+                opener.validate(name)?;
+                self.cfg.confirm_open || opener.needs_confirm(name)
+            }
+            None => return Err("bad_command: this client cannot open apps or folders yet".into()),
+        };
+        if needs_confirm {
+            let req = ConfirmRequest {
+                confirm_id: format!("open-{cmd_id}"),
+                cmd_id: Some(cmd_id.to_string()),
+                summary: format!("Launch application or open target: \"{}\"", name.trim()),
+                countdown_s: 60.0,
+            };
+            let approved = self.ask_confirm(&req);
+            self.log.push(format!("confirm {:?}: {}", approved, req.summary));
+            if !approved {
+                return Err("bad_command: application launch denied by user".into());
+            }
+        }
+        let opener = self
+            .b
+            .opener
+            .as_mut()
+            .ok_or("bad_command: this client cannot open apps or folders yet")?;
+        let opened = opener.open(name, self.cfg.mode, scope_target.as_deref())?;
+        let mut out = json!({
+            "via": "launcher",
+            "open": opened.kind,
+        });
+        if self.cfg.mode == Mode::Drive
+            && let Some(app_name) = opened.app_name
+        {
+            out["opened_app"] = Value::String(app_name);
+        }
+        Ok(out)
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
@@ -901,5 +1248,438 @@ mod tests {
             panic!("expected reply2");
         };
         assert!(reply2.contains("\"approved\":false"), "{reply2}");
+    }
+
+    #[test]
+    fn confirm_preview_matches_safety_started_target_and_set_memory_emits() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+        use std::sync::{Arc, Mutex};
+
+        let (transport, mut brain) = mem_pair();
+        let mut c = Client::new(ClientConfig::new("test"), transport, fakes::backends(None).0);
+        let seen = Arc::new(Mutex::new(Vec::<(String, Option<(Vec<u8>, f64, f64)>)>::new()));
+        let seen_cb = Arc::clone(&seen);
+        c.set_confirm_preview_handler(Box::new(move |req, preview| {
+            seen_cb.lock().unwrap().push((req.confirm_id.clone(), preview.cloned()));
+            true
+        }));
+
+        // Populate preview_frames with a synthetic JPEG for seq 1.
+        c.preview_frames
+            .push_back((1, vec![0xFF, 0xD8, 0x01, 0x02], Vec::new()));
+
+        brain
+            .send_text(encode(
+                ev::SAFETY_STARTED,
+                None,
+                0.0,
+                1,
+                &SafetyEvent {
+                    cmd_id: "cmd-7".into(),
+                    risk: None,
+                    outcome: None,
+                    reason: None,
+                    target: Some(Target {
+                        x: 120.0,
+                        y: 64.0,
+                        display: Some(1),
+                    }),
+                    frame_seq: Some(1),
+                    withdrawn: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+
+        brain
+            .send_text(encode(
+                ev::CONFIRM_REQUEST,
+                None,
+                0.1,
+                2,
+                &ConfirmRequest {
+                    confirm_id: "cf-7".into(),
+                    cmd_id: Some("cmd-7".into()),
+                    summary: "click delete".into(),
+                    countdown_s: 30.0,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let _ = brain.recv(Duration::from_millis(50)).unwrap();
+
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "cf-7");
+        let (jpeg, tx, ty) = got[0].1.clone().expect("expected target preview");
+        assert_eq!(jpeg, vec![0xFF, 0xD8, 0x01, 0x02]);
+        assert_eq!((tx, ty), (120.0, 64.0));
+
+        // Withdrawn safety event clears pending target.
+        brain
+            .send_text(encode(
+                ev::SAFETY_FINISHED,
+                None,
+                0.2,
+                3,
+                &SafetyEvent {
+                    cmd_id: "cmd-7".into(),
+                    risk: None,
+                    outcome: Some("block".into()),
+                    reason: None,
+                    target: None,
+                    frame_seq: None,
+                    withdrawn: Some(true),
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(!c.pending_targets.contains_key("cmd-7"));
+
+        // set_memory emits memory.set.
+        c.set_memory("  prefer dark mode  ").unwrap();
+        let Some(Incoming::Text(mem_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected memory.set");
+        };
+        assert!(mem_msg.contains("\"type\":\"memory.set\""), "{mem_msg}");
+        assert!(mem_msg.contains("prefer dark mode"), "{mem_msg}");
+    }
+
+    #[test]
+    fn draw_capability_overlay_handler_and_confirm_anchor_work() {
+        use crate::fakes;
+        use crate::transport::mem_pair;
+        use std::sync::{Arc, Mutex};
+
+        let mut cfg = ClientConfig::new("wingsuit-windows/0.3");
+        cfg.mode = Mode::Guide;
+        cfg.draw = true;
+        let (backends, _) = fakes::backends(None);
+        let (client_t, mut brain) = mem_pair();
+        let mut c = Client::new(cfg, client_t, backends);
+        let got_draws = Arc::new(Mutex::new(Vec::<String>::new()));
+        let got_draws_c = Arc::clone(&got_draws);
+        c.set_overlay_handler(Box::new(move |d| {
+            got_draws_c.lock().unwrap().push(d.raw.clone());
+            Ok(json!({ "via": "overlay" }))
+        }));
+        let anchors = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let anchors_c = Arc::clone(&anchors);
+        c.set_confirm_anchor_handler(Box::new(move |info| {
+            anchors_c.lock().unwrap().push(info.is_some());
+        }));
+        c.set_confirm_handler(Box::new(|_| false));
+
+        // Frame 1 mapping: 1000x500 -> global 0,0..2000,1000 (2x scale).
+        c.frames.push_back((
+            1,
+            Mapping {
+                region: [0.0, 0.0, 2000.0, 1000.0],
+                frame: [1000, 500],
+            },
+        ));
+        c.handle(&BrainEvent::Commands(Commands {
+            frame_seq: Some(1),
+            cmds: vec![WireCommand {
+                cmd_id: "d1".into(),
+                line: r#"step 1 100 100 "Click here""#.into(),
+                seq: Some(1),
+                frame_seq: Some(1),
+                mode: Some(Mode::Guide),
+                target: None,
+                element: None,
+            }],
+        }))
+        .unwrap();
+        assert_eq!(
+            got_draws.lock().unwrap().as_slice(),
+            &[r#"step 1 100 100 "Click here""#]
+        );
+        assert_eq!(
+            c.results[0]
+                .observed
+                .as_ref()
+                .and_then(|v| v.get("via"))
+                .and_then(|v| v.as_str()),
+            Some("overlay")
+        );
+
+        // Confirm anchor notified with Some(...) on start and None on end.
+        c.handle(&BrainEvent::SafetyStarted(SafetyEvent {
+            cmd_id: "cf1".into(),
+            risk: None,
+            outcome: None,
+            reason: None,
+            target: Some(Target {
+                x: 200.0,
+                y: 100.0,
+                display: Some(1),
+            }),
+            frame_seq: Some(1),
+            withdrawn: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            c.pending_target_global(Some("cf1"))
+                .map(|(x, y, _)| (x.round(), y.round())),
+            Some((401.0, 201.0))
+        );
+        c.handle(&BrainEvent::ConfirmRequest(ConfirmRequest {
+            confirm_id: "cfm1".into(),
+            cmd_id: Some("cf1".into()),
+            summary: "click Save".into(),
+            countdown_s: 30.0,
+        }))
+        .unwrap();
+        let _ = brain.recv(Duration::from_millis(50));
+        assert_eq!(*anchors.lock().unwrap(), vec![true, false]);
+    }
+
+    #[test]
+    fn live_session_events_audio_in_and_stop_work() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+
+        let mut cfg = ClientConfig::new("wingsuit-windows/0.3");
+        cfg.live = true;
+        let (client_t, mut brain) = mem_pair();
+        let mut c = Client::new(cfg, client_t, fakes::backends(None).0);
+
+        c.live_start(Some("gemini-live:gemini-live-1"), true).unwrap();
+        let Some(Incoming::Text(start_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected live.start");
+        };
+        assert!(start_msg.contains("\"type\":\"live.start\""), "{start_msg}");
+        assert!(start_msg.contains("gemini-live:gemini-live-1"), "{start_msg}");
+        assert!(start_msg.contains("\"speak\":true"), "{start_msg}");
+
+        c.send_audio_in(&[1u8; 64]).unwrap();
+        let Some(Incoming::Binary(bin)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected binary AudioIn");
+        };
+        let (kind, _, _, payload) = media::decode(&bin).unwrap();
+        assert_eq!(kind, MediaKind::AudioIn);
+        assert_eq!(payload.len(), 64);
+
+        brain
+            .send_text(encode(
+                ev::LIVE_STATE,
+                None,
+                0.1,
+                1,
+                &LiveState {
+                    on: true,
+                    provider: Some("gemini-live:gemini-live-1".into()),
+                    fps: Some(1.0),
+                    audio_rate: Some(24000),
+                    error: None,
+                },
+            ))
+            .unwrap();
+        let ev = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev, Some(BrainEvent::LiveState(s)) if s.on && s.fps == Some(1.0)));
+
+        brain
+            .send_text(encode(
+                ev::LIVE_TRANSCRIPT,
+                None,
+                0.2,
+                2,
+                &LiveTranscript {
+                    role: "agent".into(),
+                    text: "I see Notepad open.".into(),
+                    r#final: Some(true),
+                },
+            ))
+            .unwrap();
+        let ev2 = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev2, Some(BrainEvent::LiveTranscript(t)) if t.role == "agent" && t.r#final == Some(true)));
+
+        brain
+            .send_text(encode(
+                ev::LIVE_ACTIVITY,
+                None,
+                0.3,
+                3,
+                &LiveActivity {
+                    who: "agent".into(),
+                    active: false,
+                    interrupted: Some(true),
+                },
+            ))
+            .unwrap();
+        let ev3 = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(matches!(ev3, Some(BrainEvent::LiveActivity(a)) if a.interrupted == Some(true)));
+
+        c.live_stop().unwrap();
+        let Some(Incoming::Text(stop_msg)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected live.stop");
+        };
+        assert!(stop_msg.contains("\"type\":\"live.stop\""), "{stop_msg}");
+    }
+
+    #[test]
+    fn ocr_fallback_handler_supplements_ax_query_with_redacted_preview_jpeg() {
+        use crate::fakes;
+        use crate::runner::FAKE_TARGET;
+        use crate::transport::{Incoming, mem_pair};
+
+        let (t, mut brain) = mem_pair();
+        let (b, _) = fakes::backends(Some(FAKE_TARGET));
+        let mut cfg = ClientConfig::new("wingsuit-test/0.1");
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: FAKE_TARGET,
+            name: "Fake".into(),
+        };
+        let mut c = Client::new(cfg, t, b);
+        c.frames.push_back((
+            1,
+            Mapping {
+                region: [0.0, 0.0, 800.0, 600.0],
+                frame: [800, 600],
+            },
+        ));
+        c.preview_frames
+            .push_back((1, vec![0xFF, 0xD8, 0xAA, 0xBB], vec![[10.0, 20.0, 100.0, 30.0]]));
+        assert_eq!(c.latest_preview_jpeg().unwrap().0, 1);
+
+        let seen_jpeg = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_clone = std::sync::Arc::clone(&seen_jpeg);
+        let seen_masks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let masks_clone = std::sync::Arc::clone(&seen_masks);
+        c.set_ocr_fallback_handler(Box::new(move |target, jpeg, _frame, _tree, masks| {
+            assert_eq!(target, Some(FAKE_TARGET));
+            *seen_clone.lock().unwrap() = jpeg.to_vec();
+            *masks_clone.lock().unwrap() = masks.to_vec();
+            vec![AxElement {
+                n: None,
+                role: "text".into(),
+                title: Some("Canvas Submit".into()),
+                label: Some("Canvas Submit".into()),
+                placeholder: None,
+                id: Some("ocr:1".into()),
+                value: None,
+                enabled: None,
+                dialog: None,
+                x: 120,
+                y: 240,
+                w: 100,
+                h: 28,
+            }]
+        }));
+
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.1,
+                1,
+                &AxQuery {
+                    query_id: "q1".into(),
+                    app: Some("Fake".into()),
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert_eq!(*seen_jpeg.lock().unwrap(), vec![0xFF, 0xD8, 0xAA, 0xBB]);
+        assert_eq!(*seen_masks.lock().unwrap(), vec![[10.0, 20.0, 100.0, 30.0]]);
+        let Some(Incoming::Text(reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(reply.contains("\"id\":\"ocr:1\""), "{reply}");
+        assert!(reply.contains("Canvas Submit"), "{reply}");
+    }
+
+    #[test]
+    fn full_screen_ax_query_uses_redacted_ocr_without_reading_uia() {
+        use crate::fakes;
+        use crate::transport::{Incoming, mem_pair};
+
+        let (t, mut brain) = mem_pair();
+        let (b, handles) = fakes::backends(None);
+        let cfg = ClientConfig::new("wingsuit-test/0.1"); // FullScreen scope
+        let mut c = Client::new(cfg, t, b);
+        c.frames.push_back((
+            7,
+            Mapping {
+                region: [0.0, 0.0, 1280.0, 720.0],
+                frame: [1280, 720],
+            },
+        ));
+        c.preview_frames
+            .push_back((7, vec![0xFF, 0xD8, 0x09, 0x08], vec![[50.0, 50.0, 200.0, 32.0]]));
+
+        c.set_ocr_fallback_handler(Box::new(|target, _jpeg, frame, tree, masks| {
+            assert!(target.is_none(), "FullScreen OCR must not forge a target binding");
+            assert!(tree.is_empty(), "FullScreen OCR must not read other apps' UIA trees");
+            assert_eq!(frame, [1280, 720]);
+            assert_eq!(masks, &[[50.0, 50.0, 200.0, 32.0]]);
+            vec![AxElement {
+                n: None,
+                role: "text".into(),
+                title: Some("Open File".into()),
+                label: Some("Open File".into()),
+                placeholder: None,
+                id: Some("ocr:1".into()),
+                value: None,
+                enabled: None,
+                dialog: None,
+                x: 400,
+                y: 300,
+                w: 90,
+                h: 24,
+            }]
+        }));
+
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.1,
+                1,
+                &AxQuery {
+                    query_id: "q_fs".into(),
+                    app: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        assert!(
+            handles.ax_reads.borrow().is_empty(),
+            "UIA must never be read in FullScreen mode"
+        );
+        let Some(Incoming::Text(reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(reply.contains("\"id\":\"ocr:1\""), "{reply}");
+        assert!(reply.contains("Open File"), "{reply}");
+
+        // Stale preview frame seq must NOT be reused!
+        c.frames.push_back((
+            8,
+            Mapping {
+                region: [0.0, 0.0, 1280.0, 720.0],
+                frame: [1280, 720],
+            },
+        ));
+        brain
+            .send_text(encode(
+                ev::AX_QUERY,
+                None,
+                0.2,
+                2,
+                &AxQuery {
+                    query_id: "q_stale".into(),
+                    app: None,
+                },
+            ))
+            .unwrap();
+        let _ = c.pump(Duration::from_millis(50)).unwrap();
+        let Some(Incoming::Text(stale_reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
+            panic!("expected ax.result");
+        };
+        assert!(stale_reply.contains("\"elements\":[]"), "{stale_reply}");
     }
 }
