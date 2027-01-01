@@ -416,7 +416,8 @@ mod tests {
     fn resolves_registered_app_shortcut_folder_and_urls() {
         let cat = sample_catalog();
         let home = PathBuf::from(r"C:\Home\demo");
-        let is_dir = |p: &Path| p == Path::new(r"C:\Home\demo\Downloads") || p == Path::new(r"C:\Projects");
+        let dl_path = home.join("Downloads");
+        let is_dir = |p: &Path| p == dl_path || p == Path::new(r"C:\Projects");
 
         let brave = resolve_with_catalog("brave", &cat, Some(&home), is_dir).unwrap();
         assert_eq!(brave.protocol_kind(), "app");

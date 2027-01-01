@@ -450,11 +450,11 @@ pub fn parse(
                 return bad(needs("step").into());
             }
         } else if verb == "stroke" {
-            if n % 2 != 0 || !(4..=2 * MAX_STROKE_POINTS).contains(&n) {
+            if !n.is_multiple_of(2) || !(4..=2 * MAX_STROKE_POINTS).contains(&n) {
                 return bad(needs("stroke").into());
             }
         } else if verb == "pen" || verb == "marker" {
-            if n % 2 != 0 || !(4..=2 + 2 * MAX_INK_MOVES).contains(&n) {
+            if !n.is_multiple_of(2) || !(4..=2 + 2 * MAX_INK_MOVES).contains(&n) {
                 return bad(format!("{verb} needs X Y then 1-{MAX_INK_MOVES} moves DX DY"));
             }
         } else if verb == "erase" {

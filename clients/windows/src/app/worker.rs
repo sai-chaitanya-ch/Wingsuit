@@ -5528,7 +5528,7 @@ pub(crate) fn b64_encode(input: &[u8]) -> String {
 
 pub(crate) fn b64_decode(raw: &str) -> Result<Vec<u8>, String> {
     let clean: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return Err("Invalid base64 length".into());
     }
     let val = |b: u8| -> Result<u8, String> {
