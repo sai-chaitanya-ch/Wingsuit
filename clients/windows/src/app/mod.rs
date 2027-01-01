@@ -3,6 +3,7 @@
 pub mod config;
 pub mod creds;
 pub mod hotkey;
+#[cfg(windows)]
 pub mod intent;
 
 #[cfg(windows)]

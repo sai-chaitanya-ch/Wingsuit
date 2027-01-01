@@ -120,13 +120,7 @@ pub fn normalize_echo_text(raw: &str) -> String {
     raw.trim()
         .to_ascii_lowercase()
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == ' ' {
-                c
-            } else {
-                ' '
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() || c == ' ' { c } else { ' ' })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -136,7 +130,13 @@ pub fn normalize_echo_text(raw: &str) -> String {
 /// True for whole-utterance stop / interrupt / barge-in commands (English & Hinglish).
 pub fn is_barge_in_stop_phrase(norm: &str) -> bool {
     let mut s = norm;
-    for lead in ["hey wingsuit ", "ok wingsuit ", "okay wingsuit ", "wingsuit ", "please "] {
+    for lead in [
+        "hey wingsuit ",
+        "ok wingsuit ",
+        "okay wingsuit ",
+        "wingsuit ",
+        "please ",
+    ] {
         if let Some(rest) = s.strip_prefix(lead) {
             s = rest.trim();
         }
@@ -178,7 +178,10 @@ mod tests {
         guard.mark_started("Opening YouTube in your default browser right now");
 
         assert_eq!(
-            guard.evaluate("opening youtube in your default browser", t0 + Duration::from_millis(100)),
+            guard.evaluate(
+                "opening youtube in your default browser",
+                t0 + Duration::from_millis(100)
+            ),
             EchoDecision::SuppressSelfEcho {
                 reason: "matched_active_tts"
             }

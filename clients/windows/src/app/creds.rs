@@ -87,11 +87,7 @@ pub fn save(account: &str, value: &str) -> Result<(), String> {
 }
 
 /// Allowlisted non-LLM local integration secrets stored in Windows Credential Manager.
-pub const CUSTOM_ACCOUNTS: &[&str] = &[
-    "WIFI_PORTAL_PASSWORD",
-    "GOOGLE_CALENDAR_ICAL_URL",
-    "GMAIL_APP_PASSWORD",
-];
+pub const CUSTOM_ACCOUNTS: &[&str] = &["WIFI_PORTAL_PASSWORD", "GOOGLE_CALENDAR_ICAL_URL", "GMAIL_APP_PASSWORD"];
 
 pub fn save_custom(account: &str, value: &str) -> Result<(), String> {
     if !CUSTOM_ACCOUNTS.contains(&account) {

@@ -108,32 +108,101 @@ def language_name(code: str | None) -> str:
 # Used only when the user explicitly selects `hi-Latn` (Hinglish) so transcripts
 # remain editable in Roman script; it NEVER translates meaning.
 _DEV_VOWELS = {
-    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
-    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऑ": "o",
+    "अ": "a",
+    "आ": "aa",
+    "इ": "i",
+    "ई": "ee",
+    "उ": "u",
+    "ऊ": "oo",
+    "ऋ": "ri",
+    "ए": "e",
+    "ऐ": "ai",
+    "ओ": "o",
+    "औ": "au",
+    "ऑ": "o",
 }
 _DEV_MATRAS = {
-    "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
-    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o",
+    "ा": "a",
+    "ि": "i",
+    "ी": "ee",
+    "ु": "u",
+    "ू": "oo",
+    "ृ": "ri",
+    "े": "e",
+    "ै": "ai",
+    "ो": "o",
+    "ौ": "au",
+    "ॉ": "o",
 }
 _DEV_CONSONANTS = {
-    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
-    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
-    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
-    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
-    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
-    "य": "y", "र": "r", "ल": "l", "ळ": "l", "व": "v",
-    "श": "sh", "ष": "sh", "स": "s", "ह": "h",
-    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f",
+    "क": "k",
+    "ख": "kh",
+    "ग": "g",
+    "घ": "gh",
+    "ङ": "ng",
+    "च": "ch",
+    "छ": "chh",
+    "ज": "j",
+    "झ": "jh",
+    "ञ": "ny",
+    "ट": "t",
+    "ठ": "th",
+    "ड": "d",
+    "ढ": "dh",
+    "ण": "n",
+    "त": "t",
+    "थ": "th",
+    "द": "d",
+    "ध": "dh",
+    "न": "n",
+    "प": "p",
+    "फ": "ph",
+    "ब": "b",
+    "भ": "bh",
+    "म": "m",
+    "य": "y",
+    "र": "r",
+    "ल": "l",
+    "ळ": "l",
+    "व": "v",
+    "श": "sh",
+    "ष": "sh",
+    "स": "s",
+    "ह": "h",
+    "क़": "q",
+    "ख़": "kh",
+    "ग़": "gh",
+    "ज़": "z",
+    "ड़": "r",
+    "ढ़": "rh",
+    "फ़": "f",
 }
 _DEV_SIGNS = {"ं": "n", "ँ": "n", "ः": "h", "।": ".", "॥": "."}
 _DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _DEV_WORDS = {
-    "नोटपैड": "notepad", "ब्राउज़र": "browser", "ब्राउजर": "browser",
-    "खोलो": "kholo", "बंद": "band", "करो": "karo", "रुको": "ruko",
-    "स्क्रीन": "screen", "दिखाओ": "dikhao", "इसको": "isko", "इसे": "ise",
-    "समझाओ": "samjhao", "नीचे": "neeche", "ऊपर": "upar", "अगला": "agla",
-    "पिछला": "pichla", "टैब": "tab", "नया": "naya", "वापस": "wapas",
-    "जाओ": "jao", "क्लिक": "click", "ज़ूम": "zoom", "जूम": "zoom",
+    "नोटपैड": "notepad",
+    "ब्राउज़र": "browser",
+    "ब्राउजर": "browser",
+    "खोलो": "kholo",
+    "बंद": "band",
+    "करो": "karo",
+    "रुको": "ruko",
+    "स्क्रीन": "screen",
+    "दिखाओ": "dikhao",
+    "इसको": "isko",
+    "इसे": "ise",
+    "समझाओ": "samjhao",
+    "नीचे": "neeche",
+    "ऊपर": "upar",
+    "अगला": "agla",
+    "पिछला": "pichla",
+    "टैब": "tab",
+    "नया": "naya",
+    "वापस": "wapas",
+    "जाओ": "jao",
+    "क्लिक": "click",
+    "ज़ूम": "zoom",
+    "जूम": "zoom",
 }
 _DEV_RE = re.compile(r"[\u0900-\u097F]")
 
@@ -813,12 +882,15 @@ def cli_main() -> int:
     p.add_argument("--stt", default=None)
     p.add_argument("--stt-language", default=None)
     p.add_argument("--capabilities", action="store_true", help="Print JSON language capabilities for --stt and exit")
-    p.add_argument("--daemon", action="store_true", help="Persistent keep-alive JSON-lines STT worker over stdin/stdout")
+    p.add_argument(
+        "--daemon", action="store_true", help="Persistent keep-alive JSON-lines STT worker over stdin/stdout"
+    )
     args = p.parse_args()
     if args.capabilities:
         sys.stdout.write(json.dumps(stt_capabilities(args.stt or "")))
         return 0
     if args.daemon:
+
         async def _serve() -> int:
             for line in sys.stdin:
                 line = line.strip()

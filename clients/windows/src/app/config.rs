@@ -722,7 +722,15 @@ pub fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let mut header_lines: Vec<String> = Vec::new();
     let mut tail_lines: Vec<String> = Vec::new();
     let mut in_root = true;
-    let managed_root = ["provider", "decider", "stt", "stt_language", "live_provider", "drive_allowed", "app_notes"];
+    let managed_root = [
+        "provider",
+        "decider",
+        "stt",
+        "stt_language",
+        "live_provider",
+        "drive_allowed",
+        "app_notes",
+    ];
     let managed_urls = ["openai-compatible", "omniroute", "ollama", "lmstudio", "whisper-local"];
     let managed_ui = [
         "hotkey",
@@ -996,13 +1004,28 @@ mod tests {
 
     #[test]
     fn normalizes_legacy_stt_on_value_and_preserves_valid_specs() {
-        assert_eq!(normalize_stt_spec("on", "gemini:gemini-3.5-flash-lite"), "windows-native:sapi");
+        assert_eq!(
+            normalize_stt_spec("on", "gemini:gemini-3.5-flash-lite"),
+            "windows-native:sapi"
+        );
         assert_eq!(normalize_stt_spec("local", "openai:gpt-5.4"), "windows-native:sapi");
-        assert_eq!(normalize_stt_spec("windows-native:sapi", "gemini:gemini-3.5-flash-lite"), "windows-native:sapi");
+        assert_eq!(
+            normalize_stt_spec("windows-native:sapi", "gemini:gemini-3.5-flash-lite"),
+            "windows-native:sapi"
+        );
         assert_eq!(normalize_stt_spec("off", "gemini:gemini-2.5-flash"), "off");
-        assert_eq!(normalize_stt_spec("whisper-local:whisper-1", "gemini:gemini-2.5-flash"), "whisper-local:whisper-1");
-        assert_eq!(normalize_stt_spec("gemini:gemini-3.5-flash-lite", "gemini:gemini-3.5-flash-lite"), "gemini:gemini-3.5-flash-lite");
-        assert_eq!(normalize_stt_spec("invalid_garbage", "openai:gpt-5"), "windows-native:sapi");
+        assert_eq!(
+            normalize_stt_spec("whisper-local:whisper-1", "gemini:gemini-2.5-flash"),
+            "whisper-local:whisper-1"
+        );
+        assert_eq!(
+            normalize_stt_spec("gemini:gemini-3.5-flash-lite", "gemini:gemini-3.5-flash-lite"),
+            "gemini:gemini-3.5-flash-lite"
+        );
+        assert_eq!(
+            normalize_stt_spec("invalid_garbage", "openai:gpt-5"),
+            "windows-native:sapi"
+        );
         assert_eq!(normalize_wake_phrase("  Hey, Wingsuit! "), "hey wingsuit");
         assert_eq!(normalize_wake_phrase(""), "hey wingsuit");
     }
@@ -1074,7 +1097,10 @@ mod tests {
         assert!(saved.contains("tts_rate_pct = 200"), "{saved}");
         assert!(saved.contains("tts_volume = 100"), "{saved}");
         assert!(saved.contains("overlay_enabled = false"), "{saved}");
-        assert!(saved.contains("live_provider = \"gemini-live:gemini-4-live\""), "{saved}");
+        assert!(
+            saved.contains("live_provider = \"gemini-live:gemini-4-live\""),
+            "{saved}"
+        );
         assert!(saved.contains("live_speak = false"), "{saved}");
         assert!(saved.contains("[windows_ui]"), "{saved}");
         let reloaded = load_config_from(&path);

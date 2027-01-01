@@ -119,11 +119,7 @@ pub fn normalize_network_id(raw: &str) -> String {
         }
     }
     let out = out.trim_matches('-').chars().take(48).collect::<String>();
-    if out.is_empty() {
-        "network".into()
-    } else {
-        out
-    }
+    if out.is_empty() { "network".into() } else { out }
 }
 
 pub fn normalize_portal_mode(raw: &str) -> String {
@@ -293,7 +289,11 @@ pub fn migrate_legacy_config(cfg: &mut WifiPortalConfig) -> Vec<(String, String)
                 priority: (idx as u32) + 1,
                 enabled: true,
                 has_portal: idx == 0 && has_portal,
-                portal_url: if idx == 0 { cfg.portal_url.trim().to_string() } else { String::new() },
+                portal_url: if idx == 0 {
+                    cfg.portal_url.trim().to_string()
+                } else {
+                    String::new()
+                },
                 portal_mode: "auto".into(),
                 portal_requires_password: true,
                 username: if idx == 0 { legacy_user.clone() } else { String::new() },
@@ -722,7 +722,11 @@ fn parse_portal_url(raw: &str) -> Result<PortalUrlParts, String> {
         is_https,
         host,
         port,
-        path: if path_raw.is_empty() { "/".into() } else { path_raw.into() },
+        path: if path_raw.is_empty() {
+            "/".into()
+        } else {
+            path_raw.into()
+        },
     })
 }
 
@@ -835,11 +839,7 @@ fn winhttp_portal_request(
         let _ = WinHttpSetTimeouts(req.0, 4000, 4000, 5000, 6000);
         if let Some(ct) = content_type {
             let hdr: Vec<u16> = format!("Content-Type: {ct}\r\n").encode_utf16().collect();
-            let _ = WinHttpAddRequestHeaders(
-                req.0,
-                &hdr,
-                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
-            );
+            let _ = WinHttpAddRequestHeaders(req.0, &hdr, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
         }
         let (opt_ptr, opt_len) = match body {
             Some(b) if !b.is_empty() => (Some(b.as_ptr() as *const c_void), b.len() as u32),
@@ -865,9 +865,7 @@ fn winhttp_portal_request(
         let mut chunk = [0u8; 4096];
         loop {
             let mut read: u32 = 0;
-            if WinHttpReadData(req.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read).is_err()
-                || read == 0
-            {
+            if WinHttpReadData(req.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read).is_err() || read == 0 {
                 break;
             }
             let take = (read as usize).min(256 * 1024 - resp.len());
@@ -907,9 +905,7 @@ fn try_sophos_login(net: &WifiNetworkConfig) -> Result<Option<String>, String> {
         // Quick probe for Sophos/Cyberoam markup.
         if let Ok((200, html)) = winhttp_portal_request(url, "GET", None, None, None) {
             let low = html.to_ascii_lowercase();
-            is_sophos = low.contains("cyberoamajax")
-                || low.contains("submitrequest()")
-                || low.contains("login.xml");
+            is_sophos = low.contains("cyberoamajax") || low.contains("submitrequest()") || low.contains("login.xml");
         }
     }
     if !is_sophos {
@@ -977,7 +973,11 @@ fn try_sophos_login(net: &WifiNetworkConfig) -> Result<Option<String>, String> {
     }
     Err(format!(
         "Portal login for '{net_label}' did not complete (status: {}).",
-        if portal_status.is_empty() { "unknown" } else { &portal_status }
+        if portal_status.is_empty() {
+            "unknown"
+        } else {
+            &portal_status
+        }
     ))
 }
 
@@ -1011,9 +1011,7 @@ pub fn open_portal_and_autofill_network(net: &WifiNetworkConfig) -> Result<Strin
     };
 
     let secret = read_network_password(net).unwrap_or_default();
-    let mut script = String::from(
-        "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep -Milliseconds 2200;\n",
-    );
+    let mut script = String::from("Add-Type -AssemblyName System.Windows.Forms; Start-Sleep -Milliseconds 2200;\n");
     let mut env_vars: Vec<(String, String)> = Vec::new();
     let mut ran_any_action = false;
     for (idx, step) in effective_steps.iter().enumerate() {
@@ -1051,7 +1049,8 @@ pub fn open_portal_and_autofill_network(net: &WifiNetworkConfig) -> Result<Strin
             }
             FieldKind::Button => {
                 ran_any_action = true;
-                script.push_str("[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 120;\n");
+                script
+                    .push_str("[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 120;\n");
             }
         }
         if step.press_enter_after && step.kind != FieldKind::Button {
@@ -1067,7 +1066,14 @@ pub fn open_portal_and_autofill_network(net: &WifiNetworkConfig) -> Result<Strin
     let escaped_pw = sendkeys_escape(&secret);
     let mut ps_cmd = Command::new("powershell.exe");
     ps_cmd
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
         .env("WS_PORTAL_PW", escaped_pw)
         .creation_flags(CREATE_NO_WINDOW);
     for (k, v) in env_vars {
@@ -1307,7 +1313,10 @@ mod tests {
         assert!(cfg.networks[0].has_portal);
         assert_eq!(cfg.networks[0].username, "student123");
         assert!(!cfg.networks[1].has_portal);
-        assert_eq!(secrets, vec![("mb-university".to_string(), "secret-should-be-scrubbed".to_string())]);
+        assert_eq!(
+            secrets,
+            vec![("mb-university".to_string(), "secret-should-be-scrubbed".to_string())]
+        );
         assert!(cfg.networks[0].steps[1].value.is_empty());
     }
 
@@ -1320,7 +1329,8 @@ mod tests {
         assert!(body.contains("a=123456"));
         assert!(body.contains("producttype=0"));
 
-        let xml = "<requestresponse><status>LIVE</status><message><![CDATA[You are signed in]]></message></requestresponse>";
+        let xml =
+            "<requestresponse><status>LIVE</status><message><![CDATA[You are signed in]]></message></requestresponse>";
         let (st, msg) = parse_sophos_xml_response(xml);
         assert_eq!(st, "LIVE");
         assert_eq!(msg, "You are signed in");

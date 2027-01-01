@@ -26,7 +26,14 @@ fn parse_brightness_value(stdout: &str) -> Result<u8, String> {
 
 fn run_ps(script: &str) -> Result<String, String> {
     let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed to invoke PowerShell for brightness: {e}"))?;

@@ -196,11 +196,7 @@ pub fn default_preferences() -> RoutingPreferences {
                 name: "WhatsApp Web".to_string(),
                 url: "https://web.whatsapp.com".to_string(),
                 domains: vec!["web.whatsapp.com".to_string(), "whatsapp.com".to_string()],
-                aliases: vec![
-                    "whatsapp".to_string(),
-                    "whatsapp web".to_string(),
-                    "wa".to_string(),
-                ],
+                aliases: vec!["whatsapp".to_string(), "whatsapp web".to_string(), "wa".to_string()],
                 browser_id: "chrome".to_string(),
                 profile: "Default".to_string(),
                 reuse_existing_window: true,
@@ -257,13 +253,7 @@ pub fn norm_token(s: &str) -> String {
         .unwrap_or(&low);
     stripped
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' {
-                c
-            } else {
-                ' '
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { ' ' })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -465,11 +455,7 @@ pub fn parse_chromium_local_state_profiles(json_text: &str) -> Vec<BrowserProfil
 pub fn merge_discovered_browsers(prefs: &RoutingPreferences, cache: &AppDiscoveryCache) -> RoutingPreferences {
     let mut merged = prefs.clone();
     for disc in &cache.browsers {
-        if let Some(existing) = merged
-            .browsers
-            .iter_mut()
-            .find(|b| b.id.eq_ignore_ascii_case(&disc.id))
-        {
+        if let Some(existing) = merged.browsers.iter_mut().find(|b| b.id.eq_ignore_ascii_case(&disc.id)) {
             let needs_exe = existing.executable_path.trim().is_empty()
                 || existing.executable_path.eq_ignore_ascii_case("auto-detected");
             if needs_exe && !disc.executable_path.is_empty() {
@@ -483,11 +469,7 @@ pub fn merge_discovered_browsers(prefs: &RoutingPreferences, cache: &AppDiscover
                 id: disc.id.clone(),
                 name: disc.name.clone(),
                 executable_path: disc.executable_path.clone(),
-                default_profile: disc
-                    .profiles
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "Default".to_string()),
+                default_profile: disc.profiles.first().cloned().unwrap_or_else(|| "Default".to_string()),
                 profiles: if disc.profiles.is_empty() {
                     vec!["Default".to_string()]
                 } else {
@@ -564,7 +546,8 @@ pub fn extract_host(raw: &str) -> Option<String> {
 /// True when `raw` looks like a bare domain (e.g. `youtube.com`, `docs.github.com/rust`).
 pub fn looks_like_domain(raw: &str) -> bool {
     let s = raw.trim();
-    if s.is_empty() || s.chars().any(char::is_whitespace) || s.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';']) {
+    if s.is_empty() || s.chars().any(char::is_whitespace) || s.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';'])
+    {
         return false;
     }
     if s.starts_with("http://") || s.starts_with("https://") {
@@ -635,10 +618,7 @@ pub fn is_safe_aumid(raw: &str) -> bool {
 /// Sanitize Chromium `--profile-directory` name.
 pub fn sanitize_profile_name(raw: &str) -> String {
     let t = raw.trim();
-    if t.is_empty()
-        || t.contains(['\\', '/', '"', '\'', '\0', '\r', '\n', '&', '|', ';'])
-        || t.starts_with('-')
-    {
+    if t.is_empty() || t.contains(['\\', '/', '"', '\'', '\0', '\r', '\n', '&', '|', ';']) || t.starts_with('-') {
         return "Default".to_string();
     }
     t.chars().take(64).collect()
@@ -686,11 +666,7 @@ pub fn validate_website_mapping(mut m: WebsiteMapping) -> Result<WebsiteMapping,
         let bare = host.strip_prefix("www.").unwrap_or(&host).to_string();
         m.domains.push(bare);
     }
-    m.domains = m
-        .domains
-        .into_iter()
-        .filter_map(|d| extract_host(&d))
-        .collect();
+    m.domains = m.domains.into_iter().filter_map(|d| extract_host(&d)).collect();
     m.aliases = m
         .aliases
         .into_iter()
@@ -806,7 +782,11 @@ pub fn set_default_browser_at(
         return Err("Browser id cannot be empty.".to_string());
     }
     let mut prefs = load_or_init_preferences(path);
-    let Some(browser) = prefs.browsers.iter_mut().find(|b| b.id.eq_ignore_ascii_case(&target_id)) else {
+    let Some(browser) = prefs
+        .browsers
+        .iter_mut()
+        .find(|b| b.id.eq_ignore_ascii_case(&target_id))
+    else {
         return Err(format!("Browser '{browser_id}' is not configured."));
     };
     if let Some(p) = profile.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1131,11 +1111,7 @@ fn parse_open_intent(raw: &str) -> Option<ParsedOpenIntent> {
             let rhs = head[pos + sep.len()..].trim();
             let rhs_clean = {
                 let rl = rhs.to_ascii_lowercase();
-                if rl.starts_with("the ") {
-                    rhs[4..].trim()
-                } else {
-                    rhs
-                }
+                if rl.starts_with("the ") { rhs[4..].trim() } else { rhs }
             };
             if !lhs.is_empty() && !rhs_clean.is_empty() {
                 return Some(ParsedOpenIntent {
@@ -1182,10 +1158,7 @@ pub fn resolve_browser<'a>(prefs: &'a RoutingPreferences, query: &str) -> Option
     }
     // Word prefix match when unambiguous (`"brave"` -> `"Brave Browser"`).
     if q.len() >= 3 {
-        return prefs
-            .browsers
-            .iter()
-            .find(|b| norm_token(&b.name).starts_with(&q));
+        return prefs.browsers.iter().find(|b| norm_token(&b.name).starts_with(&q));
     }
     None
 }
@@ -1264,9 +1237,7 @@ fn find_discovered_app<'a>(cache: &'a AppDiscoveryCache, query: &str) -> Option<
         .apps
         .iter()
         .filter(|a| {
-            norm_token(&a.display_name) == q
-                || norm_token(&a.id) == q
-                || a.aliases.iter().any(|al| norm_token(al) == q)
+            norm_token(&a.display_name) == q || norm_token(&a.id) == q || a.aliases.iter().any(|al| norm_token(al) == q)
         })
         .collect();
     if !exact.is_empty() {
@@ -1364,7 +1335,16 @@ pub fn find_disambiguation_candidates(
         ),
         (
             &["music", "audio", "song", "songs", "player"],
-            &["spotify", "apple music", "itunes", "vlc", "foobar", "winamp", "media player", "youtube music"],
+            &[
+                "spotify",
+                "apple music",
+                "itunes",
+                "vlc",
+                "foobar",
+                "winamp",
+                "media player",
+                "youtube music",
+            ],
         ),
         (
             &["chat", "messaging", "messenger", "im"],
@@ -1376,7 +1356,16 @@ pub fn find_disambiguation_candidates(
         ),
         (
             &["notes", "note", "writing", "journal"],
-            &["notion", "obsidian", "onenote", "notepad", "typora", "logseq", "word", "libreoffice writer"],
+            &[
+                "notion",
+                "obsidian",
+                "onenote",
+                "notepad",
+                "typora",
+                "logseq",
+                "word",
+                "libreoffice writer",
+            ],
         ),
         (
             &["browser", "web", "internet"],
@@ -1384,7 +1373,16 @@ pub fn find_disambiguation_candidates(
         ),
         (
             &["design", "image", "photo", "paint", "draw", "graphics"],
-            &["figma", "photoshop", "gimp", "inkscape", "paint", "canva", "blender", "illustrator"],
+            &[
+                "figma",
+                "photoshop",
+                "gimp",
+                "inkscape",
+                "paint",
+                "canva",
+                "blender",
+                "illustrator",
+            ],
         ),
         (
             &["spreadsheet", "sheet", "sheets"],
@@ -1413,7 +1411,9 @@ pub fn find_disambiguation_candidates(
 
     for app in &cache.apps {
         let name_norm = norm_token(&app.display_name);
-        if name_norm.is_empty() || launcher::is_denied_binary_or_ext(&app.executable_path) && !app.executable_path.is_empty() {
+        if name_norm.is_empty()
+            || launcher::is_denied_binary_or_ext(&app.executable_path) && !app.executable_path.is_empty()
+        {
             continue;
         }
         let mut score = 0u32;
@@ -1484,7 +1484,9 @@ pub fn find_disambiguation_candidates(
 }
 
 fn build_hint_for_website(wm: &WebsiteMapping, browser_override: Option<&BrowserPreference>) -> RoutingHint {
-    let browser = browser_override.map(|b| b.id.clone()).unwrap_or_else(|| wm.browser_id.clone());
+    let browser = browser_override
+        .map(|b| b.id.clone())
+        .unwrap_or_else(|| wm.browser_id.clone());
     let profile = browser_override
         .map(|b| b.default_profile.clone())
         .unwrap_or_else(|| wm.profile.clone());
@@ -1594,24 +1596,42 @@ pub fn split_compound_open_commands(raw: &str) -> Option<Vec<String>> {
     }
     let clean = strip_trailing_fillers(strip_leading_fillers(trimmed.to_string()));
     let low = clean.to_ascii_lowercase();
-    let has_open_verb = [
-        "open up ",
-        "launch ",
-        "start ",
-        "open ",
-    ]
-    .iter()
-    .any(|v| low.starts_with(v));
+    let has_open_verb = ["open up ", "launch ", "start ", "open "]
+        .iter()
+        .any(|v| low.starts_with(v));
     if !has_open_verb {
         return None;
     }
 
     // Refuse splitting if any non-open action verb appears (multi-step task for AI planner).
     let action_verbs = [
-        " message ", " send ", " write ", " type ", " search ", " find ", " check ",
-        " call ", " reply ", " play ", " summarize ", " draft ", " click ", " scroll ",
-        " explain ", " read ", " watch ", " create ", " delete ", " close ", " tell ",
-        " email ", " ask ", " show ", " compose ", " download ", " upload ",
+        " message ",
+        " send ",
+        " write ",
+        " type ",
+        " search ",
+        " find ",
+        " check ",
+        " call ",
+        " reply ",
+        " play ",
+        " summarize ",
+        " draft ",
+        " click ",
+        " scroll ",
+        " explain ",
+        " read ",
+        " watch ",
+        " create ",
+        " delete ",
+        " close ",
+        " tell ",
+        " email ",
+        " ask ",
+        " show ",
+        " compose ",
+        " download ",
+        " upload ",
     ];
     let padded = format!(" {low} ");
     if action_verbs.iter().any(|v| padded.contains(v)) {
@@ -1625,11 +1645,7 @@ pub fn split_compound_open_commands(raw: &str) -> Option<Vec<String>> {
         .replace(" And ", ", ")
         .replace(" and ", ", ")
         .replace(" then ", ", ");
-    let parts: Vec<&str> = normalized
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let parts: Vec<&str> = normalized.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
     if parts.len() < 2 {
         return None;
     }
@@ -1764,7 +1780,12 @@ pub fn route_command(
             }
         };
         let browser = browser_override
-            .or_else(|| merged_prefs.browsers.iter().find(|b| b.id.eq_ignore_ascii_case(&wm.browser_id)))
+            .or_else(|| {
+                merged_prefs
+                    .browsers
+                    .iter()
+                    .find(|b| b.id.eq_ignore_ascii_case(&wm.browser_id))
+            })
             .or_else(|| default_browser(&merged_prefs));
         let Some(browser) = browser else {
             return RouteDecision::Error {
@@ -1857,8 +1878,8 @@ pub fn route_command(
         let mut shortcut = String::new();
         let mut ltype = am.launch_type.clone();
         if exe.is_empty() && aumid.is_empty() {
-            if let Some(disc) = find_discovered_app(cache, &am.display_name)
-                .or_else(|| find_discovered_app(cache, &am.id))
+            if let Some(disc) =
+                find_discovered_app(cache, &am.display_name).or_else(|| find_discovered_app(cache, &am.id))
             {
                 exe = disc.executable_path.clone();
                 aumid = disc.aumid.clone();
@@ -1888,9 +1909,7 @@ pub fn route_command(
     }
 
     // 7. Discovered installed app match (skip auto-match for "my ..." phrases so they disambiguate cleanly).
-    if !is_personal_generic
-        && let Some(disc) = find_discovered_app(cache, &intent.target)
-    {
+    if !is_personal_generic && let Some(disc) = find_discovered_app(cache, &intent.target) {
         if let Some(blocked) = check_private_scope(session, &disc.display_name, false) {
             return blocked;
         }
@@ -1990,7 +2009,7 @@ mod tests {
                     display_name: "Visual Studio Code".into(),
                     aliases: vec!["code".into(), "vs code".into()],
                     launch_type: "exe".into(),
-                    executable_path: r"C:\Users\demo\AppData\Local\Programs\Microsoft VS Code\Code.exe".into(),
+                    executable_path: r"C:\Users\runneradmin\AppData\Local\Programs\Microsoft VS Code\Code.exe".into(),
                     shortcut_path: String::new(),
                     aumid: String::new(),
                     source: "app_paths".into(),
@@ -2000,7 +2019,7 @@ mod tests {
                     display_name: "Cursor".into(),
                     aliases: vec!["cursor".into()],
                     launch_type: "exe".into(),
-                    executable_path: r"C:\Users\demo\AppData\Local\Programs\cursor\Cursor.exe".into(),
+                    executable_path: r"C:\Users\runneradmin\AppData\Local\Programs\cursor\Cursor.exe".into(),
                     shortcut_path: String::new(),
                     aumid: String::new(),
                     source: "start_menu".into(),
@@ -2191,12 +2210,7 @@ mod tests {
         let cache = sample_cache();
         let ctx = SessionContext::default();
 
-        match route_command(
-            "Open WhatsApp and message Nana I'll call later",
-            &prefs,
-            &cache,
-            &ctx,
-        ) {
+        match route_command("Open WhatsApp and message Nana I'll call later", &prefs, &cache, &ctx) {
             RouteDecision::PassToAgent { routing_hints, .. } => {
                 let hint = routing_hints.expect("should include whatsapp hint");
                 assert_eq!(hint.app.as_deref(), Some("whatsapp"));
@@ -2225,9 +2239,7 @@ mod tests {
         };
 
         match route_command("Open YouTube", &prefs, &cache, &ctx) {
-            RouteDecision::BlockedByScope {
-                bound_app, message, ..
-            } => {
+            RouteDecision::BlockedByScope { bound_app, message, .. } => {
                 assert_eq!(bound_app, "Notepad");
                 assert!(message.contains("Whole Screen"), "{message}");
                 assert!(!message.contains("bad_command"), "{message}");
@@ -2312,9 +2324,7 @@ mod tests {
             ("Hey, could you open wa please!", "chrome", "https://web.whatsapp.com"),
         ] {
             match route_command(cmd, &prefs, &cache, &ctx) {
-                RouteDecision::Launch(LaunchPlan::Website {
-                    browser_id, url, ..
-                }) => {
+                RouteDecision::Launch(LaunchPlan::Website { browser_id, url, .. }) => {
                     assert_eq!(browser_id, expected_browser, "for '{cmd}'");
                     assert_eq!(url, expected_url, "for '{cmd}'");
                 }
@@ -2356,7 +2366,10 @@ mod tests {
             WakeParse::Command("open WhatsApp".to_string())
         );
         assert_eq!(strip_wake_phrase("Open YouTube", "hey wingsuit"), WakeParse::NotWake);
-        assert_eq!(strip_wake_phrase("good morning everyone", "hey wingsuit"), WakeParse::NotWake);
+        assert_eq!(
+            strip_wake_phrase("good morning everyone", "hey wingsuit"),
+            WakeParse::NotWake
+        );
     }
 
     #[test]
@@ -2371,7 +2384,11 @@ mod tests {
         );
         assert_eq!(
             split_compound_open_commands("Open YouTube, Instagram and WhatsApp"),
-            Some(vec!["Open YouTube".into(), "Open Instagram".into(), "Open WhatsApp".into()])
+            Some(vec![
+                "Open YouTube".into(),
+                "Open Instagram".into(),
+                "Open WhatsApp".into()
+            ])
         );
         // Must NOT split real multi-step prompts meant for the AI agent planner.
         assert_eq!(

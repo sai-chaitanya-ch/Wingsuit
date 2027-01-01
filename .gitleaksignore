@@ -1,0 +1,3 @@
+# Reviewed false positives for gitleaks detect (see Makefile ci-secrets).
+# Prose text "API, Figma/Excalidraw" in roadmap doc triggered generic-api-key.
+37e25fff49a223733ffbb01509cc32d26d1341d7:docs/WINGSUIT_VOICE_FIRST_ROADMAP.md:generic-api-key:174

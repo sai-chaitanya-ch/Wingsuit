@@ -30,8 +30,7 @@ fn init_mta() {
 /// Enumerate all OCR recognizer languages installed on this Windows host.
 pub fn list_ocr_languages() -> Result<Vec<OcrLanguageInfo>, String> {
     init_mta();
-    let langs = OcrEngine::AvailableRecognizerLanguages()
-        .map_err(|e| format!("Windows.Media.Ocr unavailable: {e}"))?;
+    let langs = OcrEngine::AvailableRecognizerLanguages().map_err(|e| format!("Windows.Media.Ocr unavailable: {e}"))?;
     let count = langs
         .Size()
         .map_err(|e| format!("AvailableRecognizerLanguages::Size failed: {e}"))?;
@@ -79,11 +78,7 @@ fn create_engine(requested_lang: &str) -> Result<(OcrEngine, String, Option<Stri
 }
 
 /// Run local Windows.Media.Ocr over an already-redacted `Bgra` bitmap.
-pub fn recognize_bgra(
-    img: &Bgra,
-    preferred_lang: &str,
-    is_cancelled: &dyn Fn() -> bool,
-) -> Result<OcrReport, String> {
+pub fn recognize_bgra(img: &Bgra, preferred_lang: &str, is_cancelled: &dyn Fn() -> bool) -> Result<OcrReport, String> {
     validate_bgra_input(img.width, img.height, img.data.len())?;
     if is_cancelled() {
         return Err("OCR canceled.".into());
@@ -224,7 +219,10 @@ pub fn ocr_current_frame(
             d,
         )
     } else {
-        (wingsuit_client_core::privacy::CaptureScope::FullScreen { display: 1 }, 1)
+        (
+            wingsuit_client_core::privacy::CaptureScope::FullScreen { display: 1 },
+            1,
+        )
     };
     let di = displays
         .iter()
@@ -249,10 +247,10 @@ mod tests {
     fn render_test_bitmap(text: &str, width: u32, height: u32) -> Bgra {
         use windows::Win32::Foundation::{COLORREF, RECT};
         use windows::Win32::Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-            CreateSolidBrush, DIB_RGB_COLORS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-            DrawTextW, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FW_BOLD, FillRect,
-            GdiFlush, HGDIOBJ, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
+            DIB_RGB_COLORS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FONT_CHARSET,
+            FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FW_BOLD, FillRect, GdiFlush, HGDIOBJ,
+            SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
         };
 
         unsafe {

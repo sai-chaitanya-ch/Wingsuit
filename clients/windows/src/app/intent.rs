@@ -178,8 +178,8 @@ pub fn classify_voice_intent(raw: &str, has_active_task: bool) -> VoiceIntentKin
             return VoiceIntentKind::Correction;
         }
     }
-    if has_active_task {
-        if matches!(
+    if has_active_task
+        && (matches!(
             norm.as_str(),
             "continue"
                 | "keep going"
@@ -193,10 +193,9 @@ pub fn classify_voice_intent(raw: &str, has_active_task: bool) -> VoiceIntentKin
         ) || norm.starts_with("and then ")
             || norm.starts_with("now ")
             || norm.starts_with("also ")
-            || norm.starts_with("then ")
-        {
-            return VoiceIntentKind::Continuation;
-        }
+            || norm.starts_with("then "))
+    {
+        return VoiceIntentKind::Continuation;
     }
     VoiceIntentKind::NewTask
 }
@@ -237,22 +236,13 @@ mod tests {
             classify_voice_intent("open Notepad instead", false),
             VoiceIntentKind::Correction
         );
-        assert_eq!(
-            classify_voice_intent("continue", true),
-            VoiceIntentKind::Continuation
-        );
+        assert_eq!(classify_voice_intent("continue", true), VoiceIntentKind::Continuation);
         assert_eq!(
             classify_voice_intent("and then scroll down", true),
             VoiceIntentKind::Continuation
         );
-        assert_eq!(
-            classify_voice_intent("continue", false),
-            VoiceIntentKind::NewTask
-        );
-        assert_eq!(
-            classify_voice_intent("open YouTube", true),
-            VoiceIntentKind::NewTask
-        );
+        assert_eq!(classify_voice_intent("continue", false), VoiceIntentKind::NewTask);
+        assert_eq!(classify_voice_intent("open YouTube", true), VoiceIntentKind::NewTask);
     }
 
     #[test]
@@ -269,17 +259,38 @@ mod tests {
         };
 
         // Stale gen rejected
-        assert_eq!(q.push(mk("and then scroll down", 1, true), t0, 2), PushContinuation::Stale);
+        assert_eq!(
+            q.push(mk("and then scroll down", 1, true), t0, 2),
+            PushContinuation::Stale
+        );
         assert!(q.is_empty());
 
         // FIFO + duplicate rejection + forced drive_consented = false
-        assert_eq!(q.push(mk("and then open youtube", 2, true), t0, 2), PushContinuation::Enqueued);
-        assert_eq!(q.push(mk("  AND THEN open YouTube! ", 2, false), t0, 2), PushContinuation::Duplicate);
-        assert_eq!(q.push(mk("then scroll down", 2, false), t0, 2), PushContinuation::Enqueued);
-        assert_eq!(q.push(mk("also open gmail", 2, false), t0, 2), PushContinuation::Enqueued);
-        assert_eq!(q.push(mk("now check calendar", 2, false), t0, 2), PushContinuation::Enqueued);
+        assert_eq!(
+            q.push(mk("and then open youtube", 2, true), t0, 2),
+            PushContinuation::Enqueued
+        );
+        assert_eq!(
+            q.push(mk("  AND THEN open YouTube! ", 2, false), t0, 2),
+            PushContinuation::Duplicate
+        );
+        assert_eq!(
+            q.push(mk("then scroll down", 2, false), t0, 2),
+            PushContinuation::Enqueued
+        );
+        assert_eq!(
+            q.push(mk("also open gmail", 2, false), t0, 2),
+            PushContinuation::Enqueued
+        );
+        assert_eq!(
+            q.push(mk("now check calendar", 2, false), t0, 2),
+            PushContinuation::Enqueued
+        );
         assert_eq!(q.len(), MAX_CONTINUATIONS);
-        assert_eq!(q.push(mk("and then lock pc", 2, false), t0, 2), PushContinuation::QueueFull);
+        assert_eq!(
+            q.push(mk("and then lock pc", 2, false), t0, 2),
+            PushContinuation::QueueFull
+        );
 
         let first = q.pop_fresh(t0 + Duration::from_secs(1), 2).expect("first FIFO item");
         assert_eq!(first.text, "and then open youtube");

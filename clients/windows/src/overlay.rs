@@ -316,7 +316,9 @@ fn tokenize_draw(rest: &str) -> Vec<String> {
 }
 
 fn unquote_tok(tok: &str) -> Option<String> {
-    tok.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string)
+    tok.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .map(str::to_string)
 }
 
 fn parse_num(tok: &str) -> Option<f64> {
@@ -883,16 +885,7 @@ impl OverlayCanvas {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_arrow(
-        &mut self,
-        x1: f64,
-        y1: f64,
-        x2: f64,
-        y2: f64,
-        straight: bool,
-        stroke: f64,
-        color: [u8; 4],
-    ) {
+    pub fn draw_arrow(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, straight: bool, stroke: f64, color: [u8; 4]) {
         let dx = x2 - x1;
         let dy = y2 - y1;
         let dist = (dx * dx + dy * dy).sqrt().max(1.0);
@@ -974,7 +967,15 @@ impl OverlayCanvas {
             let ph = (f64::from(mh) + pad_y * 2.0).max(dip_to_px(22.0, self.scale));
             let lx = self.lx(gx).clamp(4.0, (f64::from(self.width) - pw - 4.0).max(4.0));
             let ly = self.ly(gy).clamp(4.0, (f64::from(self.height) - ph - 4.0).max(4.0));
-            self.draw_rounded_rect(lx, ly, pw, ph, ph * 0.42, Some(COLOR_OBSIDIAN_BG), Some((border_color, 1.4)));
+            self.draw_rounded_rect(
+                lx,
+                ly,
+                pw,
+                ph,
+                ph * 0.42,
+                Some(COLOR_OBSIDIAN_BG),
+                Some((border_color, 1.4)),
+            );
             b.draw(
                 &mut self.pixels,
                 self.width,
@@ -996,7 +997,15 @@ impl OverlayCanvas {
         let ph = (f64::from(th) + pad_y * 2.0).max(dip_to_px(22.0, self.scale));
         let lx = self.lx(gx).clamp(4.0, (f64::from(self.width) - pw - 4.0).max(4.0));
         let ly = self.ly(gy).clamp(4.0, (f64::from(self.height) - ph - 4.0).max(4.0));
-        self.draw_rounded_rect(lx, ly, pw, ph, ph * 0.42, Some(COLOR_OBSIDIAN_BG), Some((border_color, 1.4)));
+        self.draw_rounded_rect(
+            lx,
+            ly,
+            pw,
+            ph,
+            ph * 0.42,
+            Some(COLOR_OBSIDIAN_BG),
+            Some((border_color, 1.4)),
+        );
     }
 
     /// Render the full `OverlayScene` into this monitor's premultiplied BGRA buffer.
@@ -1049,7 +1058,15 @@ impl OverlayCanvas {
                     }
                 }
                 OverlayShape::Line { x1, y1, x2, y2 } => {
-                    self.draw_segment(self.lx(*x1), self.ly(*y1), self.lx(*x2), self.ly(*y2), sw, item.color, 0.95);
+                    self.draw_segment(
+                        self.lx(*x1),
+                        self.ly(*y1),
+                        self.lx(*x2),
+                        self.ly(*y2),
+                        sw,
+                        item.color,
+                        0.95,
+                    );
                 }
                 OverlayShape::Arrow {
                     x1,
@@ -1127,14 +1144,26 @@ impl OverlayCanvas {
             self.draw_ring(lx, ly, 22.0 * s, 3.0 * s, COLOR_AMBER, 0.98);
             self.draw_disc(lx, ly, 4.5 * s, COLOR_AMBER, 1.0);
             let msg = format!("Confirm: {}", anchor.summary.chars().take(68).collect::<String>());
-            self.draw_pill_label(anchor.x + 28.0 * s, anchor.y - 14.0 * s, &msg, COLOR_AMBER, &mut blitter);
+            self.draw_pill_label(
+                anchor.x + 28.0 * s,
+                anchor.y - 14.0 * s,
+                &msg,
+                COLOR_AMBER,
+                &mut blitter,
+            );
         }
 
         if let Some(cursor) = &scene.cursor {
             self.set_clip_global(cursor.clip_rect);
             self.draw_cursor_companion(self.lx(cursor.x), self.ly(cursor.y), cursor.color);
             if let Some(text) = &cursor.label {
-                self.draw_pill_label(cursor.x + 18.0 * s, cursor.y + 18.0 * s, text, cursor.color, &mut blitter);
+                self.draw_pill_label(
+                    cursor.x + 18.0 * s,
+                    cursor.y + 18.0 * s,
+                    text,
+                    cursor.color,
+                    &mut blitter,
+                );
             }
         }
 
@@ -1195,17 +1224,50 @@ mod tests {
             region: [0.0, 0.0, 1280.0, 720.0],
             frame: [1280, 720],
         };
-        let p = parse_draw_line("1", r#"point 100 200 "Click here" color=orange"#, Some(&m), None, None, 10, 1).unwrap();
-        assert!(matches!(p, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::Point { x, y, .. } if x == 100.0 && y == 200.0)));
+        let p = parse_draw_line(
+            "1",
+            r#"point 100 200 "Click here" color=orange"#,
+            Some(&m),
+            None,
+            None,
+            10,
+            1,
+        )
+        .unwrap();
+        assert!(
+            matches!(p, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::Point { x, y, .. } if x == 100.0 && y == 200.0))
+        );
 
-        let c = parse_draw_line("2", r#"circle 300 400 25 color=#34D399 @c1 keep"#, Some(&m), None, None, 10, 2).unwrap();
-        assert!(matches!(c, DrawCommand::Add(it) if it.id == "c1" && it.keep && matches!(it.shape, OverlayShape::Circle { r: 25.0, .. })));
+        let c = parse_draw_line(
+            "2",
+            r#"circle 300 400 25 color=#34D399 @c1 keep"#,
+            Some(&m),
+            None,
+            None,
+            10,
+            2,
+        )
+        .unwrap();
+        assert!(
+            matches!(c, DrawCommand::Add(it) if it.id == "c1" && it.keep && matches!(it.shape, OverlayShape::Circle { r: 25.0, .. }))
+        );
 
-        let a = parse_draw_line("3", r#"arrow 50 60 250 180 straight "Next""#, Some(&m), None, None, 10, 3).unwrap();
+        let a = parse_draw_line(
+            "3",
+            r#"arrow 50 60 250 180 straight "Next""#,
+            Some(&m),
+            None,
+            None,
+            10,
+            3,
+        )
+        .unwrap();
         assert!(matches!(a, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::Arrow { straight: true, .. })));
 
         let h = parse_draw_line("4", r#"highlight 10 20 100 50 "Target""#, Some(&m), None, None, 10, 4).unwrap();
-        assert!(matches!(h, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::Highlight { w: 100.0, h: 50.0, .. })));
+        assert!(
+            matches!(h, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::Highlight { w: 100.0, h: 50.0, .. }))
+        );
 
         let s = parse_draw_line("5", r#"step 3 120 140 "Save file""#, Some(&m), None, None, 10, 5).unwrap();
         assert!(matches!(s, DrawCommand::Add(it) if matches!(it.shape, OverlayShape::StepBadge { step: 3, .. })));
@@ -1225,7 +1287,16 @@ mod tests {
             frame: [800, 600],
         };
         for i in 0..MAX_KEPT_ITEMS {
-            let cmd = parse_draw_line(&i.to_string(), &format!("point 10 10 @k{i} keep"), Some(&m), None, None, 0, i as u64).unwrap();
+            let cmd = parse_draw_line(
+                &i.to_string(),
+                &format!("point 10 10 @k{i} keep"),
+                Some(&m),
+                None,
+                None,
+                0,
+                i as u64,
+            )
+            .unwrap();
             scene.apply(cmd).unwrap();
         }
         // Exceeding 8 kept items returns draw_limit.
@@ -1277,10 +1348,16 @@ mod tests {
         canvas.render(&scene, 0, None);
         // Inside clip: non-transparent pixel on highlight border.
         let inside_idx = (40 * 320 + 80) * 4 + 3;
-        assert!(canvas.pixels[inside_idx] > 0, "expected visible border inside Private App clip");
+        assert!(
+            canvas.pixels[inside_idx] > 0,
+            "expected visible border inside Private App clip"
+        );
         // Outside clip (x=200): MUST remain fully transparent (alpha == 0).
         let outside_idx = (40 * 320 + 200) * 4 + 3;
-        assert_eq!(canvas.pixels[outside_idx], 0, "Private App clip must prevent bleed outside target rect");
+        assert_eq!(
+            canvas.pixels[outside_idx], 0,
+            "Private App clip must prevent bleed outside target rect"
+        );
         // Empty corner: remains transparent.
         assert_eq!(canvas.pixels[3], 0);
     }
@@ -1292,7 +1369,11 @@ mod tests {
         scene.items.push_back(OverlayItem {
             id: "pt".into(),
             cmd_id: "1".into(),
-            shape: OverlayShape::Point { x: 40.0, y: 40.0, label: Some("Start".into()) },
+            shape: OverlayShape::Point {
+                x: 40.0,
+                y: 40.0,
+                label: Some("Start".into()),
+            },
             color: COLOR_CANOPY,
             stroke_width: 3.0,
             keep: true,
@@ -1303,7 +1384,12 @@ mod tests {
         scene.items.push_back(OverlayItem {
             id: "st".into(),
             cmd_id: "2".into(),
-            shape: OverlayShape::StepBadge { step: 2, x: 120.0, y: 60.0, label: Some("Click".into()) },
+            shape: OverlayShape::StepBadge {
+                step: 2,
+                x: 120.0,
+                y: 60.0,
+                label: Some("Click".into()),
+            },
             color: COLOR_CANOPY,
             stroke_width: 3.0,
             keep: true,
@@ -1314,7 +1400,14 @@ mod tests {
         scene.items.push_back(OverlayItem {
             id: "ar".into(),
             cmd_id: "3".into(),
-            shape: OverlayShape::Arrow { x1: 50.0, y1: 120.0, x2: 180.0, y2: 180.0, straight: false, label: None },
+            shape: OverlayShape::Arrow {
+                x1: 50.0,
+                y1: 120.0,
+                x2: 180.0,
+                y2: 180.0,
+                straight: false,
+                label: None,
+            },
             color: COLOR_CANOPY,
             stroke_width: 3.0,
             keep: true,
@@ -1323,7 +1416,13 @@ mod tests {
             clip_rect: None,
         });
         scene.add_ripple(250.0, 200.0, COLOR_CANOPY, 0, None);
-        scene.cursor = Some(CursorCompanion { x: 300.0, y: 80.0, label: None, color: COLOR_CANOPY, clip_rect: None });
+        scene.cursor = Some(CursorCompanion {
+            x: 300.0,
+            y: 80.0,
+            label: None,
+            color: COLOR_CANOPY,
+            clip_rect: None,
+        });
         scene.confirm_anchor = Some(ConfirmAnchor {
             confirm_id: "cf1".into(),
             x: 200.0,

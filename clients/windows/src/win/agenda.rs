@@ -239,7 +239,8 @@ pub fn refresh_cached_agenda() -> Result<AgendaSnapshot, String> {
 /// Format a crisp spoken/toast summary for voice queries like "Check my calendar".
 pub fn spoken_summary(snap: &AgendaSnapshot) -> String {
     if !snap.calendar_configured {
-        return "Google Calendar is not connected yet. Add your secret .ics URL in Settings → Connected Accounts.".into();
+        return "Google Calendar is not connected yet. Add your secret .ics URL in Settings → Connected Accounts."
+            .into();
     }
     if snap.events.is_empty() {
         return "You have no upcoming calendar events cached right now.".into();

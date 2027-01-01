@@ -11,7 +11,9 @@ use windows::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_PU
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{HSTRING, PCWSTR};
 
-use crate::tts::{SpeakRequest, TtsBackend, TtsController, TtsEvent, VoiceInfo, clamp_rate, clamp_volume, resolve_voice};
+use crate::tts::{
+    SpeakRequest, TtsBackend, TtsController, TtsEvent, VoiceInfo, clamp_rate, clamp_volume, resolve_voice,
+};
 
 /// Immediately stop any `PlaySoundW` audio playing in this process.
 pub fn purge_audio() {
@@ -33,8 +35,7 @@ pub fn list_installed_voices() -> Result<Vec<VoiceInfo>, String> {
         .map(|s| s.to_string())
         .unwrap_or_default();
 
-    let all = SpeechSynthesizer::AllVoices()
-        .map_err(|e| format!("SpeechSynthesizer::AllVoices failed: {e}"))?;
+    let all = SpeechSynthesizer::AllVoices().map_err(|e| format!("SpeechSynthesizer::AllVoices failed: {e}"))?;
     let count = all.Size().map_err(|e| format!("AllVoices::Size failed: {e}"))?;
     let mut voices = Vec::with_capacity(count as usize);
     for i in 0..count {
@@ -125,9 +126,7 @@ pub fn synthesize_wav(
         return Ok((Vec::new(), resolved.voice, resolved.warning));
     }
 
-    let stream = op
-        .GetResults()
-        .map_err(|e| format!("GetResults failed: {e}"))?;
+    let stream = op.GetResults().map_err(|e| format!("GetResults failed: {e}"))?;
     let size = stream.Size().map_err(|e| format!("Stream size failed: {e}"))?;
     if size == 0 || size > 64 * 1024 * 1024 {
         return Err("Synthesized audio stream was empty or unexpectedly large.".into());
@@ -135,8 +134,8 @@ pub fn synthesize_wav(
     let input = stream
         .GetInputStreamAt(0)
         .map_err(|e| format!("GetInputStreamAt failed: {e}"))?;
-    let reader = DataReader::CreateDataReader(&input)
-        .map_err(|e| format!("DataReader::CreateDataReader failed: {e}"))?;
+    let reader =
+        DataReader::CreateDataReader(&input).map_err(|e| format!("DataReader::CreateDataReader failed: {e}"))?;
     let load_op = reader
         .LoadAsync(size as u32)
         .map_err(|e| format!("DataReader::LoadAsync failed: {e}"))?;
@@ -327,11 +326,7 @@ pub fn start_controller_with_level(
     on_event: Arc<dyn Fn(TtsEvent) + Send + Sync>,
     on_level: Option<Arc<dyn Fn(f32) + Send + Sync>>,
 ) -> TtsController {
-    TtsController::start(
-        Box::new(WinRtTtsBackend { on_level }),
-        Arc::new(purge_audio),
-        on_event,
-    )
+    TtsController::start(Box::new(WinRtTtsBackend { on_level }), Arc::new(purge_audio), on_event)
 }
 
 /// Start the process's native WinRT TTS controller.
@@ -347,8 +342,8 @@ mod tests {
     fn winrt_enumerates_voices_and_synthesizes_valid_wav() {
         let voices = list_installed_voices().expect("enumerate OneCore voices");
         assert!(!voices.is_empty(), "expected at least one Windows OneCore voice");
-        let (wav, voice, _warning) = synthesize_wav("Wingsuit voice check.", "", "en", 1.0, 80, &|| false)
-            .expect("synthesize WAV");
+        let (wav, voice, _warning) =
+            synthesize_wav("Wingsuit voice check.", "", "en", 1.0, 80, &|| false).expect("synthesize WAV");
         assert!(wav.len() > 1000, "expected real WAV bytes, got {}", wav.len());
         assert_eq!(&wav[0..4], b"RIFF", "expected RIFF header");
         assert_eq!(&wav[8..12], b"WAVE", "expected WAVE header");
@@ -358,11 +353,9 @@ mod tests {
     #[test]
     fn winrt_missing_hindi_voice_falls_back_with_warning() {
         let voices = list_installed_voices().expect("enumerate OneCore voices");
-        let has_hi = voices
-            .iter()
-            .any(|v| v.language.to_ascii_lowercase().starts_with("hi"));
-        let (wav, _voice, warning) = synthesize_wav("Namaste", "", "hi-Latn", 1.0, 50, &|| false)
-            .expect("synthesize fallback WAV");
+        let has_hi = voices.iter().any(|v| v.language.to_ascii_lowercase().starts_with("hi"));
+        let (wav, _voice, warning) =
+            synthesize_wav("Namaste", "", "hi-Latn", 1.0, 50, &|| false).expect("synthesize fallback WAV");
         assert!(!wav.is_empty());
         if !has_hi {
             assert!(
@@ -409,16 +402,19 @@ mod tests {
         let sil_env = extract_wav_rms_envelope(&silence, 33);
         assert!(!sil_env.is_empty() && sil_env.iter().all(|&v| v == 0.0));
 
-        let tone: Vec<i16> = (0..3200)
-            .map(|i| ((i as f32 * 0.2).sin() * 12000.0) as i16)
-            .collect();
+        let tone: Vec<i16> = (0..3200).map(|i| ((i as f32 * 0.2).sin() * 12000.0) as i16).collect();
         let tone_env = extract_wav_rms_envelope(&make_pcm16_wav(&tone, 16000), 33);
-        assert!(tone_env.iter().any(|&v| v > 0.3), "expected real tone RMS > 0.3, got {tone_env:?}");
+        assert!(
+            tone_env.iter().any(|&v| v > 0.3),
+            "expected real tone RMS > 0.3, got {tone_env:?}"
+        );
 
-        let (wav, _, _) = synthesize_wav("Hello Wingsuit", "", "en", 1.0, 90, &|| false)
-            .expect("synthesize WAV");
+        let (wav, _, _) = synthesize_wav("Hello Wingsuit", "", "en", 1.0, 90, &|| false).expect("synthesize WAV");
         let real_env = extract_wav_rms_envelope(&wav, 33);
-        assert!(!real_env.is_empty(), "expected non-empty RMS envelope from real WinRT WAV");
+        assert!(
+            !real_env.is_empty(),
+            "expected non-empty RMS envelope from real WinRT WAV"
+        );
         assert!(
             real_env.iter().copied().fold(0.0f32, f32::max) > 0.05,
             "expected audible speech peak in WinRT WAV envelope"

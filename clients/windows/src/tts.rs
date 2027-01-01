@@ -128,7 +128,10 @@ pub fn resolve_voice(voices: &[VoiceInfo], preferred_id: &str, language_hint: &s
             } else {
                 None
             };
-            return Ok(ResolvedVoice { voice: v.clone(), warning });
+            return Ok(ResolvedVoice {
+                voice: v.clone(),
+                warning,
+            });
         }
         let label = match lang.as_str() {
             "hi" => "Hindi (hi)",
@@ -179,7 +182,11 @@ pub trait TtsBackend: Send + 'static {
     /// - `Ok(true)` if playback finished naturally
     /// - `Ok(false)` if cancelled early
     /// - `Err(msg)` on error
-    fn speak(&mut self, req: &SpeakRequest, is_cancelled: &dyn Fn() -> bool) -> Result<(Option<String>, Option<String>, bool), String>;
+    fn speak(
+        &mut self,
+        req: &SpeakRequest,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Option<String>, Option<String>, bool), String>;
     /// Immediately abort any active playback (safe to call from any thread).
     fn purge(&self);
 }
@@ -492,7 +499,11 @@ mod tests {
         ctrl.speak("Second message", "id-heera", "en", 1.1, 80);
         for _ in 0..40 {
             if ctrl.current_state() == TtsState::Idle
-                && events.lock().unwrap().iter().any(|e| e.voice.as_deref() == Some("Microsoft Heera"))
+                && events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e.voice.as_deref() == Some("Microsoft Heera"))
             {
                 break;
             }
@@ -527,6 +538,9 @@ mod tests {
         }
         assert_eq!(ctrl.current_state(), TtsState::Error);
         let evs = events.lock().unwrap();
-        assert_eq!(evs.last().unwrap().error.as_deref(), Some("No Windows speech voices are installed."));
+        assert_eq!(
+            evs.last().unwrap().error.as_deref(),
+            Some("No Windows speech voices are installed.")
+        );
     }
 }

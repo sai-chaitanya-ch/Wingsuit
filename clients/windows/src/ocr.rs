@@ -356,10 +356,7 @@ pub struct OcrCache {
 impl OcrCache {
     pub fn get_if_fresh(&self, scope_key: &str, hash: u64, now_ms: u64, ttl_ms: u64) -> Option<&OcrReport> {
         let report = self.report.as_ref()?;
-        if self.scope_key == scope_key
-            && self.hash == hash
-            && now_ms.saturating_sub(self.created_at_ms) <= ttl_ms
-        {
+        if self.scope_key == scope_key && self.hash == hash && now_ms.saturating_sub(self.created_at_ms) <= ttl_ms {
             Some(report)
         } else {
             None
@@ -429,8 +426,7 @@ fn rect_contains_point(rect: [i64; 4], x: f64, y: f64) -> bool {
 }
 
 fn phrase_ends_sentence(text: &str) -> bool {
-    text.trim_end()
-        .ends_with([':', '.', ';', ',', '!', '?'])
+    text.trim_end().ends_with([':', '.', ';', ',', '!', '?'])
 }
 
 fn group_ocr_phrases(safe_words: &[OcrWordItem]) -> Vec<(String, f64, f64, f64, f64)> {
@@ -502,7 +498,12 @@ pub fn ocr_words_to_ax_nodes(
             enabled: true,
             secure: false,
             owner: Some(target),
-            rect: [x.round() as i64, y.round() as i64, w.round().max(1.0) as i64, h.round().max(1.0) as i64],
+            rect: [
+                x.round() as i64,
+                y.round() as i64,
+                w.round().max(1.0) as i64,
+                h.round().max(1.0) as i64,
+            ],
             dialog: false,
             children: Vec::new(),
         });
@@ -540,7 +541,10 @@ pub fn ocr_words_to_elements(
         if cx < 0 || cy < 0 || cx >= fw || cy >= fh {
             continue;
         }
-        if existing_rects.iter().any(|r| rect_contains_point(*r, cx as f64, cy as f64)) {
+        if existing_rects
+            .iter()
+            .any(|r| rect_contains_point(*r, cx as f64, cy as f64))
+        {
             continue;
         }
         let idx = out.len() + 1;
@@ -565,11 +569,7 @@ pub fn ocr_words_to_elements(
 
 /// Format a compact, deduplicated on-device OCR text summary for Live understanding,
 /// strictly dropping any word intersecting masked/password regions first.
-pub fn format_ocr_live_context_safe(
-    report: &OcrReport,
-    masked_rects: &[[f64; 4]],
-    max_chars: usize,
-) -> Option<String> {
+pub fn format_ocr_live_context_safe(report: &OcrReport, masked_rects: &[[f64; 4]], max_chars: usize) -> Option<String> {
     if !masked_rects.is_empty() {
         let safe = filter_redacted_rects(report.words.clone(), masked_rects);
         let joined = safe.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -799,7 +799,10 @@ mod tests {
         };
         let safe_ctx = format_ocr_live_context_safe(&report, &masked_pwd, 420).unwrap();
         assert!(safe_ctx.contains("Export PDF"), "{safe_ctx}");
-        assert!(!safe_ctx.contains("TopSecretPw"), "password leaked into OCR context: {safe_ctx}");
+        assert!(
+            !safe_ctx.contains("TopSecretPw"),
+            "password leaked into OCR context: {safe_ctx}"
+        );
     }
 
     #[test]
@@ -820,18 +823,37 @@ mod tests {
         // Dense paragraph line starting with "COURSE DESCRIPTION:" at y=360.
         words.push(word("COURSE", 120.0, 360.0, 72.0, 20.0));
         words.push(word("DESCRIPTION:", 198.0, 360.0, 122.0, 20.0));
-        for (idx, tok) in ["This", "course", "provides", "a", "detailed", "discussion", "on", "Cloud"].iter().enumerate() {
+        for (idx, tok) in [
+            "This",
+            "course",
+            "provides",
+            "a",
+            "detailed",
+            "discussion",
+            "on",
+            "Cloud",
+        ]
+        .iter()
+        .enumerate()
+        {
             words.push(word(tok, 330.0 + (idx as f64) * 70.0, 360.0, 56.0, 20.0));
         }
 
         let els = ocr_words_to_elements(&words, [1280, 720], &[], &[]);
         let heading = els
             .iter()
-            .find(|e| e.title.as_deref().is_some_and(|t| t.to_ascii_lowercase().contains("description")))
+            .find(|e| {
+                e.title
+                    .as_deref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains("description"))
+            })
             .expect("COURSE DESCRIPTION: must not be truncated or dropped");
         assert_eq!(heading.title.as_deref(), Some("COURSE DESCRIPTION:"));
         let cx = heading.x + heading.w / 2;
-        assert!((120..=320).contains(&cx), "bounding box center drifted onto paragraph body: cx={cx}");
+        assert!(
+            (120..=320).contains(&cx),
+            "bounding box center drifted onto paragraph body: cx={cx}"
+        );
         assert_eq!(heading.y, 360);
     }
 }

@@ -578,6 +578,7 @@ impl Capture for X11Capture {
             width: canvas.width,
             height: canvas.height,
             owner,
+            redacted_rects: Vec::new(),
         })
     }
 }

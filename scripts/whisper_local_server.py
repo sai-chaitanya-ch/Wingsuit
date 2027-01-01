@@ -20,7 +20,6 @@ import threading
 import time
 import wave
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
@@ -74,7 +73,10 @@ def _get_model() -> WhisperModel:
     with _LOAD_LOCK:
         if _MODEL is not None:
             return _MODEL
-        print(f"[whisper-local] Loading faster-whisper '{MODEL_NAME}' ({COMPUTE_TYPE}, threads={CPU_THREADS})...", flush=True)
+        print(
+            f"[whisper-local] Loading faster-whisper '{MODEL_NAME}' ({COMPUTE_TYPE}, threads={CPU_THREADS})...",
+            flush=True,
+        )
         t0 = time.perf_counter()
         try:
             # Fast offline path: skip Hugging Face Hub network metadata checks.
@@ -304,13 +306,25 @@ async def transcriptions(request: Request) -> JSONResponse:
         return JSONResponse({"error": "missing 'file'"}, status_code=400)
     raw = await upload.read()
     lang_raw = str(form.get("language") or "").strip().lower()
-    lang = None if lang_raw in ("", "auto", "detect") else ("en" if lang_raw in ("en", "en-us", "en-gb", "en-in") else ("hi" if lang_raw.startswith("hi") else lang_raw[:2]))
+    lang = (
+        None
+        if lang_raw in ("", "auto", "detect")
+        else (
+            "en"
+            if lang_raw in ("en", "en-us", "en-gb", "en-in")
+            else ("hi" if lang_raw.startswith("hi") else lang_raw[:2])
+        )
+    )
     initial_prompt = None
     if lang_raw in ("hi-latn", "hinglish"):
         lang = "hi"
-        initial_prompt = "Transcribe in Roman Hinglish or English. Examples: open YouTube on Brave, notepad kholo, ruko."
+        initial_prompt = (
+            "Transcribe in Roman Hinglish or English. Examples: open YouTube on Brave, notepad kholo, ruko."
+        )
     elif lang == "en":
-        initial_prompt = "Wingsuit, hey buddy, YouTube, Brave, Chrome, Edge, WhatsApp, Instagram, Gmail, Notepad, Wi-Fi."
+        initial_prompt = (
+            "Wingsuit, hey buddy, YouTube, Brave, Chrome, Edge, WhatsApp, Instagram, Gmail, Notepad, Wi-Fi."
+        )
 
     _bump_stat("requests")
     audio, _sr = _wav_bytes_to_float32(raw)
@@ -341,7 +355,10 @@ async def transcriptions(request: Request) -> JSONResponse:
     _bump_stat("transcribed")
     text = await asyncio.to_thread(_run_model, speech, lang, initial_prompt)
     ms = (time.perf_counter() - t0) * 1000.0
-    print(f"[whisper-local] {ms:.0f}ms lang={lang or 'auto'} peak={peak:.3f} speech={speech.size/16000:.2f}s text={text!r}", flush=True)
+    print(
+        f"[whisper-local] {ms:.0f}ms lang={lang or 'auto'} peak={peak:.3f} speech={speech.size / 16000:.2f}s text={text!r}",
+        flush=True,
+    )
     return JSONResponse({"text": text})
 
 

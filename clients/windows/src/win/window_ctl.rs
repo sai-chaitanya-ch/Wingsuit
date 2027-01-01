@@ -42,8 +42,7 @@ fn find_target_window(exe_name: &str) -> Result<HWND, String> {
 /// Apply a safe Win32 window action (`focus`, `minimize`, `maximize`, `restore`, `snap_left`, `snap_right`, `close`).
 /// Note: callers MUST obtain explicit user confirmation before passing `WindowOp::Close`.
 pub fn execute(app: &str, op: WindowOp) -> Result<String, String> {
-    let (canonical, exe) = resolve_app_exe(app)
-        .ok_or_else(|| format!("Unsupported window control app '{app}'."))?;
+    let (canonical, exe) = resolve_app_exe(app).ok_or_else(|| format!("Unsupported window control app '{app}'."))?;
     let hwnd = find_target_window(exe)?;
 
     match op {
@@ -62,7 +61,9 @@ pub fn execute(app: &str, op: WindowOp) -> Result<String, String> {
                 PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0))
                     .map_err(|e| format!("Windows refused close request: {e}"))?;
             }
-            Ok(format!("Sent polite close request to {canonical} (unsaved-work prompts preserved)."))
+            Ok(format!(
+                "Sent polite close request to {canonical} (unsaved-work prompts preserved)."
+            ))
         }
         WindowOp::Minimize => {
             let ok = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) }.as_bool();

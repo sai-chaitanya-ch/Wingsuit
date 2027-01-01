@@ -74,7 +74,10 @@ fn session_manager() -> Result<GlobalSystemMediaTransportControlsSessionManager,
 pub fn current_session() -> Option<MediaInfo> {
     let mgr = session_manager().ok()?;
     let session = mgr.GetCurrentSession().ok()?;
-    let app_id = session.SourceAppUserModelId().map(|s| short_app(&s.to_string())).unwrap_or_else(|_| "media player".into());
+    let app_id = session
+        .SourceAppUserModelId()
+        .map(|s| short_app(&s.to_string()))
+        .unwrap_or_else(|_| "media player".into());
     let status = session
         .GetPlaybackInfo()
         .and_then(|info| info.PlaybackStatus())
@@ -127,10 +130,7 @@ pub fn control(cmd: MediaCmd) -> Result<String, String> {
             .SourceAppUserModelId()
             .map(|s| short_app(&s.to_string()))
             .unwrap_or_else(|_| "media player".into());
-        let status = session
-            .GetPlaybackInfo()
-            .and_then(|info| info.PlaybackStatus())
-            .ok();
+        let status = session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).ok();
         let track = session
             .TryGetMediaPropertiesAsync()
             .and_then(|op| op.join())
@@ -154,7 +154,10 @@ pub fn control(cmd: MediaCmd) -> Result<String, String> {
         let ok = match cmd {
             MediaCmd::Play => session.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false),
             MediaCmd::Pause => session.TryPauseAsync().and_then(|op| op.join()).unwrap_or(false),
-            MediaCmd::Toggle => session.TryTogglePlayPauseAsync().and_then(|op| op.join()).unwrap_or(false),
+            MediaCmd::Toggle => session
+                .TryTogglePlayPauseAsync()
+                .and_then(|op| op.join())
+                .unwrap_or(false),
             MediaCmd::Next => session.TrySkipNextAsync().and_then(|op| op.join()).unwrap_or(false),
             MediaCmd::Previous => session.TrySkipPreviousAsync().and_then(|op| op.join()).unwrap_or(false),
         };

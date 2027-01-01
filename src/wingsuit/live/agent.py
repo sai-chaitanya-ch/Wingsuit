@@ -669,7 +669,9 @@ class LiveAgent:
         from .resolve import ocr_context_from_elements
 
         # Prefer fresh OCR elements observed on the resolver's latest ax.query.
-        resolver_ocr = str(getattr(self.resolver, "last_ocr_text", "") or "").strip() if getattr(self, "resolver", None) else ""
+        resolver_ocr = (
+            str(getattr(self.resolver, "last_ocr_text", "") or "").strip() if getattr(self, "resolver", None) else ""
+        )
         if resolver_ocr:
             return resolver_ocr[:420]
         buffered = str(getattr(self, "_last_ocr_context", "") or "").strip()

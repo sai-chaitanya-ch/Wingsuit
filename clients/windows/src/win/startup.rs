@@ -310,10 +310,12 @@ pub fn probe_http(host: &str, port: u16, path: &str, timeout_ms: u64) -> Option<
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(timeout_ms)));
-    let clean_path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
-    let req = format!(
-        "GET {clean_path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let clean_path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
+    let req = format!("GET {clean_path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).ok()?;
     let mut buf = [0u8; 64];
     let n = stream.read(&mut buf).ok()?;
@@ -406,11 +408,18 @@ pub fn statuses() -> Vec<ServiceStatus> {
 pub fn start_task(task: &StartupTask) -> Result<String, String> {
     if task.health_port > 0 {
         if let Some(ms) = probe_port(
-            if task.health_host.is_empty() { "127.0.0.1" } else { &task.health_host },
+            if task.health_host.is_empty() {
+                "127.0.0.1"
+            } else {
+                &task.health_host
+            },
             task.health_port,
             200,
         ) {
-            return Ok(format!("{} already running on :{} ({ms}ms)", task.name, task.health_port));
+            return Ok(format!(
+                "{} already running on :{} ({ms}ms)",
+                task.name, task.health_port
+            ));
         }
     }
     let cmd_str = task.command.trim();
@@ -442,7 +451,10 @@ pub fn start_task(task: &StartupTask) -> Result<String, String> {
         .map_err(|e| format!("Failed to start '{}': {e}", task.name))?;
     let pid = child.id();
     let mut logs = VecDeque::new();
-    push_log(&mut logs, format!("Started PID {pid}: {cmd_str} {}", task.args.join(" ")));
+    push_log(
+        &mut logs,
+        format!("Started PID {pid}: {cmd_str} {}", task.args.join(" ")),
+    );
     let mut map = procs().lock().unwrap_or_else(|e| e.into_inner());
     map.insert(
         task.id.clone(),
@@ -560,7 +572,9 @@ mod tests {
     fn rejects_shell_injection_in_startup_commands() {
         assert!(validate_shell_command_and_args("omniroute", &[]).is_ok());
         assert!(validate_shell_command_and_args("ollama", &["serve".into()]).is_ok());
-        assert!(validate_shell_command_and_args(r"d:\Temp\Projects\Wingsuit\scripts\start-whisper-local.cmd", &[]).is_ok());
+        assert!(
+            validate_shell_command_and_args(r"d:\Temp\Projects\Wingsuit\scripts\start-whisper-local.cmd", &[]).is_ok()
+        );
         assert!(validate_shell_command_and_args("omniroute & calc.exe", &[]).is_err());
         assert!(validate_shell_command_and_args("omniroute", &["serve|whoami".into()]).is_err());
         assert!(validate_shell_command_and_args("omniroute%PATH%", &[]).is_err());

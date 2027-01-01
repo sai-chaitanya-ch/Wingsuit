@@ -831,10 +831,7 @@ impl SharedControls {
     }
 
     pub fn clear_continuations(&self) {
-        self.continuation_q
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.continuation_q.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     pub fn push_live_audio(&self, pcm: Vec<u8>) {
         if self.live_mic_muted.load(Ordering::SeqCst) || pcm.is_empty() {
@@ -1093,7 +1090,11 @@ impl WorkerHandle {
             UiCommand::LiveSetMuted { muted } => {
                 self.shared.live_mic_muted.store(muted, Ordering::SeqCst);
                 if muted {
-                    self.shared.live_audio_q.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    self.shared
+                        .live_audio_q
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clear();
                 }
             }
             UiCommand::LiveSetObserveScreen { enabled } => {
@@ -1219,8 +1220,8 @@ where
         });
         std::thread::Builder::new()
             .name("wingsuit-whisper-init".into())
-            .spawn(move || {
-                match win::whisper_supervisor::ensure_ready(&base_url, Duration::from_secs(30)) {
+            .spawn(
+                move || match win::whisper_supervisor::ensure_ready(&base_url, Duration::from_secs(30)) {
                     Ok(()) => {
                         ctl_bg.set_engine_unavailable(None);
                         ctl_bg.set_enabled(true);
@@ -1237,8 +1238,8 @@ where
                         });
                         notify_bg(UiEvent::ErrorToast { message: err });
                     }
-                }
-            })
+                },
+            )
             .ok();
     } else {
         ctl.set_engine_unavailable(None);
@@ -1998,12 +1999,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     let next_tts_voice = requested_tts_voice
                         .map(|s| s.trim().to_string())
                         .unwrap_or_else(|| prev_cfg.tts_voice.clone());
-                    let next_tts_rate_pct = config::clamp_tts_rate_pct(
-                        requested_tts_rate_pct.unwrap_or(prev_cfg.tts_rate_pct),
-                    );
-                    let next_tts_volume = config::clamp_tts_volume(
-                        requested_tts_volume.unwrap_or(prev_cfg.tts_volume),
-                    );
+                    let next_tts_rate_pct =
+                        config::clamp_tts_rate_pct(requested_tts_rate_pct.unwrap_or(prev_cfg.tts_rate_pct));
+                    let next_tts_volume = config::clamp_tts_volume(requested_tts_volume.unwrap_or(prev_cfg.tts_volume));
                     if !speech_output {
                         shared_w.stop_speech();
                     }
@@ -2176,8 +2174,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         .or_else(|| resolve_local_vendor_base_url(&target_vendor, &cfg))
                         .unwrap_or_else(|| resolve_compat_base_url(None));
                     let key_val = if target_vendor == "omniroute" {
-                        creds::value_for("OMNIROUTE_API_KEY")
-                            .or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
+                        creds::value_for("OMNIROUTE_API_KEY").or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
                     } else {
                         vendor_key_account(&target_vendor).and_then(creds::value_for)
                     };
@@ -2286,7 +2283,11 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     write_windows_readiness(
                         &saved_cfg,
                         uia_ready,
-                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        if brain_hold.is_some() {
+                            "connected"
+                        } else {
+                            "unreachable"
+                        },
                         &shared_w.get_hotkeys_state(),
                     );
                     notify(UiEvent::SettingsSaved {
@@ -2324,7 +2325,11 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     write_windows_readiness(
                         &saved_cfg,
                         uia_ready,
-                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        if brain_hold.is_some() {
+                            "connected"
+                        } else {
+                            "unreachable"
+                        },
                         &shared_w.get_hotkeys_state(),
                     );
                     notify(UiEvent::SettingsSaved {
@@ -2365,7 +2370,11 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     write_windows_readiness(
                         &cfg,
                         uia_ready,
-                        if brain_hold.is_some() { "connected" } else { "unreachable" },
+                        if brain_hold.is_some() {
+                            "connected"
+                        } else {
+                            "unreachable"
+                        },
                         &shared_w.get_hotkeys_state(),
                     );
                     notify(load_notes_and_memory_event(if err.is_some() {
@@ -2956,13 +2965,8 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     } else {
                         mode
                     };
-                    let routing_hint = dispatch_local_router(
-                        request_id,
-                        &text,
-                        &effective_mode,
-                        target_app.as_deref(),
-                        &notify,
-                    );
+                    let routing_hint =
+                        dispatch_local_router(request_id, &text, &effective_mode, target_app.as_deref(), &notify);
                     if let Some(hint) = routing_hint
                         && !running_w.load(Ordering::SeqCst)
                     {
@@ -3145,9 +3149,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         }
                         match crate::routing::strip_wake_phrase(&out.text, &phrase_owned) {
                             crate::routing::WakeParse::NotWake => {
-                                if after_barge_in
-                                    && super::intent::is_routable_post_barge_in_text(&out.text)
-                                {
+                                if after_barge_in && super::intent::is_routable_post_barge_in_text(&out.text) {
                                     shared_probe.intent_fence.bump();
                                     shared_probe.stop_speech();
                                     // Un-waked post-barge-in dictation never escalates Drive consent
@@ -3233,11 +3235,7 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                     } else {
                         None
                     };
-                    let effective_mode = if is_guide_intent {
-                        "guide".to_string()
-                    } else {
-                        mode
-                    };
+                    let effective_mode = if is_guide_intent { "guide".to_string() } else { mode };
                     if out.is_stop {
                         shared_w.intent_fence.bump();
                         shared_w.clear_pending_steer();
@@ -3260,13 +3258,9 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         && !running_w.load(Ordering::SeqCst)
                     {
                         shared_w.intent_fence.bump();
-                        if let Some(hint) = dispatch_local_router(
-                            None,
-                            &text,
-                            &effective_mode,
-                            target_app.as_deref(),
-                            &notify,
-                        ) {
+                        if let Some(hint) =
+                            dispatch_local_router(None, &text, &effective_mode, target_app.as_deref(), &notify)
+                        {
                             run_task_loop(
                                 &text,
                                 &effective_mode,
@@ -3302,13 +3296,8 @@ pub fn spawn(notify: impl Fn(UiEvent) + Send + Sync + 'static) -> WorkerHandle {
                         continue;
                     }
                     shared_w.intent_fence.bump();
-                    let Some(routing_hint) = dispatch_local_router(
-                        None,
-                        &text,
-                        &mode,
-                        target_app.as_deref(),
-                        &notify,
-                    ) else {
+                    let Some(routing_hint) = dispatch_local_router(None, &text, &mode, target_app.as_deref(), &notify)
+                    else {
                         continue;
                     };
                     run_task_loop(
@@ -3446,13 +3435,11 @@ pub fn live_provider_meta(spec: &str) -> Option<LiveProviderMeta> {
             key_account: "GEMINI_API_KEY",
             label: "Gemini Live",
         }),
-        "gemini" if model.starts_with("gemini-live") || model.starts_with("gemini-4-live") => {
-            Some(LiveProviderMeta {
-                vendor: "gemini",
-                key_account: "GEMINI_API_KEY",
-                label: "Gemini Live",
-            })
-        }
+        "gemini" if model.starts_with("gemini-live") || model.starts_with("gemini-4-live") => Some(LiveProviderMeta {
+            vendor: "gemini",
+            key_account: "GEMINI_API_KEY",
+            label: "Gemini Live",
+        }),
         "openai-realtime" | "realtime" => Some(LiveProviderMeta {
             vendor: "openai",
             key_account: "OPENAI_API_KEY",
@@ -3559,13 +3546,7 @@ fn run_task_loop(
                 format!("Redirecting: {}", steer.text)
             },
         });
-        match dispatch_local_router_detailed(
-            None,
-            &steer.text,
-            &next_mode,
-            next_target.as_deref(),
-            notify,
-        ) {
+        match dispatch_local_router_detailed(None, &steer.text, &next_mode, next_target.as_deref(), notify) {
             LocalRouteOutcome::PassToAgent { hint: next_hint, .. } => {
                 text = steer.text;
                 mode = next_mode;
@@ -3721,20 +3702,21 @@ fn run_live_session(
         return Err("Background mode needs a target app selected.".into());
     }
 
-    let emit_status = |phase: &str, active: bool, fps: Option<f64>, rate: Option<u32>, attempt: u32, err: Option<String>| {
-        notify(UiEvent::LiveStatusChanged {
-            phase: phase.into(),
-            provider: live_spec.into(),
-            active,
-            muted: shared.live_mic_muted.load(Ordering::SeqCst),
-            observing: shared.live_observe_screen.load(Ordering::SeqCst),
-            speak,
-            fps,
-            audio_rate: rate,
-            reconnect_attempt: attempt,
-            error: err,
-        });
-    };
+    let emit_status =
+        |phase: &str, active: bool, fps: Option<f64>, rate: Option<u32>, attempt: u32, err: Option<String>| {
+            notify(UiEvent::LiveStatusChanged {
+                phase: phase.into(),
+                provider: live_spec.into(),
+                active,
+                muted: shared.live_mic_muted.load(Ordering::SeqCst),
+                observing: shared.live_observe_screen.load(Ordering::SeqCst),
+                speak,
+                fps,
+                audio_rate: rate,
+                reconnect_attempt: attempt,
+                error: err,
+            });
+        };
 
     emit_status("connecting", false, None, None, 0, None);
     ensure_brain(brain_hold, notify)?;
@@ -3763,8 +3745,7 @@ fn run_live_session(
                 prompt: prompt.to_string(),
             });
             loop {
-                if shared_d.live_stop_requested.load(Ordering::SeqCst)
-                    || shared_d.stop_requested.load(Ordering::SeqCst)
+                if shared_d.live_stop_requested.load(Ordering::SeqCst) || shared_d.stop_requested.load(Ordering::SeqCst)
                 {
                     return None;
                 }
@@ -3815,7 +3796,12 @@ fn run_live_session(
         let transport = match WsTransport::connect(&brain_url, Duration::from_secs(10)) {
             Ok(t) => t,
             Err(e) => {
-                if should_reconnect_live(&e, shared.live_stop_requested.load(Ordering::SeqCst), attempt, MAX_LIVE_RECONNECTS) {
+                if should_reconnect_live(
+                    &e,
+                    shared.live_stop_requested.load(Ordering::SeqCst),
+                    attempt,
+                    MAX_LIVE_RECONNECTS,
+                ) {
                     attempt += 1;
                     emit_status("reconnecting", false, None, None, attempt, Some(e));
                     std::thread::sleep(Duration::from_secs(1u64 << (attempt - 1)));
@@ -3901,14 +3887,11 @@ fn run_live_session(
             }));
         }
         client.set_confirm_preview_handler(Box::new(move |req, preview| {
-            if shared_c.live_stop_requested.load(Ordering::SeqCst)
-                || shared_c.stop_requested.load(Ordering::SeqCst)
-            {
+            if shared_c.live_stop_requested.load(Ordering::SeqCst) || shared_c.stop_requested.load(Ordering::SeqCst) {
                 return false;
             }
-            let preview_data_url = preview.and_then(|(jpeg_bytes, tx, ty)| {
-                build_confirm_preview_data_url(jpeg_bytes, *tx, *ty)
-            });
+            let preview_data_url =
+                preview.and_then(|(jpeg_bytes, tx, ty)| build_confirm_preview_data_url(jpeg_bytes, *tx, *ty));
             let (tx, rx) = mpsc::channel::<bool>();
             *shared_c.pending_confirm.lock().unwrap_or_else(|e| e.into_inner()) = Some((req.confirm_id.clone(), tx));
             notify_c(UiEvent::ConfirmNeeded {
@@ -4189,7 +4172,12 @@ fn run_live_session(
             emit_status("stopped", false, None, None, 0, None);
             return Ok(());
         };
-        if should_reconnect_live(&err, shared.live_stop_requested.load(Ordering::SeqCst), attempt, MAX_LIVE_RECONNECTS) {
+        if should_reconnect_live(
+            &err,
+            shared.live_stop_requested.load(Ordering::SeqCst),
+            attempt,
+            MAX_LIVE_RECONNECTS,
+        ) {
             attempt += 1;
             emit_status("reconnecting", false, None, None, attempt, Some(err));
             std::thread::sleep(Duration::from_secs(1u64 << (attempt - 1)));
@@ -4199,10 +4187,7 @@ fn run_live_session(
     }
 }
 
-fn emit_startup_dashboard(
-    notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>,
-    message: Option<String>,
-) {
+fn emit_startup_dashboard(notify: &Arc<impl Fn(UiEvent) + Send + Sync + 'static>, message: Option<String>) {
     let sequence = win::startup::load_sequence();
     let services = win::startup::statuses();
     let wifi = win::wifi::check_status();
@@ -4286,12 +4271,10 @@ fn dispatch_local_router_detailed(
                 });
                 (reason.to_string(), true)
             }
-            win::quick_ctl::QuickIntent::PcControl { action } => {
-                match win::quick_ctl::execute_pc_control(action) {
-                    Ok(status) => (status, true),
-                    Err(e) => (e, false),
-                }
-            }
+            win::quick_ctl::QuickIntent::PcControl { action } => match win::quick_ctl::execute_pc_control(action) {
+                Ok(status) => (status, true),
+                Err(e) => (e, false),
+            },
             win::quick_ctl::QuickIntent::WindowControl { op, app } => {
                 match win::quick_ctl::execute_window_control(op, &app) {
                     Ok(status) => (status, true),
@@ -4341,10 +4324,7 @@ fn dispatch_local_router_detailed(
     let app_cfg = load_app_config();
     let session = crate::routing::SessionContext {
         mode: mode.to_string(),
-        target_app: target_app
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
+        target_app: target_app.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
     };
 
     // Respect app_launch_enabled setting for direct open commands cleanly.
@@ -4473,10 +4453,7 @@ fn dispatch_local_router_detailed(
                     history,
                 });
             });
-            LocalRouteOutcome::Handled {
-                result,
-                message: msg,
-            }
+            LocalRouteOutcome::Handled { result, message: msg }
         }
         "blocked_by_scope" => {
             let hist_item = TaskHistoryItem {
@@ -4501,10 +4478,7 @@ fn dispatch_local_router_detailed(
                 summary: msg.clone(),
                 history,
             });
-            LocalRouteOutcome::Handled {
-                result,
-                message: msg,
-            }
+            LocalRouteOutcome::Handled { result, message: msg }
         }
         "needs_disambiguation" => {
             notify(UiEvent::TaskFinished {
@@ -4538,10 +4512,7 @@ fn dispatch_local_router_detailed(
                 summary: msg.clone(),
                 history,
             });
-            LocalRouteOutcome::Handled {
-                result,
-                message: msg,
-            }
+            LocalRouteOutcome::Handled { result, message: msg }
         }
     }
 }
@@ -4703,9 +4674,8 @@ fn run_task(
         if shared_c.stop_requested.load(Ordering::SeqCst) {
             return false;
         }
-        let preview_data_url = preview.and_then(|(jpeg_bytes, tx, ty)| {
-            build_confirm_preview_data_url(jpeg_bytes, *tx, *ty)
-        });
+        let preview_data_url =
+            preview.and_then(|(jpeg_bytes, tx, ty)| build_confirm_preview_data_url(jpeg_bytes, *tx, *ty));
         let (tx, rx) = mpsc::channel::<bool>();
         *shared_c.pending_confirm.lock().unwrap_or_else(|e| e.into_inner()) = Some((req.confirm_id.clone(), tx));
         notify_c(UiEvent::ConfirmNeeded {
@@ -5392,12 +5362,7 @@ fn transcribe_audio_pcm_with(
     // 100% local offline fast path: Windows native `System.Speech.Recognition` (SAPI).
     // Zero cloud API calls, zero API key, zero HTTP 429 quota limits, ~20-100ms steady-state.
     if app_cfg.stt.starts_with("windows-native") {
-        return match win::sapi_stt::transcribe_pcm_offline(
-            &pcm,
-            sample_rate,
-            &app_cfg.wake_phrase,
-            allow_dictation,
-        ) {
+        return match win::sapi_stt::transcribe_pcm_offline(&pcm, sample_rate, &app_cfg.wake_phrase, allow_dictation) {
             Ok(res) => {
                 notify(UiEvent::LogLine {
                     line: format!(
@@ -5481,9 +5446,7 @@ fn transcribe_audio_pcm_with(
             if !app_cfg.stt_language.trim().is_empty() {
                 cmd.args(["--stt-language", app_cfg.stt_language.trim()]);
             }
-            cmd.stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+            cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             for (k, v) in creds::brain_env() {
                 cmd.env(k, v);
             }
@@ -5516,7 +5479,10 @@ fn transcribe_audio_pcm_with(
     let total_stt_ms = t_stt_start.elapsed().as_millis();
     let api_stt_ms = val.get("stt_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
     notify(UiEvent::LogLine {
-        line: format!("[timing] stt_total_ms={total_stt_ms} stt_api_ms={api_stt_ms:.1} backend={}", app_cfg.stt),
+        line: format!(
+            "[timing] stt_total_ms={total_stt_ms} stt_api_ms={api_stt_ms:.1} backend={}",
+            app_cfg.stt
+        ),
     });
     let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if !ok {
@@ -6060,8 +6026,7 @@ fn test_provider_connection(vendor_raw: &str, model: &str, override_base: Option
 
     let key_account = vendor_key_account(&vendor);
     let secret = if vendor == "omniroute" {
-        creds::value_for("OMNIROUTE_API_KEY")
-            .or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
+        creds::value_for("OMNIROUTE_API_KEY").or_else(|| creds::value_for("OPENAI_COMPATIBLE_API_KEY"))
     } else {
         key_account.and_then(creds::value_for)
     };
@@ -6385,11 +6350,7 @@ fn query_notes_apps() -> Result<serde_json::Map<String, serde_json::Value>, Stri
     let output = cmd.output().map_err(|e| format!("Cannot read app notes: {e}"))?;
     let val: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|_| "Invalid JSON from app notes store.".to_string())?;
-    let apps = val
-        .get("apps")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let apps = val.get("apps").and_then(|v| v.as_object()).cloned().unwrap_or_default();
     if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
         let msg = val
             .get("error")
@@ -6447,11 +6408,7 @@ fn run_notes_cli(sub_args: &[&str], ok_msg: &str) -> UiEvent {
             error: Some("Invalid response from app notes store.".into()),
         };
     };
-    let apps = val
-        .get("apps")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let apps = val.get("apps").and_then(|v| v.as_object()).cloned().unwrap_or_default();
     let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if ok {
         UiEvent::NotesAndMemoryUpdated {
@@ -6528,18 +6485,19 @@ mod tests {
         let empty_res = dispatch_local_router_detailed(None, "   ", "drive", None, &notify);
         assert!(matches!(empty_res, LocalRouteOutcome::PassToAgent { hint: None, .. }));
 
-        let complex_res = dispatch_local_router_detailed(
-            None,
-            "summarize the last three unread emails",
-            "drive",
-            None,
-            &notify,
-        );
+        let complex_res =
+            dispatch_local_router_detailed(None, "summarize the last three unread emails", "drive", None, &notify);
         assert!(matches!(complex_res, LocalRouteOutcome::PassToAgent { .. }));
 
         let seen = events.lock().unwrap();
-        assert!(seen.iter().any(|e| matches!(e, UiEvent::QuickModeSwitched { mode, .. } if mode == "drive")));
-        assert!(seen.iter().any(|e| matches!(e, UiEvent::ObservationState { observing: false, .. })));
+        assert!(
+            seen.iter()
+                .any(|e| matches!(e, UiEvent::QuickModeSwitched { mode, .. } if mode == "drive"))
+        );
+        assert!(
+            seen.iter()
+                .any(|e| matches!(e, UiEvent::ObservationState { observing: false, .. }))
+        );
     }
 
     #[test]
@@ -6676,7 +6634,13 @@ mod tests {
         // 1. Empty audio returns empty without error.
         let empty = transcribe_audio_pcm_with(
             "",
-            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &AppConfig::default(),
             &shared,
             &notify,
@@ -6690,7 +6654,13 @@ mod tests {
         };
         let off = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &off_cfg,
             &shared,
             &notify,
@@ -6704,7 +6674,13 @@ mod tests {
         };
         let partial = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: false, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: false,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &fake_cfg,
             &shared,
             &notify,
@@ -6714,7 +6690,13 @@ mod tests {
         assert!(!partial.is_final && !partial.is_stop);
         let final_out = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &fake_cfg,
             &shared,
             &notify,
@@ -6730,7 +6712,13 @@ mod tests {
         };
         let stop_out = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: true, auto_run: true, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: true,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &stop_cfg,
             &shared,
             &notify,
@@ -6746,7 +6734,13 @@ mod tests {
         };
         let h_stop = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: true, auto_run: true, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: true,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &hinglish_stop_cfg,
             &shared,
             &notify,
@@ -6762,14 +6756,24 @@ mod tests {
         let long_pcm = b64_encode(&vec![1u8; 48000]);
         let h_open = transcribe_audio_pcm_with(
             &long_pcm,
-            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &hinglish_open_cfg,
             &shared,
             &notify,
         );
         assert!(h_open.error.is_none(), "unexpected error: {:?}", h_open.error);
         assert_eq!(
-            h_open.interpreted.as_ref().and_then(|v| v.get("english")).and_then(|v| v.as_str()),
+            h_open
+                .interpreted
+                .as_ref()
+                .and_then(|v| v.get("english"))
+                .and_then(|v| v.as_str()),
             Some("open notepad")
         );
 
@@ -6791,7 +6795,13 @@ mod tests {
         });
         let declined = transcribe_audio_pcm_with(
             &pcm,
-            SttOptions { is_final: true, auto_run: false, sample_rate: 24_000, allow_dictation: true, consent_path: Some(tmp_consent.as_path()) },
+            SttOptions {
+                is_final: true,
+                auto_run: false,
+                sample_rate: 24_000,
+                allow_dictation: true,
+                consent_path: Some(tmp_consent.as_path()),
+            },
             &cloud_cfg,
             &shared_decl,
             &notify_decl,
@@ -7002,7 +7012,10 @@ mod tests {
         assert!(build_winhttp_header_lines(false, &[("x-goog-api-key", "abc\r\nEvil: 1".into())]).is_err());
         assert!(build_winhttp_header_lines(false, &[("Bad:Name", "val".into())]).is_err());
         assert_eq!(vendor_key_account("gemini"), Some("GEMINI_API_KEY"));
-        assert_eq!(vendor_key_account("openai-compatible"), Some("OPENAI_COMPATIBLE_API_KEY"));
+        assert_eq!(
+            vendor_key_account("openai-compatible"),
+            Some("OPENAI_COMPATIBLE_API_KEY")
+        );
     }
 
     #[cfg(windows)]
@@ -7016,7 +7029,13 @@ mod tests {
         use windows::core::{PCWSTR, w};
 
         unsafe {
-            let session = WinHttpOpen(w!("WingsuitTest/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            let session = WinHttpOpen(
+                w!("WingsuitTest/1.0"),
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            );
             assert!(!session.is_null());
             let conn = WinHttpConnect(session, w!("127.0.0.1"), 80, 0);
             assert!(!conn.is_null());
@@ -7031,11 +7050,7 @@ mod tests {
             );
             assert!(!req.is_null());
 
-            let lines = build_winhttp_header_lines(
-                true,
-                &[("x-goog-api-key", "offline-test-value".into())],
-            )
-            .unwrap();
+            let lines = build_winhttp_header_lines(true, &[("x-goog-api-key", "offline-test-value".into())]).unwrap();
             for line in &lines {
                 let u16s: Vec<u16> = line.encode_utf16().collect();
                 WinHttpAddRequestHeaders(req, &u16s, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)
@@ -7118,7 +7133,10 @@ mod tests {
         );
         let popped = shared.pop_continuation(now).expect("fresh continuation popped");
         assert_eq!(popped.text, "and then scroll down");
-        assert!(!popped.drive_consented, "queued voice continuation must not escalate Drive consent");
+        assert!(
+            !popped.drive_consented,
+            "queued voice continuation must not escalate Drive consent"
+        );
 
         // Stale continuation dropped immediately when intent_fence bumps (StopTask / Cancel / Correction)
         assert_eq!(
@@ -7137,7 +7155,10 @@ mod tests {
         );
         shared.intent_fence.bump();
         shared.clear_continuations();
-        assert!(shared.pop_continuation(now).is_none(), "stale continuation must not execute after stop/correction");
+        assert!(
+            shared.pop_continuation(now).is_none(),
+            "stale continuation must not execute after stop/correction"
+        );
     }
 
     #[test]
@@ -7184,10 +7205,9 @@ mod tests {
 
     #[test]
     fn wake_probe_audio_defaults_after_barge_in_false_and_parses_true() {
-        let legacy: UiCommand = serde_json::from_str(
-            r#"{"type":"wake_probe_audio","pcm_b64":"AA==","wake_phrase":"hey wingsuit"}"#,
-        )
-        .expect("legacy payload parses");
+        let legacy: UiCommand =
+            serde_json::from_str(r#"{"type":"wake_probe_audio","pcm_b64":"AA==","wake_phrase":"hey wingsuit"}"#)
+                .expect("legacy payload parses");
         match legacy {
             UiCommand::WakeProbeAudio { after_barge_in, .. } => assert!(!after_barge_in),
             _ => panic!("expected WakeProbeAudio"),

@@ -23,9 +23,7 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -33,8 +31,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, GWL_EXSTYLE,
-    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HTCLIENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HTCLIENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    IDC_ARROW, KillTimer, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
     PostMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
@@ -161,27 +159,28 @@ pub fn snap_rect_to_edges(x: i32, y: i32, w: i32, h: i32, wa: [i32; 4], snap_px:
     clamp_pos_to_rect(nx, ny, w, h, wa, margin)
 }
 
+/// Window/orb/pill hit-test geometry in physical window-local pixels.
+pub struct CompanionSurfaceGeometry {
+    pub win_w: i32,
+    pub win_h: i32,
+    pub orb_offset_x: i32,
+    pub orb_w: i32,
+    pub orb_h: i32,
+    pub hover_bar_open: bool,
+    pub pill_rect: Option<[i32; 4]>,
+}
+
 /// True when local cursor `(x, y)` sits inside the orb (shifted by `orb_offset_x`),
 /// the 2-button hover bar (when visible), or the anchored micro-pill (when open).
-pub fn is_point_in_companion_surface(
-    x: i32,
-    y: i32,
-    win_w: i32,
-    win_h: i32,
-    orb_offset_x: i32,
-    orb_w: i32,
-    orb_h: i32,
-    hover_bar_open: bool,
-    pill_rect: Option<[i32; 4]>,
-) -> bool {
-    if win_w <= 0 || win_h <= 0 || x < 0 || y < 0 || x >= win_w || y >= win_h {
+pub fn is_point_in_companion_surface(x: i32, y: i32, geom: &CompanionSurfaceGeometry) -> bool {
+    if geom.win_w <= 0 || geom.win_h <= 0 || x < 0 || y < 0 || x >= geom.win_w || y >= geom.win_h {
         return false;
     }
-    let lx = x - orb_offset_x;
-    if is_point_in_companion_hit_zone(lx, y, orb_w, orb_h, hover_bar_open) {
+    let lx = x - geom.orb_offset_x;
+    if is_point_in_companion_hit_zone(lx, y, geom.orb_w, geom.orb_h, geom.hover_bar_open) {
         return true;
     }
-    if let Some([pl, pt, pr, pb]) = pill_rect
+    if let Some([pl, pt, pr, pb]) = geom.pill_rect
         && x >= pl
         && x < pr
         && y >= pt
@@ -351,29 +350,22 @@ impl CompanionWindow {
             .cast()
             .map_err(|e| format!("IDXGIDevice cast (companion): {e}"))?;
 
-        let dcomp_device: IDCompositionDevice = unsafe {
-            DCompositionCreateDevice(&dxgi_device)
-                .map_err(|e| format!("DCompositionCreateDevice: {e}"))?
-        };
+        let dcomp_device: IDCompositionDevice =
+            unsafe { DCompositionCreateDevice(&dxgi_device).map_err(|e| format!("DCompositionCreateDevice: {e}"))? };
         let dcomp_target: IDCompositionTarget = unsafe {
             dcomp_device
                 .CreateTargetForHwnd(hwnd, true)
                 .map_err(|e| format!("CreateTargetForHwnd: {e}"))?
         };
-        let dcomp_visual: IDCompositionVisual = unsafe {
-            dcomp_device
-                .CreateVisual()
-                .map_err(|e| format!("CreateVisual: {e}"))?
-        };
+        let dcomp_visual: IDCompositionVisual =
+            unsafe { dcomp_device.CreateVisual().map_err(|e| format!("CreateVisual: {e}"))? };
         unsafe {
             dcomp_target
                 .SetRoot(&dcomp_visual)
                 .map_err(|e| format!("dcomp_target.SetRoot: {e}"))?;
         }
 
-        let env3: ICoreWebView2Environment3 = env
-            .cast()
-            .map_err(|e| format!("ICoreWebView2Environment3 cast: {e}"))?;
+        let env3: ICoreWebView2Environment3 = env.cast().map_err(|e| format!("ICoreWebView2Environment3 cast: {e}"))?;
 
         let comp_controller = {
             let (tx, rx) = mpsc::channel();
@@ -401,12 +393,7 @@ impl CompanionWindow {
 
         unsafe {
             if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
-                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 0,
-                    R: 0,
-                    G: 0,
-                    B: 0,
-                });
+                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
             }
             let mut rc = RECT::default();
             let _ = GetClientRect(hwnd, &mut rc);
@@ -632,7 +619,10 @@ impl CompanionWindow {
         });
         sync_bounds(self.hwnd);
         push_layout_to_ui(self.hwnd);
-        eprintln!("[companion] mark_ready should_reveal={should_reveal} already_shown={}", self.is_visible());
+        eprintln!(
+            "[companion] mark_ready should_reveal={should_reveal} already_shown={}",
+            self.is_visible()
+        );
         if should_reveal {
             self.reveal_now();
         }
@@ -756,7 +746,11 @@ impl CompanionWindow {
         });
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNA);
-            let insert_after = if self.always_on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let insert_after = if self.always_on_top {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            };
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(insert_after),
@@ -847,7 +841,15 @@ impl CompanionWindow {
                 let h = wr.bottom - wr.top;
                 let (nx, ny) = clamp_pos_to_rect(wr.left, wr.top, w, h, wa, margin);
                 if nx != wr.left || ny != wr.top {
-                    let _ = SetWindowPos(self.hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        None,
+                        nx,
+                        ny,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
             }
         }
@@ -1089,7 +1091,12 @@ fn current_pill_rect_px(st: &CompanionComState, win_w: i32, win_h: i32, scale: f
         PillSide::Right => (st.orb_offset_x + (st.orb_dip_w as f64 * scale).round() as i32).min(win_w),
         PillSide::Left => 0,
     };
-    Some([left, py, (left + pw + (12.0 * scale).round() as i32).min(win_w), (py + ph).min(win_h)])
+    Some([
+        left,
+        py,
+        (left + pw + (12.0 * scale).round() as i32).min(win_w),
+        (py + ph).min(win_h),
+    ])
 }
 
 fn update_dynamic_hit_passthrough(hwnd: HWND) {
@@ -1116,13 +1123,15 @@ fn update_dynamic_hit_passthrough(hwnd: HWND) {
         let inside = is_point_in_companion_surface(
             lx,
             ly,
-            w,
-            h,
-            st.orb_offset_x,
-            orb_pw,
-            orb_ph,
-            st.controls_hot || st.hover_bar_open,
-            pill_rect,
+            &CompanionSurfaceGeometry {
+                win_w: w,
+                win_h: h,
+                orb_offset_x: st.orb_offset_x,
+                orb_w: orb_pw,
+                orb_h: orb_ph,
+                hover_bar_open: st.controls_hot || st.hover_bar_open,
+                pill_rect,
+            },
         );
         st.controls_hot = inside;
         let want_transparent = !inside;
@@ -1156,11 +1165,7 @@ fn create_companion_hwnd(always_on_top: bool, w: i32, h: i32) -> Result<HWND, St
         let _ = RegisterClassExW(&wc);
 
         let base = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let ex_style = if always_on_top {
-            base | WS_EX_TOPMOST
-        } else {
-            base
-        };
+        let ex_style = if always_on_top { base | WS_EX_TOPMOST } else { base };
         let title = HSTRING::from("Wingsuit Companion");
         let hwnd = CreateWindowExW(
             ex_style,
@@ -1383,12 +1388,9 @@ unsafe extern "system" fn companion_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
                         st.tracking_leave = true;
                     }
                     unsafe {
-                        let _ = st.comp_controller.SendMouseInput(
-                            COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
-                            vk,
-                            0,
-                            pt,
-                        );
+                        let _ = st
+                            .comp_controller
+                            .SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, vk, 0, pt);
                     }
                 }
             });
@@ -1468,12 +1470,9 @@ unsafe extern "system" fn companion_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
                 st.lbutton_down = false;
                 st.dragging = false;
                 unsafe {
-                    let _ = st.comp_controller.SendMouseInput(
-                        COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
-                        vk,
-                        0,
-                        pt,
-                    );
+                    let _ = st
+                        .comp_controller
+                        .SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP, vk, 0, pt);
                 }
                 (down, dragged)
             });
@@ -1548,12 +1547,9 @@ unsafe extern "system" fn companion_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
             COMP_COM.with(|slot| {
                 if let Some(st) = slot.borrow().as_ref() {
                     unsafe {
-                        let _ = st.comp_controller.SendMouseInput(
-                            COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL,
-                            vk,
-                            delta,
-                            pt,
-                        );
+                        let _ = st
+                            .comp_controller
+                            .SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, vk, delta, pt);
                     }
                 }
             });
@@ -1569,7 +1565,7 @@ unsafe extern "system" fn companion_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             let reveal_on_top = COMP_COM.with(|slot| {
                 let mut b = slot.borrow_mut();
-                let Some(st) = b.as_mut() else { return None };
+                let st = b.as_mut()?;
                 if st.show_pending {
                     st.show_pending = false;
                     st.content_ready = true;

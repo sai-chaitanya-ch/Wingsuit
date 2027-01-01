@@ -69,19 +69,17 @@ pub fn save_local_screenshot(target_app: Option<&str>) -> Result<PathBuf, String
             d,
         )
     } else {
-        (wingsuit_client_core::privacy::CaptureScope::FullScreen { display: 1 }, 1)
+        (
+            wingsuit_client_core::privacy::CaptureScope::FullScreen { display: 1 },
+            1,
+        )
     };
     let di = displays
         .iter()
         .find(|d| d.id == display)
         .or_else(|| displays.first())
         .ok_or("No monitor found for screenshot.")?;
-    let bounds = [
-        di.origin[0],
-        di.origin[1],
-        di.width_pt,
-        di.height_pt,
-    ];
+    let bounds = [di.origin[0], di.origin[1], di.width_pt, di.height_pt];
     let plan = wingsuit_client_core::privacy::plan_capture(&scope, bounds, &windows)
         .map_err(|r| format!("Screenshot refused: {r:?}"))?;
     let frame = cap.grab(display, &plan)?;

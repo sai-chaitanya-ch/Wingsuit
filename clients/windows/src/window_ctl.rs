@@ -64,11 +64,7 @@ pub struct WorkArea {
 
 /// Known desktop application aliases -> Windows executable names (lowercase).
 pub fn resolve_app_exe(alias: &str) -> Option<(&'static str, &'static str)> {
-    let low = alias
-        .trim()
-        .to_ascii_lowercase()
-        .trim_end_matches(".exe")
-        .to_string();
+    let low = alias.trim().to_ascii_lowercase().trim_end_matches(".exe").to_string();
     Some(match low.as_str() {
         "chrome" | "google chrome" => ("chrome", "chrome.exe"),
         "edge" | "msedge" | "microsoft edge" | "browser" => ("edge", "msedge.exe"),

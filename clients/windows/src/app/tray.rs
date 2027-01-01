@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 use windows::Win32::Foundation::{
-    COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
-    CloseHandle,
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows::Win32::Graphics::Gdi::{
@@ -33,15 +33,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW, GetWindowRect, HICON,
     HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
-    HWND_TOPMOST, ICONINFO, IDC_ARROW, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    HWND_TOPMOST, ICONINFO, IDC_ARROW, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MF_CHECKED, MF_GRAYED,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_NOREMOVE, PeekMessageW, PostMessageW,
     PostQuitMessage, RegisterClassW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYFRAME,
     SPI_GETWORKAREA, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND,
-    WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY,
-    WM_LBUTTONUP, WM_NCCALCSIZE, WM_NCHITTEST, WM_NULL, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_HOTKEY, WM_LBUTTONUP, WM_NCCALCSIZE, WM_NCHITTEST, WM_NULL, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -212,8 +213,7 @@ fn try_acquire_single_instance(mutex_name: &str) -> Result<Option<SingleInstance
     let name = HSTRING::from(mutex_name);
     // SAFETY: named local mutex scoped to the current user session.
     unsafe {
-        let handle = CreateMutexW(None, false, &name)
-            .map_err(|e| format!("CreateMutexW({mutex_name}) failed: {e}"))?;
+        let handle = CreateMutexW(None, false, &name).map_err(|e| format!("CreateMutexW({mutex_name}) failed: {e}"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             return Ok(None);
@@ -626,7 +626,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_NCHITTEST => {
-            let is_companion = STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.shell_mode == ShellMode::Companion));
+            let is_companion = STATE.with(|s| {
+                s.borrow()
+                    .as_ref()
+                    .is_some_and(|st| st.shell_mode == ShellMode::Companion)
+            });
             if is_companion {
                 return LRESULT(HTCLIENT as isize);
             }
@@ -680,7 +684,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let dark = STATE.with(|s| s.borrow().as_ref().is_none_or(|st| st.dark_mode));
                 // Match active theme background (Win32 COLORREF is BGR):
                 // dark RGB(5,11,31) -> 0x001F0B05, light RGB(238,244,255) -> 0x00FFF4EE.
-                let color = if dark { COLORREF(0x001F_0B05) } else { COLORREF(0x00FF_F4EE) };
+                let color = if dark {
+                    COLORREF(0x001F_0B05)
+                } else {
+                    COLORREF(0x00FF_F4EE)
+                };
                 unsafe {
                     let brush = CreateSolidBrush(color);
                     let _ = FillRect(hdc, &rc, brush);
@@ -1045,9 +1053,7 @@ fn drain_worker_events() {
                         (st.companion.as_ref().is_some_and(|c| c.is_visible()), Some(st.hwnd))
                     })
                 });
-                if !comp_vis
-                    && let Some(hwnd) = target_hwnd
-                {
+                if !comp_vis && let Some(hwnd) = target_hwnd {
                     open_workspace(hwnd);
                 }
             }
@@ -1059,9 +1065,7 @@ fn drain_worker_events() {
                 set_status_prefix(label);
             }
             UiEvent::WakeAudioStateChanged {
-                state: wstate,
-                muted,
-                ..
+                state: wstate, muted, ..
             } => {
                 STATE.with(|slot| {
                     if let Some(st) = slot.borrow_mut().as_mut()
@@ -1117,7 +1121,9 @@ fn apply_window_prefs(hwnd: HWND, theme: &str, always_on_top: bool) {
     let dark = resolve_dark_mode(theme);
     let (wv, comp_top) = STATE.with(|slot| {
         let mut b = slot.borrow_mut();
-        let Some(st) = b.as_mut() else { return (None, always_on_top); };
+        let Some(st) = b.as_mut() else {
+            return (None, always_on_top);
+        };
         st.dark_mode = dark;
         st.always_on_top = always_on_top;
         if let Some(comp) = st.companion.as_mut() {
@@ -1166,7 +1172,14 @@ fn post_to_ui(val: serde_json::Value) {
             // Queue events while lazy Workspace WebView is uncreated or still booting.
             if matches!(
                 val.get("type").and_then(|v| v.as_str()),
-                Some("navigate" | "shell_mode_request" | "disclosure_needed" | "confirm_needed" | "error_toast" | "trigger_voice")
+                Some(
+                    "navigate"
+                        | "shell_mode_request"
+                        | "disclosure_needed"
+                        | "confirm_needed"
+                        | "error_toast"
+                        | "trigger_voice"
+                )
             ) {
                 push_pending_ui_event(&mut st.pending_ui_events, val);
             }
@@ -1350,7 +1363,11 @@ fn ensure_workspace_webview(hwnd: HWND) -> bool {
                         let mut b = slot.borrow_mut();
                         let st = b.as_mut()?;
                         st.status_prefix = if active {
-                            let label = if phrase.trim().is_empty() { "Hey Wingsuit" } else { phrase.trim() };
+                            let label = if phrase.trim().is_empty() {
+                                "Hey Wingsuit"
+                            } else {
+                                phrase.trim()
+                            };
                             format!("Listening for '{label}'")
                         } else {
                             "Ready".into()
@@ -1370,7 +1387,9 @@ fn ensure_workspace_webview(hwnd: HWND) -> bool {
                 HostAction::ResetCompanionPosition => {
                     reset_companion_pos();
                 }
-                HostAction::CompanionReady | HostAction::CompanionPillState { .. } | HostAction::CompanionHoverBar { .. } => {}
+                HostAction::CompanionReady
+                | HostAction::CompanionPillState { .. }
+                | HostAction::CompanionHoverBar { .. } => {}
                 HostAction::SetEdgeSnap { enabled } => {
                     STATE.with(|slot| {
                         if let Some(st) = slot.borrow_mut().as_mut() {
@@ -1431,7 +1450,7 @@ fn mark_workspace_ready_and_reveal(hwnd: HWND) {
         st.lifecycle.workspace_ready = true;
         let show = st.workspace_show_pending;
         st.workspace_show_pending = false;
-        let q: Vec<serde_json::Value> = st.pending_ui_events.drain(..).collect();
+        let q: Vec<serde_json::Value> = std::mem::take(&mut st.pending_ui_events);
         (show, q, st.webview.clone())
     });
     if let Some(wv) = wv {
@@ -1450,7 +1469,9 @@ fn reveal_workspace_now(hwnd: HWND) {
             let (w, h) = STATE.with(|s| {
                 s.borrow()
                     .as_ref()
-                    .map_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT), |st| (st.drawer_w, st.drawer_h))
+                    .map_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT), |st| {
+                        (st.drawer_w, st.drawer_h)
+                    })
             });
             resize_window(hwnd, w, h);
         }
@@ -1612,11 +1633,24 @@ fn show_tray_menu(hwnd: HWND) {
             return;
         };
         let ws_label = if ws_visible { "Hide Workspace" } else { "Open Workspace" };
-        let comp_label = if comp_visible { "Hide Companion" } else { "Show Companion" };
+        let comp_label = if comp_visible {
+            "Hide Companion"
+        } else {
+            "Show Companion"
+        };
         let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN, &HSTRING::from(ws_label));
         let _ = AppendMenuW(menu, MF_STRING, IDM_COMPANION, &HSTRING::from(comp_label));
-        let ct_flags = if ct_enabled { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-        let _ = AppendMenuW(menu, ct_flags, IDM_COMPANION_CLICKTHROUGH, &HSTRING::from("Bubble Mouse Pass-Through"));
+        let ct_flags = if ct_enabled {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING | MF_UNCHECKED
+        };
+        let _ = AppendMenuW(
+            menu,
+            ct_flags,
+            IDM_COMPANION_CLICKTHROUGH,
+            &HSTRING::from("Bubble Mouse Pass-Through"),
+        );
         let _ = AppendMenuW(menu, MF_STRING, IDM_VOICE, &HSTRING::from("Voice Command..."));
         let stop_flags = if running { MF_STRING } else { MF_STRING | MF_GRAYED };
         let _ = AppendMenuW(menu, stop_flags, IDM_STOP, &HSTRING::from("Stop Current Task"));
@@ -1639,7 +1673,10 @@ fn toggle_companion(hwnd: HWND) {
     let fx = STATE.with(|s| {
         let mut b = s.borrow_mut();
         let st = b.as_mut()?;
-        Some(apply_lifecycle_event(&mut st.lifecycle, LifecycleEvent::ToggleCompanion))
+        Some(apply_lifecycle_event(
+            &mut st.lifecycle,
+            LifecycleEvent::ToggleCompanion,
+        ))
     });
     let Some(fx) = fx else { return };
     if fx.hide_companion {
@@ -1732,7 +1769,11 @@ fn reset_window_position(hwnd: HWND) {
 }
 
 fn ensure_companion(main_hwnd: HWND) -> Option<HWND> {
-    let existing = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.companion.as_ref().map(|c| c.hwnd())));
+    let existing = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|st| st.companion.as_ref().map(|c| c.hwnd()))
+    });
     if existing.is_some() {
         return existing;
     }
@@ -1749,7 +1790,10 @@ fn ensure_companion(main_hwnd: HWND) -> Option<HWND> {
         _ => None,
     };
     let saved_sz = config::clamp_companion_size(saved_cfg.companion_size);
-    let init_comp_size = ((saved_sz + 64).clamp(MIN_COMPANION_W, MAX_COMPANION_W), (saved_sz + 68).clamp(MIN_COMPANION_H, MAX_COMPANION_H));
+    let init_comp_size = (
+        (saved_sz + 64).clamp(MIN_COMPANION_W, MAX_COMPANION_W),
+        (saved_sz + 68).clamp(MIN_COMPANION_H, MAX_COMPANION_H),
+    );
 
     let worker_mute = worker_msg.clone();
     let comp = CompanionWindow::create(
@@ -1758,7 +1802,11 @@ fn ensure_companion(main_hwnd: HWND) -> Option<HWND> {
         saved_pos,
         init_comp_size,
         move |raw_json| {
-            let comp_hwnd = STATE.with(|s| s.borrow().as_ref().and_then(|st| st.companion.as_ref().map(|c| c.hwnd())));
+            let comp_hwnd = STATE.with(|s| {
+                s.borrow()
+                    .as_ref()
+                    .and_then(|st| st.companion.as_ref().map(|c| c.hwnd()))
+            });
             if let Ok(action) = serde_json::from_str::<HostAction>(&raw_json) {
                 match action {
                     HostAction::CompanionReady => {
@@ -2050,7 +2098,12 @@ fn set_shell_mode(hwnd: HWND, mode: ShellMode, req_w: Option<i32>, req_h: Option
         }
     });
     let round_val: i32 = 2;
-    let margins = DwmMargins { left: -1, right: -1, top: -1, bottom: -1 };
+    let margins = DwmMargins {
+        left: -1,
+        right: -1,
+        top: -1,
+        bottom: -1,
+    };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         let _ = DwmSetWindowAttribute(
@@ -2091,7 +2144,9 @@ fn set_shell_mode(hwnd: HWND, mode: ShellMode, req_w: Option<i32>, req_h: Option
 }
 
 fn pick_executable_dialog(hwnd: HWND, title: Option<&str>) -> Option<String> {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    };
     use windows::Win32::UI::Shell::{
         FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
     };
@@ -2164,7 +2219,11 @@ fn drag_window_move(hwnd: HWND, req_dx: Option<i32>, req_dy: Option<i32>) {
     };
     // Clamp floating companion continuously inside the active monitor work area during drag
     // so the orb can never be pulled off-screen.
-    let is_companion = STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.shell_mode == ShellMode::Companion));
+    let is_companion = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|st| st.shell_mode == ShellMode::Companion)
+    });
     if is_companion {
         let mut wr = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut wr) }.is_ok() {
@@ -2204,9 +2263,9 @@ fn end_window_drag(hwnd: HWND) {
     });
     if was_dragging {
         let (is_companion, snap_on) = STATE.with(|s| {
-            s.borrow()
-                .as_ref()
-                .map_or((false, false), |st| (st.shell_mode == ShellMode::Companion, st.edge_snap))
+            s.borrow().as_ref().map_or((false, false), |st| {
+                (st.shell_mode == ShellMode::Companion, st.edge_snap)
+            })
         });
         if is_companion && snap_on {
             maybe_snap_nearest_edge(hwnd);
@@ -2276,8 +2335,6 @@ fn maybe_snap_nearest_edge(hwnd: HWND) {
     }
 }
 
-
-
 fn snap_window_to_edge(hwnd: HWND, edge: &str) {
     let mut r = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
@@ -2291,11 +2348,22 @@ fn snap_window_to_edge(hwnd: HWND, edge: &str) {
     let h = r.bottom - r.top;
 
     let (nx, ny) = match edge.to_ascii_lowercase().as_str() {
-        "left" => (wa.left + margin, r.top.clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin))),
-        "right" => ((wa.right - w - margin).max(wa.left + margin), r.top.clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin))),
+        "left" => (
+            wa.left + margin,
+            r.top
+                .clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin)),
+        ),
+        "right" => (
+            (wa.right - w - margin).max(wa.left + margin),
+            r.top
+                .clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin)),
+        ),
         "bottom-left" => (wa.left + margin, (wa.bottom - h - margin).max(wa.top + margin)),
         "top-right" => ((wa.right - w - margin).max(wa.left + margin), wa.top + margin),
-        _ => ((wa.right - w - margin).max(wa.left + margin), (wa.bottom - h - margin).max(wa.top + margin)),
+        _ => (
+            (wa.right - w - margin).max(wa.left + margin),
+            (wa.bottom - h - margin).max(wa.top + margin),
+        ),
     };
     unsafe {
         let _ = SetWindowPos(hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -2358,15 +2426,16 @@ fn resize_window(hwnd: HWND, req_w: i32, req_h: i32) {
         let w = w.clamp(min_phys_w, max_w);
         let h = h.clamp(min_phys_h, max_h);
 
-        let (raw_x, raw_y) = if (shell_mode == ShellMode::ExecDrawer || shell_mode == ShellMode::Companion) && !user_moved {
-            (wa.right - w - margin, wa.bottom - h - margin)
-        } else if shell_mode == ShellMode::Workspace && !user_moved {
-            ((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2)
-        } else if user_moved {
-            (anchor_cx - w / 2, anchor_bottom - h)
-        } else {
-            ((wa.left + wa.right - w) / 2, wa.bottom - h - margin)
-        };
+        let (raw_x, raw_y) =
+            if (shell_mode == ShellMode::ExecDrawer || shell_mode == ShellMode::Companion) && !user_moved {
+                (wa.right - w - margin, wa.bottom - h - margin)
+            } else if shell_mode == ShellMode::Workspace && !user_moved {
+                ((wa.left + wa.right - w) / 2, (wa.top + wa.bottom - h) / 2)
+            } else if user_moved {
+                (anchor_cx - w / 2, anchor_bottom - h)
+            } else {
+                ((wa.left + wa.right - w) / 2, wa.bottom - h - margin)
+            };
         let x = raw_x.clamp(wa.left + margin, (wa.right - w - margin).max(wa.left + margin));
         let y = raw_y.clamp(wa.top + margin, (wa.bottom - h - margin).max(wa.top + margin));
 

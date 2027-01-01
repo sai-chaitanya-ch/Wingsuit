@@ -126,12 +126,7 @@ impl WebViewHost {
             // Enable transparent WebView2 surface so Windows 11 DWM Acrylic/Mica
             // shows cleanly behind Wingsuit's smoked-glass UI panels.
             if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
-                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 0,
-                    R: 0,
-                    G: 0,
-                    B: 0,
-                });
+                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
             }
 
             let webview = controller.CoreWebView2().map_err(|e| format!("CoreWebView2: {e}"))?;
@@ -280,7 +275,11 @@ impl WebViewHost {
                 .Navigate(&HSTRING::from(EMBEDDED_URL))
                 .map_err(|e| format!("Navigate: {e}"))?;
 
-            Ok(Self { env, controller, webview })
+            Ok(Self {
+                env,
+                controller,
+                webview,
+            })
         }
     }
 
@@ -309,9 +308,19 @@ impl WebViewHost {
             if let Ok(c2) = self.controller.cast::<ICoreWebView2Controller2>() {
                 let bg = if opaque {
                     if dark_mode {
-                        COREWEBVIEW2_COLOR { A: 255, R: 5, G: 11, B: 31 }
+                        COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: 5,
+                            G: 11,
+                            B: 31,
+                        }
                     } else {
-                        COREWEBVIEW2_COLOR { A: 255, R: 238, G: 244, B: 255 }
+                        COREWEBVIEW2_COLOR {
+                            A: 255,
+                            R: 238,
+                            G: 244,
+                            B: 255,
+                        }
                     }
                 } else {
                     COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }

@@ -130,7 +130,9 @@ def report_windows(status: dict | None, app: Path | None, now: float | None = No
         lines.append(f"  {'Brain':<17} {status['brain_status']}")
     if isinstance(status.get("provider"), str) and status["provider"]:
         key_state = status.get("model_key")
-        label = f"{status['provider']} ({key_state})" if isinstance(key_state, str) and key_state else status["provider"]
+        label = (
+            f"{status['provider']} ({key_state})" if isinstance(key_state, str) and key_state else status["provider"]
+        )
         lines.append(f"  {'Provider':<17} {label}")
     hk_problem = status.get("talk_shortcut_problem")
     lines.append(f"  {'Shortcuts':<17} {'ok' if not hk_problem else 'ATTENTION: ' + str(hk_problem)}")
@@ -167,9 +169,7 @@ def report(
     status: dict | None, app: Path | None, now: float | None = None, platform: str | None = None
 ) -> tuple[list[str], list[str]]:
     """(lines to print, fixes) for the desktop app's own readiness."""
-    plat = platform or (
-        "win32" if isinstance(status, dict) and status.get("platform") == "windows" else sys.platform
-    )
+    plat = platform or ("win32" if isinstance(status, dict) and status.get("platform") == "windows" else sys.platform)
     if plat == "win32":
         return report_windows(status, app, now=now)
     now = time.time() if now is None else now
@@ -213,7 +213,9 @@ def report(
     return lines, fixes
 
 
-def check(home: Path | None = None, now: float | None = None, platform: str | None = None) -> tuple[list[str], list[str], bool]:
+def check(
+    home: Path | None = None, now: float | None = None, platform: str | None = None
+) -> tuple[list[str], list[str], bool]:
     """(lines, fixes, the app is installed or has recorded a check)."""
     plat = platform or sys.platform
     app = installed_app(home, platform=plat)

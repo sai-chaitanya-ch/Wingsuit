@@ -311,7 +311,9 @@ impl<T: Transport> Client<T> {
         let id = cmd_id?;
         let (target, frame_seq) = self.pending_targets.get(id)?;
         let mapping = self.mapping_for(*frame_seq)?;
-        let (gx, gy) = mapping.to_global(target.x.round() as i64, target.y.round() as i64).ok()?;
+        let (gx, gy) = mapping
+            .to_global(target.x.round() as i64, target.y.round() as i64)
+            .ok()?;
         Some((gx, gy, Some(mapping.region)))
     }
 
@@ -1264,7 +1266,8 @@ mod tests {
         }));
 
         // Populate preview_frames with a synthetic JPEG for seq 1.
-        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0x01, 0x02], Vec::new()));
+        c.preview_frames
+            .push_back((1, vec![0xFF, 0xD8, 0x01, 0x02], Vec::new()));
 
         brain
             .send_text(encode(
@@ -1389,7 +1392,10 @@ mod tests {
             }],
         }))
         .unwrap();
-        assert_eq!(got_draws.lock().unwrap().as_slice(), &[r#"step 1 100 100 "Click here""#]);
+        assert_eq!(
+            got_draws.lock().unwrap().as_slice(),
+            &[r#"step 1 100 100 "Click here""#]
+        );
         assert_eq!(
             c.results[0]
                 .observed
@@ -1415,7 +1421,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            c.pending_target_global(Some("cf1")).map(|(x, y, _)| (x.round(), y.round())),
+            c.pending_target_global(Some("cf1"))
+                .map(|(x, y, _)| (x.round(), y.round())),
             Some((401.0, 201.0))
         );
         c.handle(&BrainEvent::ConfirmRequest(ConfirmRequest {
@@ -1534,7 +1541,8 @@ mod tests {
                 frame: [800, 600],
             },
         ));
-        c.preview_frames.push_back((1, vec![0xFF, 0xD8, 0xAA, 0xBB], vec![[10.0, 20.0, 100.0, 30.0]]));
+        c.preview_frames
+            .push_back((1, vec![0xFF, 0xD8, 0xAA, 0xBB], vec![[10.0, 20.0, 100.0, 30.0]]));
         assert_eq!(c.latest_preview_jpeg().unwrap().0, 1);
 
         let seen_jpeg = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1600,7 +1608,8 @@ mod tests {
                 frame: [1280, 720],
             },
         ));
-        c.preview_frames.push_back((7, vec![0xFF, 0xD8, 0x09, 0x08], vec![[50.0, 50.0, 200.0, 32.0]]));
+        c.preview_frames
+            .push_back((7, vec![0xFF, 0xD8, 0x09, 0x08], vec![[50.0, 50.0, 200.0, 32.0]]));
 
         c.set_ocr_fallback_handler(Box::new(|target, _jpeg, frame, tree, masks| {
             assert!(target.is_none(), "FullScreen OCR must not forge a target binding");
@@ -1637,7 +1646,10 @@ mod tests {
             ))
             .unwrap();
         let _ = c.pump(Duration::from_millis(50)).unwrap();
-        assert!(handles.ax_reads.borrow().is_empty(), "UIA must never be read in FullScreen mode");
+        assert!(
+            handles.ax_reads.borrow().is_empty(),
+            "UIA must never be read in FullScreen mode"
+        );
         let Some(Incoming::Text(reply)) = brain.recv(Duration::from_millis(50)).unwrap() else {
             panic!("expected ax.result");
         };

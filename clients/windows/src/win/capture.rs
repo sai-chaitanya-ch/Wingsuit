@@ -649,12 +649,21 @@ mod tests {
 
     #[test]
     fn sensitive_window_masks_password_managers_and_auth_dialogs() {
-        assert!(is_sensitive_window(Some(r"C:\Program Files\Bitwarden\Bitwarden.exe"), "Vault"));
+        assert!(is_sensitive_window(
+            Some(r"C:\Program Files\Bitwarden\Bitwarden.exe"),
+            "Vault"
+        ));
         assert!(is_sensitive_window(Some(r"C:\Apps\1Password.exe"), "Main"));
         assert!(is_sensitive_window(Some(r"C:\Tools\KeePassXC.exe"), "db.kdbx"));
         assert!(is_sensitive_window(None, "Windows Security"));
         assert!(is_sensitive_window(None, "Credential Manager"));
-        assert!(!is_sensitive_window(Some(r"C:\Windows\System32\notepad.exe"), "notes.txt"));
-        assert!(!is_sensitive_window(Some(r"C:\Program Files\Brave\brave.exe"), "YouTube"));
+        assert!(!is_sensitive_window(
+            Some(r"C:\Windows\System32\notepad.exe"),
+            "notes.txt"
+        ));
+        assert!(!is_sensitive_window(
+            Some(r"C:\Program Files\Brave\brave.exe"),
+            "YouTube"
+        ));
     }
 }

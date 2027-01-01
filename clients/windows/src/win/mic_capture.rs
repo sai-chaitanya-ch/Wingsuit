@@ -77,9 +77,7 @@ impl AudioOpenError {
 
     pub fn message(&self) -> String {
         match self {
-            Self::PermissionDenied => {
-                "Microphone permission denied in Windows Privacy settings.".into()
-            }
+            Self::PermissionDenied => "Microphone permission denied in Windows Privacy settings.".into(),
             Self::NoDevice => "No microphone input device found.".into(),
             Self::DeviceDisconnected => "Microphone disconnected. Waiting to reconnect...".into(),
             Self::InitError(e) => format!("Audio capture initialization failed: {e}"),
@@ -220,12 +218,7 @@ impl AdaptiveEnergyVad {
     }
 
     /// Feed a 16 kHz mono PCM chunk. Returns normalized RMS plus any VAD event.
-    pub fn feed(
-        &mut self,
-        samples: &[i16],
-        tts_speaking: bool,
-        now: Instant,
-    ) -> (f32, Option<VadEvent>) {
+    pub fn feed(&mut self, samples: &[i16], tts_speaking: bool, now: Instant) -> (f32, Option<VadEvent>) {
         let rms = Self::compute_rms(samples);
         if samples.is_empty() {
             return (rms, None);
@@ -462,17 +455,17 @@ fn emit_state(ctrl: &WakeRuntimeControl, cb: &WakeCallbacks, next: WakeAudioStat
     if *prev != next || msg.is_some() {
         *prev = next;
         drop(prev);
-        eprintln!("[wake-audio] state={} msg={}", next.as_str(), msg.as_deref().unwrap_or(""));
+        eprintln!(
+            "[wake-audio] state={} msg={}",
+            next.as_str(),
+            msg.as_deref().unwrap_or("")
+        );
         (cb.on_state)(next, msg);
     }
 }
 
 /// Spawn the single authoritative native capture thread with an injectable `AudioInput` factory.
-pub fn spawn_wake_controller<F>(
-    initial_enabled: bool,
-    factory: F,
-    callbacks: WakeCallbacks,
-) -> WakeController
+pub fn spawn_wake_controller<F>(initial_enabled: bool, factory: F, callbacks: WakeCallbacks) -> WakeController
 where
     F: Fn() -> Box<dyn AudioInput> + Send + 'static,
 {
@@ -497,10 +490,7 @@ where
     #[cfg(windows)]
     unsafe {
         // Dedicated MTA COM apartment for WASAPI on this capture thread.
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
 
     let mut input: Option<Box<dyn AudioInput>> = None;
@@ -843,9 +833,7 @@ pub mod wasapi {
                 data1: u32::from_le_bytes([raw[24], raw[25], raw[26], raw[27]]),
                 data2: u16::from_le_bytes([raw[28], raw[29]]),
                 data3: u16::from_le_bytes([raw[30], raw[31]]),
-                data4: [
-                    raw[32], raw[33], raw[34], raw[35], raw[36], raw[37], raw[38], raw[39],
-                ],
+                data4: [raw[32], raw[33], raw[34], raw[35], raw[36], raw[37], raw[38], raw[39]],
             };
             is_float = sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_GUID;
         }
@@ -856,9 +844,8 @@ pub mod wasapi {
         fn open(&mut self) -> Result<u32, AudioOpenError> {
             self.close();
             unsafe {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
-                        .map_err(|e| map_open_hr(e.code().0, format!("MMDeviceEnumerator: {e}")))?;
+                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| map_open_hr(e.code().0, format!("MMDeviceEnumerator: {e}")))?;
                 let device = enumerator
                     .GetDefaultAudioEndpoint(eCapture, eConsole)
                     .map_err(|e| map_open_hr(e.code().0, format!("GetDefaultAudioEndpoint: {e}")))?;
@@ -977,8 +964,8 @@ pub mod wasapi {
                 if num_frames > 0 {
                     got_any = true;
                     if (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data_ptr.is_null() {
-                        let out_len = ((num_frames as u64 * TARGET_SAMPLE_RATE as u64) / self.sample_rate as u64)
-                            .max(1) as usize;
+                        let out_len =
+                            ((num_frames as u64 * TARGET_SAMPLE_RATE as u64) / self.sample_rate as u64).max(1) as usize;
                         out.extend(std::iter::repeat_n(0i16, out_len));
                     } else {
                         let total_bytes = num_frames as usize * frame_bytes;
@@ -1028,9 +1015,12 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
+    type ChunkScript = Arc<Mutex<VecDeque<Result<Vec<i16>, AudioReadError>>>>;
+    type OpenPlan = Arc<Mutex<VecDeque<Result<u32, AudioOpenError>>>>;
+
     struct FakeAudioInput {
-        script: Arc<Mutex<VecDeque<Result<Vec<i16>, AudioReadError>>>>,
-        open_plan: Arc<Mutex<VecDeque<Result<u32, AudioOpenError>>>>,
+        script: ChunkScript,
+        open_plan: OpenPlan,
         opened: Arc<AtomicUsize>,
         closed: Arc<AtomicUsize>,
     }
@@ -1069,9 +1059,7 @@ mod tests {
     }
 
     fn tone(len: usize, amp: i16) -> Vec<i16> {
-        (0..len)
-            .map(|i| if (i / 16) % 2 == 0 { amp } else { -amp })
-            .collect()
+        (0..len).map(|i| if (i / 16) % 2 == 0 { amp } else { -amp }).collect()
     }
 
     #[test]
@@ -1119,7 +1107,10 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let closed = Arc::new(AtomicUsize::new(0));
 
-        open_plan.lock().unwrap().push_back(Err(AudioOpenError::PermissionDenied));
+        open_plan
+            .lock()
+            .unwrap()
+            .push_back(Err(AudioOpenError::PermissionDenied));
         open_plan.lock().unwrap().push_back(Ok(TARGET_SAMPLE_RATE));
         open_plan.lock().unwrap().push_back(Ok(TARGET_SAMPLE_RATE));
         script.lock().unwrap().push_back(Err(AudioReadError::Disconnected));

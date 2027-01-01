@@ -35,7 +35,7 @@ def test_global_shortcuts_are_recognised_per_platform():
     assert not global_shortcut(parse_line('type "cmd+space"', width=100, height=100), "macos")
 
 
-def test_background_refusal_on_windows_does_not_suggest_open(monkeypatch):
+def test_background_refusal_on_windows_suggests_open_and_linux_does_not(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     scripts = ['press alt+tab\ndone "switched"\n', 'click 10 10\ndone "ok"\n']
     brain, provider, backend, _ = make(
@@ -50,7 +50,22 @@ def test_background_refusal_on_windows_does_not_suggest_open(monkeypatch):
     asyncio.run(brain.run("switch to Notepad"))
     ctx2 = provider.calls[1]["messages"][1].content
     refusal = next(line for line in ctx2.splitlines() if "refused: in Background mode" in line)
-    assert "open" not in refusal.split("refused:")[1]
+    assert 'write open "App Name".' in refusal.split("refused:")[1]
+
+    as_brain_host(monkeypatch, "linux")
+    linux_brain, linux_provider, _, _ = make(
+        ['press alt+tab\ndone "switched"\n', 'click 10 10\ndone "ok"\n'],
+        background=True,
+        platform="linux",
+        app_client=True,
+        app_response_timeout_s=0.05,
+        early_done_threshold=None,
+    )
+    linux_brain.cfg.dry_run = False
+    asyncio.run(linux_brain.run("switch to Firefox"))
+    linux_ctx2 = linux_provider.calls[1]["messages"][1].content
+    linux_refusal = next(line for line in linux_ctx2.splitlines() if "refused: in Background mode" in line)
+    assert "open" not in linux_refusal.split("refused:")[1]
 
 
 def test_background_refuses_spotlight_and_skips_the_rest_of_the_turn(monkeypatch):

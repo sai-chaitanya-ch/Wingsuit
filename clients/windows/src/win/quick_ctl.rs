@@ -220,12 +220,10 @@ pub fn parse_quick_intent(raw: &str) -> Option<QuickIntent> {
             mode: "dry-run",
             label: "Switched to Dry-run mode",
         }),
-        "live mode" | "watch my screen" | "start observing" | "resume observing" => {
-            Some(QuickIntent::SetObserving {
-                observing: true,
-                reason: "Screen observation resumed",
-            })
-        }
+        "live mode" | "watch my screen" | "start observing" | "resume observing" => Some(QuickIntent::SetObserving {
+            observing: true,
+            reason: "Screen observation resumed",
+        }),
         "stop watching" | "pause observing" | "stop observing" => Some(QuickIntent::SetObserving {
             observing: false,
             reason: "Screen observation paused",
@@ -256,11 +254,9 @@ pub fn parse_quick_intent(raw: &str) -> Option<QuickIntent> {
         "brightness up" | "increase brightness" | "brighter" => Some(QuickIntent::PcControl {
             action: PcAction::AdjustBrightness(10),
         }),
-        "brightness down" | "decrease brightness" | "lower brightness" | "dimmer" => {
-            Some(QuickIntent::PcControl {
-                action: PcAction::AdjustBrightness(-10),
-            })
-        }
+        "brightness down" | "decrease brightness" | "lower brightness" | "dimmer" => Some(QuickIntent::PcControl {
+            action: PcAction::AdjustBrightness(-10),
+        }),
         "what is the brightness"
         | "whats the brightness"
         | "what's the brightness"
@@ -279,16 +275,8 @@ pub fn parse_quick_intent(raw: &str) -> Option<QuickIntent> {
         | "pause media" => Some(QuickIntent::PcControl {
             action: PcAction::MediaPause,
         }),
-        "resume"
-        | "resume music"
-        | "resume video"
-        | "resume song"
-        | "resume the song"
-        | "resume playback"
-        | "resume media"
-        | "unpause"
-        | "play music"
-        | "play video" => Some(QuickIntent::PcControl {
+        "resume" | "resume music" | "resume video" | "resume song" | "resume the song" | "resume playback"
+        | "resume media" | "unpause" | "play music" | "play video" => Some(QuickIntent::PcControl {
             action: PcAction::MediaPlay,
         }),
         "play pause" | "toggle playback" | "toggle media" => Some(QuickIntent::PcControl {
@@ -334,10 +322,7 @@ pub fn parse_quick_intent(raw: &str) -> Option<QuickIntent> {
     if let Some(wc) = crate::window_ctl::parse_window_command(&base)
         && !wc.requires_confirm
     {
-        return Some(QuickIntent::WindowControl {
-            op: wc.op,
-            app: wc.app,
-        });
+        return Some(QuickIntent::WindowControl { op: wc.op, app: wc.app });
     }
     None
 }
@@ -457,10 +442,7 @@ mod tests {
                 action: PcAction::SetMuted(false),
             })
         );
-        assert_eq!(
-            parse_quick_intent("check my calendar"),
-            Some(QuickIntent::AgendaQuery)
-        );
+        assert_eq!(parse_quick_intent("check my calendar"), Some(QuickIntent::AgendaQuery));
     }
 
     #[test]

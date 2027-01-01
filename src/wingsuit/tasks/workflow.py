@@ -257,7 +257,9 @@ class WorkflowRunner:
                         target_app=target_app,
                         last_error=msg,
                     )
-                    self._emit("needs_confirm", task_id=task_id, step_id=base_step.id, description=base_step.description)
+                    self._emit(
+                        "needs_confirm", task_id=task_id, step_id=base_step.id, description=base_step.description
+                    )
                     return WorkflowResult(
                         task_id=task_id,
                         goal=goal,
@@ -313,7 +315,9 @@ class WorkflowRunner:
 
                     ver = await self.verifier(step, last_obs)
                     verify_reason = _redact(ver.reason) or ""
-                    self._emit("verify", task_id=task_id, step_id=step.id, ok=ver.ok, reason=verify_reason, attempt=attempt)
+                    self._emit(
+                        "verify", task_id=task_id, step_id=step.id, ok=ver.ok, reason=verify_reason, attempt=attempt
+                    )
                     if ver.ok:
                         step_ok = True
                         break

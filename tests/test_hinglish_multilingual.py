@@ -141,14 +141,18 @@ def test_hinglish_instant_commands_and_safety_boundaries():
     assert instant.match("Chrome kholo", platform="windows") == instant.Intent("open", text="Chrome")
     assert instant.match("Neeche karo", platform="windows") == instant.Intent("scroll", dy=360)
     assert instant.match("Upar karo", platform="windows") == instant.Intent("scroll", dy=-360)
-    assert instant.match("Agla tab", platform="windows", app="msedge") == instant.Intent("press", keys=("control", "tab"))
+    assert instant.match("Agla tab", platform="windows", app="msedge") == instant.Intent(
+        "press", keys=("control", "tab")
+    )
     assert instant.match("Pichla tab", platform="windows", app="msedge") == instant.Intent(
         "press", keys=("control", "shift", "tab")
     )
     assert instant.match("Wapas jao", platform="windows", app="msedge") == instant.Intent("press", keys=("alt", "left"))
     # Browser-only shortcut MUST still refuse non-browser apps!
     assert instant.match("Wapas jao", platform="windows", app="notepad") is None
-    assert instant.match("Reload karo", platform="windows", app="chrome") == instant.Intent("press", keys=("control", "r"))
+    assert instant.match("Reload karo", platform="windows", app="chrome") == instant.Intent(
+        "press", keys=("control", "r")
+    )
     assert instant.match("Naya tab kholo", platform="windows", app="chrome") == instant.Intent(
         "press", keys=("control", "t")
     )

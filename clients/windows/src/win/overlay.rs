@@ -16,10 +16,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS,
-    DEFAULT_CHARSET, DeleteDC, DeleteObject, DrawTextW, EnumDisplayMonitors, FW_SEMIBOLD, FillRect, GetDC,
-    GetMonitorInfoW, HBITMAP, HDC, HFONT, HMONITOR, MONITORINFO, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject,
-    SetBkColor, SetTextColor, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DEFAULT_PITCH, FF_SWISS,
+    CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_CALCRECT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DeleteDC, DeleteObject, DrawTextW,
+    EnumDisplayMonitors, FF_SWISS, FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW, HBITMAP, HDC, HFONT, HMONITOR,
+    MONITORINFO, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkColor, SetTextColor,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -27,11 +27,11 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GetMessageW, GetWindowLongPtrW,
-    HTTRANSPARENT, IsWindow, KillTimer, MSG, MONITORINFOF_PRIMARY, PostMessageW, PostQuitMessage, RegisterClassW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_NCHITTEST, WM_TIMER, WM_USER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    HTTRANSPARENT, IsWindow, KillTimer, MONITORINFOF_PRIMARY, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetTimer,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WM_DESTROY, WM_NCHITTEST, WM_TIMER, WM_USER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR};
 use wingsuit_client_core::plan::Mapping;
@@ -201,7 +201,10 @@ impl TextBlitter for GdiTextBlitter {
             );
             SelectObject(self.hdc, prev);
             let _ = DeleteObject(font.into());
-            ((rc.right - rc.left).clamp(1, self.buf_w - 4), (rc.bottom - rc.top).clamp(1, self.buf_h - 4))
+            (
+                (rc.right - rc.left).clamp(1, self.buf_w - 4),
+                (rc.bottom - rc.top).clamp(1, self.buf_h - 4),
+            )
         }
     }
 
@@ -823,13 +826,24 @@ mod tests {
         assert!(!mons.is_empty());
         let m = &mons[0];
         let map = Mapping {
-            region: [f64::from(m.left), f64::from(m.top), f64::from(m.width), f64::from(m.height)],
+            region: [
+                f64::from(m.left),
+                f64::from(m.top),
+                f64::from(m.width),
+                f64::from(m.height),
+            ],
             frame: [m.width as u32, m.height as u32],
         };
         ov.apply_draw_line("1", r#"step 1 120 120 "Start here" keep"#, Some(&map), None, None)
             .unwrap();
-        ov.apply_draw_line("2", r#"highlight 100 180 240 60 "Target box" keep"#, Some(&map), None, None)
-            .unwrap();
+        ov.apply_draw_line(
+            "2",
+            r#"highlight 100 180 240 60 "Target box" keep"#,
+            Some(&map),
+            None,
+            None,
+        )
+        .unwrap();
         ov.set_confirm_anchor(Some(ConfirmAnchor {
             confirm_id: "c1".into(),
             x: f64::from(m.left + 200),
@@ -847,7 +861,10 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(40));
         ov.shutdown();
         std::thread::sleep(std::time::Duration::from_millis(80));
-        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() }, "overlay window must be destroyed on shutdown");
+        assert!(
+            !unsafe { IsWindow(Some(hwnd)).as_bool() },
+            "overlay window must be destroyed on shutdown"
+        );
     }
 
     #[test]
@@ -886,7 +903,10 @@ mod tests {
             .chunks_exact(4)
             .filter(|p| p[3] > 180 && p[2] > 200 && p[1] > 150 && p[0] < 80)
             .count();
-        assert!(amber_px > 50, "expected visible amber confirm ring pixels, got {amber_px}");
+        assert!(
+            amber_px > 50,
+            "expected visible amber confirm ring pixels, got {amber_px}"
+        );
     }
 
     #[test]

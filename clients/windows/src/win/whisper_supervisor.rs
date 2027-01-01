@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
-    WinHttpConnect,
-    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpConnect, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
     WinHttpSendRequest, WinHttpSetTimeouts,
 };
 use windows::core::{HSTRING, PCWSTR};
@@ -70,7 +69,11 @@ pub fn parse_health_json(status_code: u32, body: &str) -> HealthStatus {
             HealthStatus::Offline
         };
     };
-    if let Some(err) = val.get("error").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+    if let Some(err) = val
+        .get("error")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
         return HealthStatus::Failed(err.to_string());
     }
     if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
@@ -134,9 +137,7 @@ pub fn check_health(base_url: &str) -> HealthStatus {
         let mut buf = [0u8; 2048];
         loop {
             let mut read: u32 = 0;
-            if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).is_err()
-                || read == 0
-            {
+            if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read).is_err() || read == 0 {
                 break;
             }
             body.extend_from_slice(&buf[..read as usize]);

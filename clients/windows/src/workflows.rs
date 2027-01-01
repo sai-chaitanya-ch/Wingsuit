@@ -70,9 +70,7 @@ fn is_valid_param_name(name: &str) -> bool {
     let Some(first) = chars.next() else {
         return false;
     };
-    first.is_ascii_alphabetic()
-        && name.len() <= 32
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    first.is_ascii_alphabetic() && name.len() <= 32 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Substitute `{{param}}` slots with caller-supplied values, rejecting missing or oversized inputs.
@@ -87,7 +85,9 @@ pub fn bind_prompt(wf: &Workflow, values: &BTreeMap<String, String>) -> Result<S
             return Err(format!("Workflow input '{p}' cannot be empty."));
         }
         if v.chars().count() > MAX_PARAM_VALUE_CHARS {
-            return Err(format!("Workflow input '{p}' exceeds {MAX_PARAM_VALUE_CHARS} characters."));
+            return Err(format!(
+                "Workflow input '{p}' exceeds {MAX_PARAM_VALUE_CHARS} characters."
+            ));
         }
         let token = format!("{{{{{p}}}}}");
         out = out.replace(&token, v);
@@ -111,10 +111,7 @@ pub fn validate_workflow(mut wf: Workflow) -> Result<Workflow, String> {
         "drive" => "drive".into(),
         _ => "dry-run".into(),
     };
-    wf.target_app = wf
-        .target_app
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    wf.target_app = wf.target_app.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     wf.steps = wf
         .steps
         .into_iter()
@@ -166,7 +163,9 @@ pub fn upsert_in(path: &Path, wf: Workflow) -> Result<Vec<Workflow>, String> {
         };
     } else {
         if items.len() >= MAX_WORKFLOWS {
-            return Err(format!("At most {MAX_WORKFLOWS} workflows are supported. Delete one first."));
+            return Err(format!(
+                "At most {MAX_WORKFLOWS} workflows are supported. Delete one first."
+            ));
         }
         items.insert(0, clean);
     }
@@ -191,7 +190,10 @@ mod tests {
 
     #[test]
     fn extract_and_bind_params_strictly() {
-        let params = extract_params("Open {{app}} and search {{query}} for {{query}}", &["Verify {{result}}".into()]);
+        let params = extract_params(
+            "Open {{app}} and search {{query}} for {{query}}",
+            &["Verify {{result}}".into()],
+        );
         assert_eq!(params, vec!["app", "query", "result"]);
 
         let wf = validate_workflow(Workflow {

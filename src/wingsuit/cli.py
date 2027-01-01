@@ -768,9 +768,7 @@ def cmd_doctor(args) -> int:
     perms = _perm_checks()
     for name, status, why in perms:
         print_report(why, first=f"  {name:<17} {status:<14} ", rest=" " * 32)
-    app_lines, app_fixes, has_app = (
-        ([], [], False) if sys.platform not in ("darwin", "win32") else app_status.check()
-    )
+    app_lines, app_fixes, has_app = ([], [], False) if sys.platform not in ("darwin", "win32") else app_status.check()
     if app_lines:
         print()
         for line in app_lines:

@@ -236,12 +236,11 @@ fn read_line_timeout(
     match rx.recv_timeout(timeout) {
         Ok(Ok(line)) => Ok(line),
         Ok(Err(e)) => Err(format!("Local offline STT {label} read error: {e}")),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            Err(format!("Local offline STT {label} timed out after {}s.", timeout.as_secs()))
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            Err(format!("Local offline STT exited during {label}."))
-        }
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "Local offline STT {label} timed out after {}s.",
+            timeout.as_secs()
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(format!("Local offline STT exited during {label}.")),
     }
 }
 
@@ -291,12 +290,45 @@ fn collect_grammar_payload(wake_phrase: &str) -> serde_json::Value {
     let mut browsers = BTreeSet::new();
 
     for base in [
-        "youtube", "instagram", "whatsapp", "whatsapp web", "gmail", "mail", "calendar",
-        "google", "github", "chatgpt", "gemini", "claude", "brave", "chrome", "edge",
-        "notepad", "calculator", "paint", "explorer", "file explorer", "files",
-        "vs code", "code", "visual studio code", "spotify", "discord", "slack",
-        "cursor", "antigravity", "ms store", "microsoft store", "store",
-        "settings", "terminal", "powershell", "cmd", "task manager", "wifi", "browser",
+        "youtube",
+        "instagram",
+        "whatsapp",
+        "whatsapp web",
+        "gmail",
+        "mail",
+        "calendar",
+        "google",
+        "github",
+        "chatgpt",
+        "gemini",
+        "claude",
+        "brave",
+        "chrome",
+        "edge",
+        "notepad",
+        "calculator",
+        "paint",
+        "explorer",
+        "file explorer",
+        "files",
+        "vs code",
+        "code",
+        "visual studio code",
+        "spotify",
+        "discord",
+        "slack",
+        "cursor",
+        "antigravity",
+        "ms store",
+        "microsoft store",
+        "store",
+        "settings",
+        "terminal",
+        "powershell",
+        "cmd",
+        "task manager",
+        "wifi",
+        "browser",
     ] {
         targets.insert(base.to_string());
     }
@@ -391,7 +423,9 @@ fn trim_pcm16_silence(pcm: &[u8], sample_rate: u32) -> (&[u8], i32) {
         let mut pk = 0i32;
         for i in 0..total_samples {
             let s = (i16::from_le_bytes([pcm[i * 2], pcm[i * 2 + 1]]) as i32).abs();
-            if s > pk { pk = s; }
+            if s > pk {
+                pk = s;
+            }
         }
         return (pcm, pk);
     }
@@ -704,11 +738,7 @@ pub fn transcribe_pcm_offline(
     }
 
     Ok(SapiResult {
-        text: val
-            .get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        text: val.get("text").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
         is_stop: val.get("stop").and_then(|v| v.as_bool()).unwrap_or(false),
         stt_ms: t0.elapsed().as_millis() as u64,
         confidence: val.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.0),
@@ -735,7 +765,14 @@ mod tests {
             wav_in.to_string_lossy().replace('\'', "''")
         );
         let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &synth_cmd])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &synth_cmd,
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .expect("PowerShell synth failed");
@@ -767,7 +804,14 @@ mod tests {
             wav_in.to_string_lossy().replace('\'', "''")
         );
         let status = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &synth_cmd])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &synth_cmd,
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .expect("PowerShell synth failed");
@@ -785,8 +829,7 @@ mod tests {
             quiet.extend_from_slice(&q.to_le_bytes());
         }
 
-        let r = transcribe_pcm_offline(&quiet, sample_rate, "hey buddy", false)
-            .expect("quiet sapi call");
+        let r = transcribe_pcm_offline(&quiet, sample_rate, "hey buddy", false).expect("quiet sapi call");
         println!(
             "SAPI_QUIET_BENCH ms={} peak={} dur_ms={} gram='{}' text='{}' conf={:.2}",
             r.stt_ms, r.peak, r.dur_ms, r.grammar, r.text, r.confidence

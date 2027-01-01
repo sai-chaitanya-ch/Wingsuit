@@ -120,27 +120,21 @@ const KNOWN_BROWSERS: &[KnownBrowserDef] = &[
         id: "brave",
         name: "Brave Browser",
         exe_name: "brave.exe",
-        rel_paths: &[
-            r"BraveSoftware\Brave-Browser\Application\brave.exe",
-        ],
+        rel_paths: &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
         local_state_rel: r"BraveSoftware\Brave-Browser\User Data\Local State",
     },
     KnownBrowserDef {
         id: "chrome",
         name: "Google Chrome",
         exe_name: "chrome.exe",
-        rel_paths: &[
-            r"Google\Chrome\Application\chrome.exe",
-        ],
+        rel_paths: &[r"Google\Chrome\Application\chrome.exe"],
         local_state_rel: r"Google\Chrome\User Data\Local State",
     },
     KnownBrowserDef {
         id: "edge",
         name: "Microsoft Edge",
         exe_name: "msedge.exe",
-        rel_paths: &[
-            r"Microsoft\Edge\Application\msedge.exe",
-        ],
+        rel_paths: &[r"Microsoft\Edge\Application\msedge.exe"],
         local_state_rel: r"Microsoft\Edge\User Data\Local State",
     },
 ];
@@ -159,9 +153,7 @@ pub fn discover_browsers() -> Vec<DiscoveredBrowser> {
             if !seen_ids.insert(id.clone()) {
                 continue;
             }
-            let profile_labels = local_state_rel
-                .map(read_chromium_profiles_safe)
-                .unwrap_or_default();
+            let profile_labels = local_state_rel.map(read_chromium_profiles_safe).unwrap_or_default();
             let profiles = if profile_labels.is_empty() {
                 vec!["Default".to_string()]
             } else {
@@ -444,7 +436,14 @@ pub fn discover_apps() -> Vec<DiscoveredApp> {
 fn discover_start_apps_aumids() -> Vec<DiscoveredApp> {
     let script = "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress";
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -628,7 +627,9 @@ fn launch_app_target(
         let clean_exe = routing::validate_executable_path_syntax(executable_path)?;
         let p = PathBuf::from(&clean_exe);
         if !p.is_file() {
-            return Err(format!("Executable for '{target_name}' was not found at '{clean_exe}'."));
+            return Err(format!(
+                "Executable for '{target_name}' was not found at '{clean_exe}'."
+            ));
         }
         let reused = if arguments.is_empty() {
             focus_existing_window_for_exe(&p)
@@ -663,7 +664,9 @@ fn launch_app_target(
     if !shortcut_path.trim().is_empty() {
         let sp = PathBuf::from(shortcut_path.trim());
         if !sp.is_file() {
-            return Err(format!("Shortcut for '{target_name}' was not found at '{shortcut_path}'."));
+            return Err(format!(
+                "Shortcut for '{target_name}' was not found at '{shortcut_path}'."
+            ));
         }
         let verb = HSTRING::from("open");
         let file = HSTRING::from(sp.as_os_str());
@@ -1002,10 +1005,10 @@ pub fn test_launch(
                 let mut exe = am.executable_path.clone();
                 let mut aumid = am.aumid.clone();
                 let mut shortcut = String::new();
-                if exe.is_empty() && aumid.is_empty()
+                if exe.is_empty()
+                    && aumid.is_empty()
                     && let Some(disc) = cache.apps.iter().find(|d| {
-                        d.id.eq_ignore_ascii_case(&am.id)
-                            || d.display_name.eq_ignore_ascii_case(&am.display_name)
+                        d.id.eq_ignore_ascii_case(&am.id) || d.display_name.eq_ignore_ascii_case(&am.display_name)
                     })
                 {
                     exe = disc.executable_path.clone();
@@ -1090,7 +1093,11 @@ mod tests {
                 "  BROWSER: id={} name={} exe={} profiles={:?} source={}",
                 b.id, b.name, b.executable_path, b.profiles, b.source
             );
-            assert!(Path::new(&b.executable_path).is_file(), "browser exe missing: {}", b.executable_path);
+            assert!(
+                Path::new(&b.executable_path).is_file(),
+                "browser exe missing: {}",
+                b.executable_path
+            );
         }
 
         // Verify cache reload latency is fast (< 50ms even unoptimized debug; typically < 5ms).
@@ -1136,7 +1143,11 @@ mod tests {
         }
 
         // Check required direct browser & Notepad routes (never bad_command).
-        for (cmd, expected_id) in [("Open Brave", "brave"), ("Open Chrome", "chrome"), ("Open Edge", "edge")] {
+        for (cmd, expected_id) in [
+            ("Open Brave", "brave"),
+            ("Open Chrome", "chrome"),
+            ("Open Edge", "edge"),
+        ] {
             match routing::route_command(cmd, &prefs, &reloaded, &ctx) {
                 routing::RouteDecision::Launch(LaunchPlan::Browser {
                     browser_id,
@@ -1158,7 +1169,9 @@ mod tests {
                 shortcut_path,
                 ..
             }) => {
-                println!("ROUTE 'Open Notepad' -> name={target_name} exe={executable_path} aumid={aumid} lnk={shortcut_path}");
+                println!(
+                    "ROUTE 'Open Notepad' -> name={target_name} exe={executable_path} aumid={aumid} lnk={shortcut_path}"
+                );
                 assert_eq!(target_name, "Notepad");
                 assert!(
                     !executable_path.is_empty() || !aumid.is_empty() || !shortcut_path.is_empty(),
@@ -1176,7 +1189,9 @@ mod tests {
                 message,
             } => {
                 let names: Vec<&str> = candidates.iter().map(|c| c.display_name.as_str()).collect();
-                println!("DISAMBIGUATE 'Open my coding app' -> alias='{suggested_alias}' candidates={names:?} msg='{message}'");
+                println!(
+                    "DISAMBIGUATE 'Open my coding app' -> alias='{suggested_alias}' candidates={names:?} msg='{message}'"
+                );
                 assert_eq!(suggested_alias, "my coding app");
                 assert!(candidates.len() <= 3);
             }
@@ -1184,14 +1199,25 @@ mod tests {
         }
 
         // Check test_launch fails gracefully (never bad_command) for missing manual exe path.
-        let bad = test_launch("app", "missing", Some(r"C:\NonExistent\WingsuitMissing.exe"), &prefs, &reloaded);
+        let bad = test_launch(
+            "app",
+            "missing",
+            Some(r"C:\NonExistent\WingsuitMissing.exe"),
+            &prefs,
+            &reloaded,
+        );
         assert!(!bad.ok);
         let msg = bad.error_message.unwrap_or_default();
         assert!(!msg.contains("bad_command"), "unexpected raw error: {msg}");
         println!("MISSING_EXE_MSG: {msg}");
 
         // Check multi-step prompt routes to agent with privacy-safe hints.
-        match routing::route_command("Open WhatsApp and message Nana I'll call later", &prefs, &reloaded, &ctx) {
+        match routing::route_command(
+            "Open WhatsApp and message Nana I'll call later",
+            &prefs,
+            &reloaded,
+            &ctx,
+        ) {
             routing::RouteDecision::PassToAgent { routing_hints, .. } => {
                 let hint = routing_hints.expect("expected whatsapp hint");
                 println!("PASS_TO_AGENT HINT: {:?}", serde_json::to_string(&hint).unwrap());

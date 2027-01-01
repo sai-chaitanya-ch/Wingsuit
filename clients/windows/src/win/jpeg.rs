@@ -112,7 +112,9 @@ impl Jpeg {
                 .Initialize(&stream, WICBitmapEncoderNoCache)
                 .map_err(err("png init"))?;
             let mut frame: Option<IWICBitmapFrameEncode> = None;
-            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut()).map_err(err("png frame"))?;
+            encoder
+                .CreateNewFrame(&mut frame, std::ptr::null_mut())
+                .map_err(err("png frame"))?;
             let frame = frame.ok_or("png: no frame")?;
             frame.Initialize(None).map_err(err("png frame init"))?;
             frame.SetSize(img.width, img.height).map_err(err("png size"))?;
@@ -214,7 +216,11 @@ mod tests {
                 data[i + 3] = 255;
             }
         }
-        let img = Bgra { width: w, height: h, data };
+        let img = Bgra {
+            width: w,
+            height: h,
+            data,
+        };
         let key = DiffKey {
             width: w,
             height: h,
