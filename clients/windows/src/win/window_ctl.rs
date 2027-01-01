@@ -8,7 +8,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsIconic, IsZoomed, PostMessageW, SC_CLOSE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindowAsync, WM_SYSCOMMAND,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, WM_SYSCOMMAND,
 };
 
 use super::probe;
@@ -39,7 +39,7 @@ fn find_target_window(exe_name: &str) -> Result<HWND, String> {
     Ok(matches[0])
 }
 
-/// Apply a safe Win32 window action (`minimize`, `maximize`, `restore`, `snap_left`, `snap_right`, `close`).
+/// Apply a safe Win32 window action (`focus`, `minimize`, `maximize`, `restore`, `snap_left`, `snap_right`, `close`).
 /// Note: callers MUST obtain explicit user confirmation before passing `WindowOp::Close`.
 pub fn execute(app: &str, op: WindowOp) -> Result<String, String> {
     let (canonical, exe) = resolve_app_exe(app)
@@ -47,6 +47,15 @@ pub fn execute(app: &str, op: WindowOp) -> Result<String, String> {
     let hwnd = find_target_window(exe)?;
 
     match op {
+        WindowOp::Focus => {
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(hwnd);
+            }
+            Ok(format!("Switched to {canonical}."))
+        }
         WindowOp::Close => {
             // Polite SC_CLOSE honors the application's own unsaved-work dialog.
             unsafe {

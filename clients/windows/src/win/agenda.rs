@@ -143,18 +143,16 @@ pub fn parse_ics_events(ics: &str, max_items: usize) -> Vec<AgendaEvent> {
                 "DTSTART" => ev.start = format_ics_dt(&val),
                 "DTEND" => ev.end = format_ics_dt(&val),
                 "LOCATION" => {
-                    if val.starts_with("https://meet.google.com/") || val.contains("zoom.us/") {
+                    if is_safe_meeting_url(&val) {
                         ev.meet_url = val.clone();
                     }
                     ev.location = val;
                 }
-                "DESCRIPTION" | "URL" => {
-                    if ev.meet_url.is_empty() {
-                        for tok in val.split_whitespace() {
-                            if tok.starts_with("https://meet.google.com/") || tok.contains("zoom.us/") {
-                                ev.meet_url = tok.to_string();
-                                break;
-                            }
+                "DESCRIPTION" | "URL" if ev.meet_url.is_empty() => {
+                    for tok in val.split_whitespace() {
+                        if is_safe_meeting_url(tok) {
+                            ev.meet_url = tok.to_string();
+                            break;
                         }
                     }
                 }
@@ -259,6 +257,24 @@ pub fn spoken_summary(snap: &AgendaSnapshot) -> String {
     }
 }
 
+/// Accept only `https://` Google Meet or Zoom links (blocks `javascript:` / fake hosts / quotes).
+pub fn is_safe_meeting_url(raw: &str) -> bool {
+    let Ok(clean) = crate::routing::sanitize_url(raw) else {
+        return false;
+    };
+    let low = clean.to_ascii_lowercase();
+    if low.starts_with("https://meet.google.com/") {
+        return true;
+    }
+    if let Some(host) = crate::routing::extract_host(&clean)
+        && low.starts_with("https://")
+        && (host == "zoom.us" || host.ends_with(".zoom.us"))
+    {
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +287,15 @@ mod tests {
         assert_eq!(evs[0].summary, "Weekly Syncwith Team");
         assert_eq!(evs[0].start, "2026-12-28 09:30Z");
         assert_eq!(evs[0].meet_url, "https://meet.google.com/abc-defg-hij");
+    }
+
+    #[test]
+    fn rejects_unsafe_or_spoofed_meeting_urls() {
+        assert!(is_safe_meeting_url("https://meet.google.com/abc-defg-hij"));
+        assert!(is_safe_meeting_url("https://us02web.zoom.us/j/123456789"));
+        assert!(!is_safe_meeting_url("javascript://zoom.us/%0aalert(1)"));
+        assert!(!is_safe_meeting_url("https://evil.com/zoom.us/j/123"));
+        assert!(!is_safe_meeting_url("https://meet.google.com/a');alert(1)//"));
+        assert!(!is_safe_meeting_url("http://zoom.us/j/123"));
     }
 }

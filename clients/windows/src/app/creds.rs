@@ -118,6 +118,48 @@ pub fn has_custom(account: &str) -> bool {
     has_with_prefix(&default_prefix(), account)
 }
 
+/// Sanitize a Wi-Fi network ID into a strictly bounded Windows Credential Manager slot name.
+/// Returns `None` if empty or invalid.
+pub fn wifi_secret_account(network_id: &str) -> Option<String> {
+    let mut clean = String::new();
+    for ch in network_id.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            clean.push(ch.to_ascii_lowercase());
+        } else if ch.is_whitespace() && !clean.ends_with('-') && !clean.is_empty() {
+            clean.push('-');
+        }
+    }
+    let clean = clean.trim_matches('-');
+    if clean.is_empty() {
+        return None;
+    }
+    let capped: String = clean.chars().take(48).collect();
+    Some(format!("WIFI_PORTAL_PW_{capped}"))
+}
+
+pub fn save_wifi_secret(network_id: &str, value: &str) -> Result<(), String> {
+    let slot = wifi_secret_account(network_id).ok_or("Invalid Wi-Fi network ID.")?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Portal password cannot be empty".into());
+    }
+    save_with_prefix(&default_prefix(), &slot, trimmed)
+}
+
+pub fn read_wifi_secret(network_id: &str) -> Option<String> {
+    let slot = wifi_secret_account(network_id)?;
+    read_with_prefix(&default_prefix(), &slot).filter(|v| !v.is_empty())
+}
+
+pub fn has_wifi_secret(network_id: &str) -> bool {
+    wifi_secret_account(network_id).is_some_and(|slot| has_with_prefix(&default_prefix(), &slot))
+}
+
+pub fn delete_wifi_secret(network_id: &str) -> Result<(), String> {
+    let slot = wifi_secret_account(network_id).ok_or("Invalid Wi-Fi network ID.")?;
+    delete_with_prefix(&default_prefix(), &slot)
+}
+
 pub fn delete(account: &str) -> Result<(), String> {
     if !KEY_ACCOUNTS.contains(&account) {
         return Err(format!("Unsupported API key name: {account}"));

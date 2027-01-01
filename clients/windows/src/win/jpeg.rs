@@ -191,3 +191,69 @@ impl Jpeg {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{DiffKey, FrameDiffTracker};
+    use std::time::Instant;
+
+    #[test]
+    fn bench_frame_diff_vs_wic_jpeg_encode_1920x1200() {
+        let _ = crate::win::init();
+        let enc = Jpeg::new().expect("WIC JPEG encoder");
+        let w = 1920u32;
+        let h = 1200u32;
+        let mut data = vec![0u8; (w as usize) * (h as usize) * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                data[i] = (x % 255) as u8;
+                data[i + 1] = (y % 255) as u8;
+                data[i + 2] = ((x ^ y) % 255) as u8;
+                data[i + 3] = 255;
+            }
+        }
+        let img = Bgra { width: w, height: h, data };
+        let key = DiffKey {
+            width: w,
+            height: h,
+            origin_x: 0,
+            origin_y: 0,
+            owner_pid: None,
+            owner_start: None,
+        };
+        let mut tracker = FrameDiffTracker::default();
+        assert_eq!(tracker.diff(&img, key.clone()), None); // warm baseline
+
+        let mut static_sum = 0.0;
+        let iters = 5;
+        for _ in 0..iters {
+            let t0 = Instant::now();
+            assert_eq!(tracker.diff(&img, key.clone()), Some(vec![]));
+            static_sum += t0.elapsed().as_secs_f64() * 1000.0;
+        }
+        let mut changed = img.clone();
+        changed.data[(600 * w as usize + 960) * 4] ^= 0xFF;
+        let t_chg = Instant::now();
+        let rect = tracker.diff(&changed, key.clone());
+        let changed_diff_ms = t_chg.elapsed().as_secs_f64() * 1000.0;
+        assert!(matches!(rect, Some(ref r) if r.len() == 4));
+
+        let mut enc_sum = 0.0;
+        let mut jpeg_len = 0usize;
+        for _ in 0..iters {
+            let t0 = Instant::now();
+            let bytes = enc.encode(&img).expect("encode jpeg");
+            enc_sum += t0.elapsed().as_secs_f64() * 1000.0;
+            jpeg_len = bytes.len();
+        }
+        println!(
+            "FRAME_BENCH_1920x1200 diff_static_avg_ms={:.2} diff_1px_ms={:.2} wic_jpeg_avg_ms={:.2} jpeg_bytes={}",
+            static_sum / iters as f64,
+            changed_diff_ms,
+            enc_sum / iters as f64,
+            jpeg_len
+        );
+    }
+}

@@ -260,6 +260,10 @@ pub struct WinCapture {
     target: Option<TargetBinding>,
     /// Optional UIA client for best-effort focused password-field masking.
     uia: Option<IUIAutomation>,
+    /// Post-redaction pixel-diff tracker enabling FrameMeta.changed_rect and JPEG reuse on static frames.
+    diff: frame::FrameDiffTracker,
+    last_jpeg: Option<Vec<u8>>,
+    last_changed_rect: Option<Vec<i64>>,
 }
 
 const ES_PASSWORD_STYLE: isize = 0x0020;
@@ -352,6 +356,9 @@ impl WinCapture {
             target,
             // SAFETY: COM is initialized (MTA) by win::init.
             uia: unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok() },
+            diff: frame::FrameDiffTracker::default(),
+            last_jpeg: None,
+            last_changed_rect: None,
         })
     }
 
@@ -465,7 +472,7 @@ impl WinCapture {
     }
 
     fn encode(
-        &self,
+        &mut self,
         img: Bgra,
         owner: Option<TargetBinding>,
         crop_origin: [f64; 2],
@@ -488,8 +495,29 @@ impl WinCapture {
                 (x2 > x1 && y2 > y1).then_some([x1, y1, x2 - x1, y2 - y1])
             })
             .collect();
+        // Diff runs STRICTLY AFTER password/sensitive-window blackouts and fit(),
+        // so sensitive pixels never enter luma state or leak via changed_rect.
+        let key = frame::DiffKey {
+            width: img.width,
+            height: img.height,
+            origin_x: crop_origin[0].round() as i64,
+            origin_y: crop_origin[1].round() as i64,
+            owner_pid: owner.map(|t| t.pid),
+            owner_start: owner.map(|t| t.start_time),
+        };
+        let changed = self.diff.diff(&img, key);
+        let jpeg = if changed.as_deref() == Some(&[])
+            && let Some(cached) = self.last_jpeg.as_ref()
+        {
+            cached.clone()
+        } else {
+            let encoded = self.jpeg.encode(&img)?;
+            self.last_jpeg = Some(encoded.clone());
+            encoded
+        };
+        self.last_changed_rect = changed;
         Ok(Frame {
-            jpeg: self.jpeg.encode(&img)?,
+            jpeg,
             width: img.width,
             height: img.height,
             owner,
@@ -608,6 +636,10 @@ impl Capture for WinCapture {
         let origin = [plan.region[0], plan.region[1]];
         frame::blackout_rects(&mut img, origin, &masks);
         self.encode(img, Some(target), origin, &masks)
+    }
+
+    fn last_changed_rect(&self) -> Option<Vec<i64>> {
+        self.last_changed_rect.clone()
     }
 }
 

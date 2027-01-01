@@ -334,6 +334,122 @@ pub fn capture_unavailable(session: Option<u32>, supported: Result<bool, String>
     }
 }
 
+/// Conservative full-resolution Rec.601 luma differ for redacted frames.
+/// Tracks every pixel so even a single 1x1 high-contrast UI change (cursor dot,
+/// checkbox tick, typed char, status LED) triggers a dirty tile, while subtle
+/// region shifts trigger via the tile-mean threshold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffKey {
+    pub width: u32,
+    pub height: u32,
+    pub origin_x: i64,
+    pub origin_y: i64,
+    pub owner_pid: Option<u32>,
+    pub owner_start: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+pub struct FrameDiffTracker {
+    key: Option<DiffKey>,
+    prev_luma: Vec<u8>,
+}
+
+impl FrameDiffTracker {
+    /// Pixel delta >= 12/255 immediately marks its tile dirty (no missed 1px icons/text).
+    pub const PIXEL_DIFF_THRESHOLD: u8 = 12;
+    /// Mean absolute delta >= 2.0/255 across a tile marks subtle shading/hover changes dirty.
+    pub const TILE_MEAN_THRESHOLD: f64 = 2.0;
+    pub const TILE_SIZE: u32 = 32;
+
+    /// Compare an ALREADY-REDACTED fitted `img` against the previous frame.
+    /// Returns:
+    /// - `None` when baseline is missing or key (size/origin/owner) changed (full frame).
+    /// - `Some(vec![])` when zero tiles crossed either threshold (unchanged frame).
+    /// - `Some(vec![x, y, w, h])` tight bounding box of dirty tiles in frame pixels.
+    pub fn diff(&mut self, img: &Bgra, key: DiffKey) -> Option<Vec<i64>> {
+        let w = img.width as usize;
+        let h = img.height as usize;
+        let count = w.saturating_mul(h);
+        if count == 0 || img.data.len() < count * 4 {
+            self.key = None;
+            self.prev_luma.clear();
+            return None;
+        }
+        let mut luma = Vec::with_capacity(count);
+        for px in img.data[..count * 4].chunks_exact(4) {
+            let y = ((px[0] as u32) * 29 + (px[1] as u32) * 150 + (px[2] as u32) * 77) >> 8;
+            luma.push(y as u8);
+        }
+
+        let same_key = self.key.as_ref() == Some(&key) && self.prev_luma.len() == luma.len();
+        if !same_key {
+            self.key = Some(key);
+            self.prev_luma = luma;
+            return None;
+        }
+
+        let tile = Self::TILE_SIZE as usize;
+        let tiles_x = w.div_ceil(tile);
+        let tiles_y = h.div_ceil(tile);
+        let mut min_x = usize::MAX;
+        let mut min_y = usize::MAX;
+        let mut max_x = 0usize;
+        let mut max_y = 0usize;
+        let mut any_dirty = false;
+
+        for ty in 0..tiles_y {
+            let y0 = ty * tile;
+            let y1 = (y0 + tile).min(h);
+            for tx in 0..tiles_x {
+                let x0 = tx * tile;
+                let x1 = (x0 + tile).min(w);
+                let mut sum_diff: u64 = 0;
+                let mut pixels: u64 = 0;
+                let mut dirty = false;
+                for y in y0..y1 {
+                    let row = y * w;
+                    for x in x0..x1 {
+                        let idx = row + x;
+                        let d = luma[idx].abs_diff(self.prev_luma[idx]);
+                        if d >= Self::PIXEL_DIFF_THRESHOLD {
+                            dirty = true;
+                        }
+                        sum_diff += d as u64;
+                        pixels += 1;
+                    }
+                }
+                if !dirty && pixels > 0 && (sum_diff as f64 / pixels as f64) >= Self::TILE_MEAN_THRESHOLD {
+                    dirty = true;
+                }
+                if dirty {
+                    any_dirty = true;
+                    min_x = min_x.min(x0);
+                    min_y = min_y.min(y0);
+                    max_x = max_x.max(x1);
+                    max_y = max_y.max(y1);
+                }
+            }
+        }
+
+        self.prev_luma = luma;
+        if !any_dirty {
+            Some(Vec::new())
+        } else {
+            Some(vec![
+                min_x as i64,
+                min_y as i64,
+                (max_x - min_x) as i64,
+                (max_y - min_y) as i64,
+            ])
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.key = None;
+        self.prev_luma.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,5 +851,97 @@ mod tests {
         assert_eq!((edge.width, edge.height), (240, 108));
         assert_eq!(edge.px(10, 8), &[0x33, 0x64, 0xFF, 0xFF]);
         assert_eq!(edge.px(238, 106), &[40, 80, 120, 255]);
+    }
+
+    #[test]
+    fn frame_diff_tracker_detects_single_pixel_subtle_shift_and_ignores_identical() {
+        let mut tracker = FrameDiffTracker::default();
+        let key = DiffKey {
+            width: 128,
+            height: 96,
+            origin_x: 0,
+            origin_y: 0,
+            owner_pid: None,
+            owner_start: None,
+        };
+        let base = solid(128, 96, [40, 40, 40]);
+
+        // First frame establishes baseline (full frame => None).
+        assert_eq!(tracker.diff(&base, key.clone()), None);
+        // Identical frame => empty dirty rect [].
+        assert_eq!(tracker.diff(&base, key.clone()), Some(vec![]));
+
+        // Single sharp 1x1 pixel change (e.g., dot/caret/status LED) MUST be caught.
+        let mut one_px = base.clone();
+        let idx = (50 * 128 + 70) * 4;
+        one_px.data[idx] = 200;
+        one_px.data[idx + 1] = 200;
+        one_px.data[idx + 2] = 200;
+        assert_eq!(tracker.diff(&one_px, key.clone()), Some(vec![64, 32, 32, 32]));
+
+        // Subtle uniform +4 hover tint inside one tile (below 1px threshold 12, above mean 2.0) MUST be caught.
+        let mut hover = one_px.clone();
+        for y in 0..32 {
+            for x in 0..32 {
+                let i = (y * 128 + x) * 4;
+                hover.data[i] = 44;
+                hover.data[i + 1] = 44;
+                hover.data[i + 2] = 44;
+            }
+        }
+        assert_eq!(tracker.diff(&hover, key.clone()), Some(vec![0, 0, 32, 32]));
+
+        // Tiny imperceptible ±1 shimmer everywhere MUST stay unchanged ([]).
+        let mut shimmer = hover.clone();
+        for px in shimmer.data.chunks_exact_mut(4) {
+            px[0] = px[0].saturating_add(1);
+            px[1] = px[1].saturating_add(1);
+            px[2] = px[2].saturating_add(1);
+        }
+        assert_eq!(tracker.diff(&shimmer, key.clone()), Some(vec![]));
+
+        // Owner or origin change resets cache and emits full frame (None).
+        let mut new_owner = key.clone();
+        new_owner.owner_pid = Some(1234);
+        assert_eq!(tracker.diff(&shimmer, new_owner), None);
+
+        // Monitor origin shift resets cache and emits full frame (None).
+        let mut moved_origin = key.clone();
+        moved_origin.origin_x = 1920;
+        assert_eq!(tracker.diff(&shimmer, moved_origin), None);
+
+        // Re-baseline at moved origin, then resize resets cache and emits full frame (None).
+        let resized = solid(160, 96, [40, 40, 40]);
+        let mut resized_key = key.clone();
+        resized_key.width = 160;
+        assert_eq!(tracker.diff(&resized, resized_key), None);
+    }
+
+    #[test]
+    fn frame_diff_tracker_after_blackout_never_leaks_redacted_pixels() {
+        let mut tracker = FrameDiffTracker::default();
+        let key = DiffKey {
+            width: 128,
+            height: 96,
+            origin_x: 0,
+            origin_y: 0,
+            owner_pid: None,
+            owner_start: None,
+        };
+        let mask = [[32.0, 32.0, 32.0, 32.0]];
+        let mut frame1 = solid(128, 96, [40, 40, 40]);
+        // Secret text pixel inside the password box changes between frames.
+        frame1.data[(40 * 128 + 40) * 4] = 250;
+        blackout_rects(&mut frame1, [0.0, 0.0], &mask);
+        assert_eq!(tracker.diff(&frame1, key.clone()), None);
+
+        let mut frame2 = solid(128, 96, [40, 40, 40]);
+        frame2.data[(40 * 128 + 40) * 4] = 10;
+        blackout_rects(&mut frame2, [0.0, 0.0], &mask);
+        assert_eq!(
+            tracker.diff(&frame2, key),
+            Some(vec![]),
+            "changes strictly inside redacted password rect must never leak via changed_rect"
+        );
     }
 }

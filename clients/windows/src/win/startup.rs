@@ -418,13 +418,14 @@ pub fn start_task(task: &StartupTask) -> Result<String, String> {
         return Err(format!("No command configured for '{}'", task.name));
     }
 
-    // Use cmd.exe /C for shell PATH resolution (handles npm .cmd shims like `omniroute` cleanly)
-    // without flashing a console window (`CREATE_NO_WINDOW`).
+    // Use cmd.exe /C only for validated shell commands (handles npm .cmd shims like `omniroute`
+    // cleanly) without flashing a console window (`CREATE_NO_WINDOW`).
     let mut cmd = if cmd_str.ends_with(".exe") && std::path::Path::new(cmd_str).exists() {
         let mut c = Command::new(cmd_str);
         c.args(&task.args);
         c
     } else {
+        validate_shell_command_and_args(cmd_str, &task.args)?;
         let mut c = Command::new("cmd.exe");
         c.arg("/C").arg(cmd_str).args(&task.args);
         c
@@ -530,9 +531,41 @@ where
     });
 }
 
+/// Reject shell chaining metacharacters and control characters before invoking `cmd.exe /C`.
+pub fn validate_shell_command_and_args(command: &str, args: &[String]) -> Result<(), String> {
+    let is_unsafe = |s: &str| {
+        s.chars()
+            .any(|c| c.is_control() || matches!(c, '&' | '|' | ';' | '<' | '>' | '`' | '^' | '%' | '"'))
+    };
+    if is_unsafe(command) {
+        return Err(format!(
+            "Refusing to run startup command containing unsafe shell characters: '{command}'"
+        ));
+    }
+    for a in args {
+        if is_unsafe(a) {
+            return Err(format!(
+                "Refusing to run startup argument containing unsafe shell characters: '{a}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_shell_injection_in_startup_commands() {
+        assert!(validate_shell_command_and_args("omniroute", &[]).is_ok());
+        assert!(validate_shell_command_and_args("ollama", &["serve".into()]).is_ok());
+        assert!(validate_shell_command_and_args(r"d:\Temp\Projects\Wingsuit\scripts\start-whisper-local.cmd", &[]).is_ok());
+        assert!(validate_shell_command_and_args("omniroute & calc.exe", &[]).is_err());
+        assert!(validate_shell_command_and_args("omniroute", &["serve|whoami".into()]).is_err());
+        assert!(validate_shell_command_and_args("omniroute%PATH%", &[]).is_err());
+        assert!(validate_shell_command_and_args("omniroute\ncalc", &[]).is_err());
+    }
 
     #[test]
     fn sorts_and_renumbers_startup_priority_deterministically() {

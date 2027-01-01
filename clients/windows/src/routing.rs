@@ -515,7 +515,7 @@ pub fn sanitize_url(raw: &str) -> Result<String, String> {
     if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("Invalid URL: contains whitespace or control characters.".to_string());
     }
-    if trimmed.contains(['\\', '"', '\'', '<', '>', '`']) {
+    if trimmed.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';', '$', '(', ')']) {
         return Err("Invalid URL: contains unsafe characters.".to_string());
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -1205,9 +1205,10 @@ fn match_website<'a>(prefs: &'a RoutingPreferences, target: &str) -> Option<&'a 
     let mut best: Option<(u8, u8, &WebsiteMapping)> = None;
     for wm in &prefs.website_mappings {
         let mut match_quality = 0u8;
-        if norm_token(&wm.id) == q_norm || norm_token(&wm.name) == q_norm {
-            match_quality = 3;
-        } else if wm.aliases.iter().any(|a| norm_token(a) == q_norm) {
+        if norm_token(&wm.id) == q_norm
+            || norm_token(&wm.name) == q_norm
+            || wm.aliases.iter().any(|a| norm_token(a) == q_norm)
+        {
             match_quality = 3;
         } else if let Some(ref host) = q_host
             && wm.domains.iter().any(|d| {
@@ -2319,6 +2320,22 @@ mod tests {
                 }
                 other => panic!("expected fast website route for '{cmd}', got {other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn sanitize_url_rejects_shell_metacharacters_and_keeps_normal_query_params() {
+        assert!(sanitize_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").is_ok());
+        assert!(sanitize_url("https://example.com/path/to/page?tab=settings").is_ok());
+        for bad in [
+            "https://example.com/?a=1&whoami",
+            "https://example.com/foo|calc",
+            "https://example.com/foo;notepad",
+            "https://example.com/$(id)",
+            "https://example.com/`whoami`",
+            "https://example.com/a\r\nb",
+        ] {
+            assert!(sanitize_url(bad).is_err(), "expected error for {bad:?}");
         }
     }
 

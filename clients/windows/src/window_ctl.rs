@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowOp {
+    Focus,
     Minimize,
     Maximize,
     Restore,
@@ -17,6 +18,7 @@ pub enum WindowOp {
 impl WindowOp {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "focus" | "switch" | "focus_window" | "activate" => Some(Self::Focus),
             "minimize" | "minimize_window" | "minimise" => Some(Self::Minimize),
             "maximize" | "maximize_window" | "maximise" => Some(Self::Maximize),
             "restore" | "restore_window" => Some(Self::Restore),
@@ -33,6 +35,7 @@ impl WindowOp {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Focus => "focus",
             Self::Minimize => "minimize",
             Self::Maximize => "maximize",
             Self::Restore => "restore",
@@ -116,8 +119,12 @@ pub fn parse_window_command(input: &str) -> Option<WindowCommand> {
         return None;
     }
 
-    // English: "minimize notepad", "maximize the chrome window", "close edge"
+    // English: "switch to chrome", "focus notepad", "minimize notepad", "maximize the chrome window", "close edge"
     for (prefix, op) in [
+        ("switch to ", WindowOp::Focus),
+        ("focus ", WindowOp::Focus),
+        ("bring ", WindowOp::Focus),
+        ("activate ", WindowOp::Focus),
         ("minimize ", WindowOp::Minimize),
         ("minimise ", WindowOp::Minimize),
         ("maximize ", WindowOp::Maximize),
@@ -128,6 +135,8 @@ pub fn parse_window_command(input: &str) -> Option<WindowCommand> {
         if let Some(rest) = cleaned.strip_prefix(prefix) {
             let name = rest
                 .trim_start_matches("the ")
+                .trim_end_matches(" to the front")
+                .trim_end_matches(" to front")
                 .trim_end_matches(" window")
                 .trim();
             if let Some((canonical, exe)) = resolve_app_exe(name) {
@@ -184,6 +193,9 @@ pub fn parse_window_command(input: &str) -> Option<WindowCommand> {
         (" minimize karo", WindowOp::Minimize),
         (" maximize karo", WindowOp::Maximize),
         (" restore karo", WindowOp::Restore),
+        (" par jao", WindowOp::Focus),
+        (" pe jao", WindowOp::Focus),
+        (" focus karo", WindowOp::Focus),
         (" left mein lagao", WindowOp::SnapLeft),
         (" right mein lagao", WindowOp::SnapRight),
         (" left me lagao", WindowOp::SnapLeft),
@@ -232,6 +244,18 @@ mod tests {
 
         let hi_s = parse_window_command("chrome ko right mein lagao").unwrap();
         assert_eq!(hi_s.op, WindowOp::SnapRight);
+
+        let f = parse_window_command("switch to chrome").unwrap();
+        assert_eq!(f.op, WindowOp::Focus);
+        assert_eq!(f.exe_name, "chrome.exe");
+        assert!(!f.requires_confirm);
+
+        let fb = parse_window_command("bring notepad to front").unwrap();
+        assert_eq!(fb.op, WindowOp::Focus);
+        assert_eq!(fb.exe_name, "notepad.exe");
+
+        let hi_f = parse_window_command("notepad par jao").unwrap();
+        assert_eq!(hi_f.op, WindowOp::Focus);
 
         // Wingsuit itself and unknown apps are never matched.
         assert!(parse_window_command("close wingsuit").is_none());
