@@ -543,10 +543,769 @@ pub fn extract_host(raw: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-/// True when `raw` looks like a bare domain (e.g. `youtube.com`, `docs.github.com/rust`).
+/// Optimal String Alignment (restricted Damerau-Levenshtein) distance.
+/// Counts insertions, deletions, substitutions, and adjacent transpositions.
+pub fn osa_distance(a: &str, b: &str) -> usize {
+    let sa: Vec<char> = a.chars().collect();
+    let sb: Vec<char> = b.chars().collect();
+    let m = sa.len();
+    let n = sb.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+        row[0] = i;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(sa[i - 1] != sb[j - 1]);
+            let mut val = (dp[i - 1][j] + 1).min(dp[i][j - 1] + 1).min(dp[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && sa[i - 1] == sb[j - 2] && sa[i - 2] == sb[j - 1] {
+                val = val.min(dp[i - 2][j - 2] + 1);
+            }
+            dp[i][j] = val;
+        }
+    }
+    dp[m][n]
+}
+
+/// Conservative typo threshold based on query length.
+/// Tokens of length <= 3 never fuzzy-match unrelated apps/sites.
+pub fn max_fuzzy_dist(len: usize) -> usize {
+    match len {
+        0..=3 => 0,
+        4..=6 => 1,
+        _ => 2,
+    }
+}
+
+/// Return the unique closest match within `max_fuzzy_dist(query.chars().count())`.
+/// Exact-distance ties between distinct item ids return `None` to avoid guessing.
+fn pick_unique_fuzzy<'a, T>(query: &str, items: impl IntoIterator<Item = (&'a str, Vec<String>, T)>) -> Option<T> {
+    let q_len = query.chars().count();
+    let max_d = max_fuzzy_dist(q_len);
+    if max_d == 0 {
+        return None;
+    }
+    let mut best_d = usize::MAX;
+    let mut best_id: Option<&'a str> = None;
+    let mut best_val: Option<T> = None;
+    let mut tied = false;
+
+    for (id, keys, val) in items {
+        let Some(d) = keys
+            .into_iter()
+            .filter(|k| !k.is_empty() && k.chars().count().abs_diff(q_len) <= max_d)
+            .map(|k| osa_distance(query, &k))
+            .min()
+        else {
+            continue;
+        };
+        if d > max_d {
+            continue;
+        }
+        if d < best_d {
+            best_d = d;
+            best_id = Some(id);
+            best_val = Some(val);
+            tied = false;
+        } else if d == best_d && best_id != Some(id) {
+            tied = true;
+        }
+    }
+    if tied { None } else { best_val }
+}
+
+/// Strictly percent-encode a search query so the resulting URL passes `sanitize_url`.
+fn percent_encode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.trim().bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push('%');
+            out.push_str(&format!("{b:02X}"));
+        }
+    }
+    out
+}
+
+fn google_search_url(query: &str) -> Result<String, String> {
+    let enc = percent_encode_query(query);
+    if enc.is_empty() {
+        return Err("Search query cannot be empty.".to_string());
+    }
+    sanitize_url(&format!("https://www.google.com/search?q={enc}"))
+}
+
+fn is_localhost_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h == "localhost" || h == "127.0.0.1"
+}
+
+fn is_unsafe_target_or_flag(raw: &str) -> bool {
+    let t = raw.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if t.starts_with('-') {
+        return true;
+    }
+    if t.chars().any(|c| c.is_control()) {
+        return true;
+    }
+    if t.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';', '$', '(', ')']) {
+        return true;
+    }
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("vbscript:") || low.starts_with("data:") {
+        return true;
+    }
+    if let Some(idx) = low.find("://") {
+        let scheme = &low[..idx];
+        return scheme != "http" && scheme != "https";
+    }
+    false
+}
+
+/// Curated built-in web catalog for zero-config instant opening.
+/// User entries in PC Knowledge always take higher priority.
+#[derive(Debug, Clone, Copy)]
+pub struct BuiltinSite {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
+    pub aliases: &'static [&'static str],
+}
+
+pub const BUILTIN_WEB_CATALOG: &[BuiltinSite] = &[
+    // Developer & Cloud
+    BuiltinSite {
+        id: "github",
+        name: "GitHub",
+        url: "https://github.com",
+        aliases: &["github", "gh"],
+    },
+    BuiltinSite {
+        id: "gitlab",
+        name: "GitLab",
+        url: "https://gitlab.com",
+        aliases: &["gitlab"],
+    },
+    BuiltinSite {
+        id: "bitbucket",
+        name: "Bitbucket",
+        url: "https://bitbucket.org",
+        aliases: &["bitbucket"],
+    },
+    BuiltinSite {
+        id: "stackoverflow",
+        name: "Stack Overflow",
+        url: "https://stackoverflow.com",
+        aliases: &["stackoverflow", "stack overflow"],
+    },
+    BuiltinSite {
+        id: "vercel",
+        name: "Vercel",
+        url: "https://vercel.com",
+        aliases: &["vercel"],
+    },
+    BuiltinSite {
+        id: "netlify",
+        name: "Netlify",
+        url: "https://app.netlify.com",
+        aliases: &["netlify"],
+    },
+    BuiltinSite {
+        id: "supabase",
+        name: "Supabase",
+        url: "https://supabase.com/dashboard",
+        aliases: &["supabase"],
+    },
+    BuiltinSite {
+        id: "firebase",
+        name: "Firebase",
+        url: "https://console.firebase.google.com",
+        aliases: &["firebase"],
+    },
+    BuiltinSite {
+        id: "cloudflare",
+        name: "Cloudflare",
+        url: "https://dash.cloudflare.com",
+        aliases: &["cloudflare"],
+    },
+    BuiltinSite {
+        id: "railway",
+        name: "Railway",
+        url: "https://railway.app",
+        aliases: &["railway"],
+    },
+    BuiltinSite {
+        id: "render",
+        name: "Render",
+        url: "https://dashboard.render.com",
+        aliases: &["render"],
+    },
+    BuiltinSite {
+        id: "aws",
+        name: "AWS Console",
+        url: "https://console.aws.amazon.com",
+        aliases: &["aws", "aws console"],
+    },
+    BuiltinSite {
+        id: "azure",
+        name: "Azure Portal",
+        url: "https://portal.azure.com",
+        aliases: &["azure", "azure portal"],
+    },
+    BuiltinSite {
+        id: "gcp",
+        name: "Google Cloud",
+        url: "https://console.cloud.google.com",
+        aliases: &["gcp", "google cloud"],
+    },
+    BuiltinSite {
+        id: "dockerhub",
+        name: "Docker Hub",
+        url: "https://hub.docker.com",
+        aliases: &["docker hub", "dockerhub"],
+    },
+    BuiltinSite {
+        id: "npm",
+        name: "npm",
+        url: "https://www.npmjs.com",
+        aliases: &["npm", "npmjs"],
+    },
+    BuiltinSite {
+        id: "crates",
+        name: "crates.io",
+        url: "https://crates.io",
+        aliases: &["crates", "crates.io"],
+    },
+    BuiltinSite {
+        id: "pypi",
+        name: "PyPI",
+        url: "https://pypi.org",
+        aliases: &["pypi"],
+    },
+    BuiltinSite {
+        id: "mdn",
+        name: "MDN Web Docs",
+        url: "https://developer.mozilla.org",
+        aliases: &["mdn", "mdn docs"],
+    },
+    BuiltinSite {
+        id: "replit",
+        name: "Replit",
+        url: "https://replit.com",
+        aliases: &["replit"],
+    },
+    BuiltinSite {
+        id: "codepen",
+        name: "CodePen",
+        url: "https://codepen.io",
+        aliases: &["codepen"],
+    },
+    BuiltinSite {
+        id: "postman",
+        name: "Postman",
+        url: "https://web.postman.co",
+        aliases: &["postman"],
+    },
+    BuiltinSite {
+        id: "linear",
+        name: "Linear",
+        url: "https://linear.app",
+        aliases: &["linear"],
+    },
+    BuiltinSite {
+        id: "jira",
+        name: "Jira",
+        url: "https://www.atlassian.com/software/jira",
+        aliases: &["jira"],
+    },
+    BuiltinSite {
+        id: "confluence",
+        name: "Confluence",
+        url: "https://www.atlassian.com/software/confluence",
+        aliases: &["confluence"],
+    },
+    BuiltinSite {
+        id: "trello",
+        name: "Trello",
+        url: "https://trello.com",
+        aliases: &["trello"],
+    },
+    BuiltinSite {
+        id: "asana",
+        name: "Asana",
+        url: "https://app.asana.com",
+        aliases: &["asana"],
+    },
+    BuiltinSite {
+        id: "sentry",
+        name: "Sentry",
+        url: "https://sentry.io",
+        aliases: &["sentry"],
+    },
+    BuiltinSite {
+        id: "datadog",
+        name: "Datadog",
+        url: "https://app.datadoghq.com",
+        aliases: &["datadog"],
+    },
+    BuiltinSite {
+        id: "stripe",
+        name: "Stripe",
+        url: "https://dashboard.stripe.com",
+        aliases: &["stripe"],
+    },
+    BuiltinSite {
+        id: "twilio",
+        name: "Twilio",
+        url: "https://console.twilio.com",
+        aliases: &["twilio"],
+    },
+    BuiltinSite {
+        id: "leetcode",
+        name: "LeetCode",
+        url: "https://leetcode.com",
+        aliases: &["leetcode"],
+    },
+    BuiltinSite {
+        id: "hackerrank",
+        name: "HackerRank",
+        url: "https://www.hackerrank.com",
+        aliases: &["hackerrank"],
+    },
+    // AI & ML
+    BuiltinSite {
+        id: "chatgpt",
+        name: "ChatGPT",
+        url: "https://chatgpt.com",
+        aliases: &["chatgpt", "chat gpt"],
+    },
+    BuiltinSite {
+        id: "claude",
+        name: "Claude",
+        url: "https://claude.ai",
+        aliases: &["claude"],
+    },
+    BuiltinSite {
+        id: "gemini",
+        name: "Gemini",
+        url: "https://gemini.google.com",
+        aliases: &["gemini"],
+    },
+    BuiltinSite {
+        id: "perplexity",
+        name: "Perplexity",
+        url: "https://www.perplexity.ai",
+        aliases: &["perplexity"],
+    },
+    BuiltinSite {
+        id: "huggingface",
+        name: "Hugging Face",
+        url: "https://huggingface.co",
+        aliases: &["huggingface", "hugging face"],
+    },
+    BuiltinSite {
+        id: "colab",
+        name: "Google Colab",
+        url: "https://colab.research.google.com",
+        aliases: &["colab", "google colab"],
+    },
+    BuiltinSite {
+        id: "kaggle",
+        name: "Kaggle",
+        url: "https://www.kaggle.com",
+        aliases: &["kaggle"],
+    },
+    BuiltinSite {
+        id: "openai",
+        name: "OpenAI Platform",
+        url: "https://platform.openai.com",
+        aliases: &["openai", "openai platform"],
+    },
+    BuiltinSite {
+        id: "anthropic",
+        name: "Anthropic Console",
+        url: "https://console.anthropic.com",
+        aliases: &["anthropic", "anthropic console"],
+    },
+    // Productivity & Design
+    BuiltinSite {
+        id: "notion",
+        name: "Notion",
+        url: "https://www.notion.so",
+        aliases: &["notion"],
+    },
+    BuiltinSite {
+        id: "figma",
+        name: "Figma",
+        url: "https://www.figma.com",
+        aliases: &["figma"],
+    },
+    BuiltinSite {
+        id: "canva",
+        name: "Canva",
+        url: "https://www.canva.com",
+        aliases: &["canva"],
+    },
+    BuiltinSite {
+        id: "excalidraw",
+        name: "Excalidraw",
+        url: "https://excalidraw.com",
+        aliases: &["excalidraw"],
+    },
+    BuiltinSite {
+        id: "miro",
+        name: "Miro",
+        url: "https://miro.com",
+        aliases: &["miro"],
+    },
+    BuiltinSite {
+        id: "loom",
+        name: "Loom",
+        url: "https://www.loom.com",
+        aliases: &["loom"],
+    },
+    BuiltinSite {
+        id: "dropbox",
+        name: "Dropbox",
+        url: "https://www.dropbox.com",
+        aliases: &["dropbox"],
+    },
+    BuiltinSite {
+        id: "airtable",
+        name: "Airtable",
+        url: "https://airtable.com",
+        aliases: &["airtable"],
+    },
+    // Google Workspace
+    BuiltinSite {
+        id: "google",
+        name: "Google",
+        url: "https://www.google.com",
+        aliases: &["google", "google search"],
+    },
+    BuiltinSite {
+        id: "gmail",
+        name: "Gmail",
+        url: "https://mail.google.com",
+        aliases: &["gmail", "google mail"],
+    },
+    BuiltinSite {
+        id: "google-drive",
+        name: "Google Drive",
+        url: "https://drive.google.com",
+        aliases: &["google drive", "gdrive", "drive"],
+    },
+    BuiltinSite {
+        id: "google-docs",
+        name: "Google Docs",
+        url: "https://docs.google.com",
+        aliases: &["google docs", "gdocs", "docs"],
+    },
+    BuiltinSite {
+        id: "google-sheets",
+        name: "Google Sheets",
+        url: "https://sheets.google.com",
+        aliases: &["google sheets", "gsheets", "sheets"],
+    },
+    BuiltinSite {
+        id: "google-slides",
+        name: "Google Slides",
+        url: "https://slides.google.com",
+        aliases: &["google slides", "gslides", "slides"],
+    },
+    BuiltinSite {
+        id: "google-calendar",
+        name: "Google Calendar",
+        url: "https://calendar.google.com",
+        aliases: &["google calendar", "gcal", "calendar"],
+    },
+    BuiltinSite {
+        id: "google-meet",
+        name: "Google Meet",
+        url: "https://meet.google.com",
+        aliases: &["google meet", "gmeet", "meet"],
+    },
+    BuiltinSite {
+        id: "google-maps",
+        name: "Google Maps",
+        url: "https://maps.google.com",
+        aliases: &["maps", "google maps"],
+    },
+    BuiltinSite {
+        id: "google-translate",
+        name: "Google Translate",
+        url: "https://translate.google.com",
+        aliases: &["translate", "google translate"],
+    },
+    BuiltinSite {
+        id: "google-photos",
+        name: "Google Photos",
+        url: "https://photos.google.com",
+        aliases: &["google photos", "photos"],
+    },
+    BuiltinSite {
+        id: "google-keep",
+        name: "Google Keep",
+        url: "https://keep.google.com",
+        aliases: &["google keep", "keep"],
+    },
+    BuiltinSite {
+        id: "google-news",
+        name: "Google News",
+        url: "https://news.google.com",
+        aliases: &["google news"],
+    },
+    // Social & Comms
+    BuiltinSite {
+        id: "youtube",
+        name: "YouTube",
+        url: "https://www.youtube.com",
+        aliases: &["youtube", "yt"],
+    },
+    BuiltinSite {
+        id: "youtube-music",
+        name: "YouTube Music",
+        url: "https://music.youtube.com",
+        aliases: &["youtube music", "yt music", "ytmusic"],
+    },
+    BuiltinSite {
+        id: "linkedin",
+        name: "LinkedIn",
+        url: "https://www.linkedin.com",
+        aliases: &["linkedin"],
+    },
+    BuiltinSite {
+        id: "x",
+        name: "X",
+        url: "https://x.com",
+        aliases: &["x", "twitter"],
+    },
+    BuiltinSite {
+        id: "instagram",
+        name: "Instagram",
+        url: "https://www.instagram.com",
+        aliases: &["instagram", "insta", "ig"],
+    },
+    BuiltinSite {
+        id: "facebook",
+        name: "Facebook",
+        url: "https://www.facebook.com",
+        aliases: &["facebook", "fb"],
+    },
+    BuiltinSite {
+        id: "threads",
+        name: "Threads",
+        url: "https://www.threads.net",
+        aliases: &["threads"],
+    },
+    BuiltinSite {
+        id: "reddit",
+        name: "Reddit",
+        url: "https://www.reddit.com",
+        aliases: &["reddit"],
+    },
+    BuiltinSite {
+        id: "whatsapp",
+        name: "WhatsApp Web",
+        url: "https://web.whatsapp.com",
+        aliases: &["whatsapp", "whatsapp web", "wa"],
+    },
+    BuiltinSite {
+        id: "telegram",
+        name: "Telegram Web",
+        url: "https://web.telegram.org",
+        aliases: &["telegram", "telegram web"],
+    },
+    BuiltinSite {
+        id: "discord",
+        name: "Discord",
+        url: "https://discord.com/app",
+        aliases: &["discord"],
+    },
+    BuiltinSite {
+        id: "slack",
+        name: "Slack",
+        url: "https://app.slack.com",
+        aliases: &["slack"],
+    },
+    BuiltinSite {
+        id: "teams",
+        name: "Microsoft Teams",
+        url: "https://teams.microsoft.com",
+        aliases: &["teams", "microsoft teams"],
+    },
+    BuiltinSite {
+        id: "zoom",
+        name: "Zoom",
+        url: "https://zoom.us",
+        aliases: &["zoom"],
+    },
+    BuiltinSite {
+        id: "outlook",
+        name: "Outlook",
+        url: "https://outlook.live.com",
+        aliases: &["outlook"],
+    },
+    BuiltinSite {
+        id: "protonmail",
+        name: "Proton Mail",
+        url: "https://mail.proton.me",
+        aliases: &["protonmail", "proton mail"],
+    },
+    // Media, Shopping & Reference
+    BuiltinSite {
+        id: "spotify",
+        name: "Spotify",
+        url: "https://open.spotify.com",
+        aliases: &["spotify"],
+    },
+    BuiltinSite {
+        id: "netflix",
+        name: "Netflix",
+        url: "https://www.netflix.com",
+        aliases: &["netflix"],
+    },
+    BuiltinSite {
+        id: "primevideo",
+        name: "Prime Video",
+        url: "https://www.primevideo.com",
+        aliases: &["prime video", "primevideo"],
+    },
+    BuiltinSite {
+        id: "twitch",
+        name: "Twitch",
+        url: "https://www.twitch.tv",
+        aliases: &["twitch"],
+    },
+    BuiltinSite {
+        id: "soundcloud",
+        name: "SoundCloud",
+        url: "https://soundcloud.com",
+        aliases: &["soundcloud"],
+    },
+    BuiltinSite {
+        id: "amazon",
+        name: "Amazon",
+        url: "https://www.amazon.com",
+        aliases: &["amazon"],
+    },
+    BuiltinSite {
+        id: "flipkart",
+        name: "Flipkart",
+        url: "https://www.flipkart.com",
+        aliases: &["flipkart"],
+    },
+    BuiltinSite {
+        id: "ebay",
+        name: "eBay",
+        url: "https://www.ebay.com",
+        aliases: &["ebay"],
+    },
+    BuiltinSite {
+        id: "wikipedia",
+        name: "Wikipedia",
+        url: "https://www.wikipedia.org",
+        aliases: &["wikipedia", "wiki"],
+    },
+    BuiltinSite {
+        id: "hackernews",
+        name: "Hacker News",
+        url: "https://news.ycombinator.com",
+        aliases: &["hacker news", "hackernews", "hn"],
+    },
+    BuiltinSite {
+        id: "medium",
+        name: "Medium",
+        url: "https://medium.com",
+        aliases: &["medium"],
+    },
+    BuiltinSite {
+        id: "substack",
+        name: "Substack",
+        url: "https://substack.com",
+        aliases: &["substack"],
+    },
+    BuiltinSite {
+        id: "imdb",
+        name: "IMDb",
+        url: "https://www.imdb.com",
+        aliases: &["imdb"],
+    },
+    BuiltinSite {
+        id: "coursera",
+        name: "Coursera",
+        url: "https://www.coursera.org",
+        aliases: &["coursera"],
+    },
+    BuiltinSite {
+        id: "udemy",
+        name: "Udemy",
+        url: "https://www.udemy.com",
+        aliases: &["udemy"],
+    },
+    BuiltinSite {
+        id: "duolingo",
+        name: "Duolingo",
+        url: "https://www.duolingo.com",
+        aliases: &["duolingo"],
+    },
+    BuiltinSite {
+        id: "swiggy",
+        name: "Swiggy",
+        url: "https://www.swiggy.com",
+        aliases: &["swiggy"],
+    },
+    BuiltinSite {
+        id: "zomato",
+        name: "Zomato",
+        url: "https://www.zomato.com",
+        aliases: &["zomato"],
+    },
+    BuiltinSite {
+        id: "airbnb",
+        name: "Airbnb",
+        url: "https://www.airbnb.com",
+        aliases: &["airbnb"],
+    },
+];
+
+/// Normalize a domain or `localhost:<port>` shorthand into a validated URL.
+fn normalize_web_url(raw: &str) -> Result<String, String> {
+    let t = raw.trim();
+    let candidate = if t.starts_with("http://") || t.starts_with("https://") {
+        t.to_string()
+    } else if let Some(host) = extract_host(t)
+        && is_localhost_host(&host)
+    {
+        format!("http://{t}")
+    } else {
+        format!("https://{t}")
+    };
+    sanitize_url(&candidate)
+}
+
+/// True when `raw` looks like a bare domain (`youtube.com`, `docs.rs`) or `localhost:<port>`.
 pub fn looks_like_domain(raw: &str) -> bool {
     let s = raw.trim();
-    if s.is_empty() || s.chars().any(char::is_whitespace) || s.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';'])
+    if s.is_empty()
+        || s.starts_with('-')
+        || s.chars().any(|c| c.is_whitespace() || c.is_control())
+        || s.contains(['\\', '"', '\'', '<', '>', '`', '&', '|', ';', '$', '(', ')'])
     {
         return false;
     }
@@ -556,9 +1315,25 @@ pub fn looks_like_domain(raw: &str) -> bool {
     if s.contains("://") {
         return false;
     }
+    let authority = s.split(['/', '?', '#']).next().unwrap_or("");
+    if let Some((host_part, port_part)) = authority.rsplit_once(':') {
+        let host_l = host_part.to_ascii_lowercase();
+        if is_localhost_host(&host_l) {
+            return !port_part.is_empty()
+                && port_part.bytes().all(|b| b.is_ascii_digit())
+                && port_part.parse::<u16>().is_ok_and(|p| p > 0);
+        }
+        // Reject non-numeric schemes like `javascript:alert(1)` or `mailto:a@b`.
+        if !port_part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
     let Some(host) = extract_host(s) else {
         return false;
     };
+    if is_localhost_host(&host) {
+        return true;
+    }
     if host.ends_with(".exe") || host.ends_with(".lnk") || host.ends_with(".bat") || host.ends_with(".cmd") {
         return false;
     }
@@ -1130,7 +1905,7 @@ fn parse_open_intent(raw: &str) -> Option<ParsedOpenIntent> {
     })
 }
 
-/// Resolve a browser preference by id, name, or common alias (`brave`, `chrome`, `edge`, `msedge`).
+/// Resolve a browser preference by id, name, alias, or typo-tolerant OSA distance.
 pub fn resolve_browser<'a>(prefs: &'a RoutingPreferences, query: &str) -> Option<&'a BrowserPreference> {
     let q = norm_token(query);
     if q.is_empty() {
@@ -1139,8 +1914,10 @@ pub fn resolve_browser<'a>(prefs: &'a RoutingPreferences, query: &str) -> Option
     let mapped_id = match q.as_str() {
         "brave" | "brave browser" => Some("brave"),
         "chrome" | "google chrome" | "google" => Some("chrome"),
-        "edge" | "microsoft edge" | "msedge" | "ms edge" => Some("edge"),
-        "firefox" | "mozilla firefox" => Some("firefox"),
+        "edge" | "edg" | "microsoft edge" | "msedge" | "ms edge" => Some("edge"),
+        "firefox" | "mozilla firefox" | "ff" => Some("firefox"),
+        "opera" => Some("opera"),
+        "vivaldi" => Some("vivaldi"),
         _ => None,
     };
     if let Some(id) = mapped_id
@@ -1156,11 +1933,59 @@ pub fn resolve_browser<'a>(prefs: &'a RoutingPreferences, query: &str) -> Option
     {
         return Some(b);
     }
-    // Word prefix match when unambiguous (`"brave"` -> `"Brave Browser"`).
-    if q.len() >= 3 {
-        return prefs.browsers.iter().find(|b| norm_token(&b.name).starts_with(&q));
+    // Word prefix match when unambiguous (`"brav"` -> `"Brave Browser"`).
+    if q.len() >= 4 {
+        let mut pref: Vec<&BrowserPreference> = prefs
+            .browsers
+            .iter()
+            .filter(|b| norm_token(&b.id).starts_with(&q) || norm_token(&b.name).starts_with(&q))
+            .collect();
+        if pref.len() == 1 {
+            return pref.pop();
+        }
     }
-    None
+    // Typo-tolerant OSA match across browser ids and common aliases (rejecting ties).
+    pick_unique_fuzzy(
+        &q,
+        prefs.browsers.iter().map(|b| {
+            let mut keys = vec![norm_token(&b.id), norm_token(&b.name)];
+            if b.id.eq_ignore_ascii_case("chrome") {
+                keys.push("chrome".to_string());
+                keys.push("google chrome".to_string());
+            } else if b.id.eq_ignore_ascii_case("edge") {
+                keys.push("edge".to_string());
+                keys.push("msedge".to_string());
+            } else if b.id.eq_ignore_ascii_case("firefox") {
+                keys.push("firefox".to_string());
+            } else if b.id.eq_ignore_ascii_case("brave") {
+                keys.push("brave".to_string());
+            }
+            (b.id.as_str(), keys, b)
+        }),
+    )
+}
+
+fn match_builtin_site(target: &str) -> Option<&'static BuiltinSite> {
+    let q = norm_token(target);
+    if q.is_empty() {
+        return None;
+    }
+    if let Some(site) = BUILTIN_WEB_CATALOG
+        .iter()
+        .find(|s| norm_token(s.id) == q || norm_token(s.name) == q || s.aliases.iter().any(|a| norm_token(a) == q))
+    {
+        return Some(site);
+    }
+    pick_unique_fuzzy(
+        &q,
+        BUILTIN_WEB_CATALOG.iter().map(|s| {
+            let mut keys = vec![norm_token(s.id), norm_token(s.name)];
+            for a in s.aliases {
+                keys.push(norm_token(a));
+            }
+            (s.id, keys, s)
+        }),
+    )
 }
 
 fn default_browser(prefs: &RoutingPreferences) -> Option<&BrowserPreference> {
@@ -1205,7 +2030,19 @@ fn match_website<'a>(prefs: &'a RoutingPreferences, target: &str) -> Option<&'a 
             best = Some((rank, match_quality, wm));
         }
     }
-    best.map(|(_, _, wm)| wm)
+    if let Some(wm) = best.map(|(_, _, wm)| wm) {
+        return Some(wm);
+    }
+    pick_unique_fuzzy(
+        &q_norm,
+        prefs.website_mappings.iter().map(|wm| {
+            let mut keys = vec![norm_token(&wm.id), norm_token(&wm.name)];
+            for a in &wm.aliases {
+                keys.push(norm_token(a));
+            }
+            (wm.id.as_str(), keys, wm)
+        }),
+    )
 }
 
 /// Match an explicit/learned/auto app mapping with strict precedence.
@@ -1224,7 +2061,19 @@ fn match_app_mapping<'a>(prefs: &'a RoutingPreferences, target: &str) -> Option<
             best = Some((rank, am));
         }
     }
-    best.map(|(_, am)| am)
+    if let Some(am) = best.map(|(_, am)| am) {
+        return Some(am);
+    }
+    pick_unique_fuzzy(
+        &q_norm,
+        prefs.app_mappings.iter().map(|am| {
+            let mut keys = vec![norm_token(&am.id), norm_token(&am.display_name)];
+            for a in &am.aliases {
+                keys.push(norm_token(a));
+            }
+            (am.id.as_str(), keys, am)
+        }),
+    )
 }
 
 fn find_discovered_app<'a>(cache: &'a AppDiscoveryCache, query: &str) -> Option<&'a DiscoveredApp> {
@@ -1249,7 +2098,7 @@ fn find_discovered_app<'a>(cache: &'a AppDiscoveryCache, query: &str) -> Option<
         return Some(exact[0]);
     }
     // Pass 2: prefix match when query is specific enough.
-    if q.len() >= 3 {
+    if q.len() >= 4 {
         let mut pref: Vec<&DiscoveredApp> = cache
             .apps
             .iter()
@@ -1267,7 +2116,17 @@ fn find_discovered_app<'a>(cache: &'a AppDiscoveryCache, query: &str) -> Option<
             }
         }
     }
-    None
+    // Pass 3: conservative OSA fuzzy match (0 distance for <=3 chars, rejects ties).
+    pick_unique_fuzzy(
+        &q,
+        cache.apps.iter().map(|a| {
+            let mut keys = vec![norm_token(&a.id), norm_token(&a.display_name)];
+            for al in &a.aliases {
+                keys.push(norm_token(al));
+            }
+            (a.id.as_str(), keys, a)
+        }),
+    )
 }
 
 /// Check if the requested target is blocked by `Private App` scope.
@@ -1715,16 +2574,21 @@ pub fn route_command(
                 profile: Some(b.default_profile.clone()),
             })
         } else if looks_like_domain(&intent.target) {
-            let full_url = if intent.target.starts_with("http://") || intent.target.starts_with("https://") {
-                intent.target.clone()
-            } else {
-                format!("https://{}", intent.target)
-            };
+            let clean_url = normalize_web_url(&intent.target).ok();
             let b = override_browser.or_else(|| default_browser(&merged_prefs));
             Some(RoutingHint {
                 app: None,
-                display_name: extract_host(&full_url),
-                url: sanitize_url(&full_url).ok(),
+                display_name: clean_url.as_deref().and_then(extract_host),
+                url: clean_url,
+                browser: b.map(|x| x.id.clone()),
+                profile: b.map(|x| x.default_profile.clone()),
+            })
+        } else if let Some(site) = match_builtin_site(&intent.target) {
+            let b = override_browser.or_else(|| default_browser(&merged_prefs));
+            Some(RoutingHint {
+                app: Some(site.id.to_string()),
+                display_name: Some(site.name.to_string()),
+                url: Some(site.url.to_string()),
                 browser: b.map(|x| x.id.clone()),
                 profile: b.map(|x| x.default_profile.clone()),
             })
@@ -1737,16 +2601,34 @@ pub fn route_command(
         };
     }
 
+    // Refuse dangerous schemes, CLI flags, and shell metacharacters immediately.
+    if is_unsafe_target_or_flag(&intent.target) {
+        return RouteDecision::Error {
+            message: format!(
+                "Refused unsafe target '{}'. Only safe http:// and https:// websites or apps can be opened.",
+                intent.target
+            ),
+        };
+    }
+
     let is_personal_generic = intent.target.to_ascii_lowercase().starts_with("my ");
 
-    // Resolve optional browser override ("open YouTube in Chrome").
+    // Resolve optional browser override ("open github on crome" / "open YouTube in Chrome").
     let browser_override = if let Some(ref bq) = intent.browser_override {
+        if is_unsafe_target_or_flag(bq) {
+            return RouteDecision::Error {
+                message: format!("Refused unsafe browser name '{bq}'."),
+            };
+        }
         match resolve_browser(&merged_prefs, bq) {
             Some(b) => Some(b),
             None => {
-                // Unknown target after "in" might actually be a multi-word app name,
-                // only error if target matches a known website or domain.
-                if match_website(&merged_prefs, &intent.target).is_some() || looks_like_domain(&intent.target) {
+                // Unknown target after "in/on" might actually be a multi-word app name,
+                // only error if target matches a known website, builtin site, or domain.
+                if match_website(&merged_prefs, &intent.target).is_some()
+                    || match_builtin_site(&intent.target).is_some()
+                    || looks_like_domain(&intent.target)
+                {
                     return RouteDecision::Error {
                         message: format!(
                             "Could not find a configured browser matching '{bq}'. Available browsers: {}.",
@@ -1766,7 +2648,7 @@ pub fn route_command(
         None
     };
 
-    // 1. Website mappings (explicit > learned > auto).
+    // 1. User PC Knowledge website mappings (highest priority: explicit > learned > auto).
     if let Some(wm) = match_website(&merged_prefs, &intent.target) {
         if let Some(blocked) = check_private_scope(session, &wm.name, true) {
             return blocked;
@@ -1809,14 +2691,9 @@ pub fn route_command(
         });
     }
 
-    // 2. Direct URL or domain (e.g. "open github.com" or "open https://example.com").
+    // 2. Direct URL, bare domain, or `localhost:<port>` (e.g. "open docs.rs on edge").
     if looks_like_domain(&intent.target) {
-        let candidate_url = if intent.target.starts_with("http://") || intent.target.starts_with("https://") {
-            intent.target.clone()
-        } else {
-            format!("https://{}", intent.target)
-        };
-        let clean_url = match sanitize_url(&candidate_url) {
+        let clean_url = match normalize_web_url(&intent.target) {
             Ok(u) => u,
             Err(e) => return RouteDecision::Error { message: e },
         };
@@ -1841,14 +2718,46 @@ pub fn route_command(
         });
     }
 
-    // 3. Refuse dangerous schemes explicitly if user tried "open file://..." or "open javascript:...".
-    if intent.target.contains("://") || intent.target.to_ascii_lowercase().starts_with("javascript:") {
-        return RouteDecision::Error {
-            message: format!(
-                "Refused unsafe URL '{}'. Only http:// and https:// websites can be opened.",
-                intent.target
-            ),
+    // 3. Explicit browser clause ("open <target> on <browser>") ALWAYS resolves as web navigation:
+    //    PC Knowledge (done above) -> domain/localhost (done above) -> built-in catalog -> safe search.
+    //    Never fall back to a local `.exe` picker when the user explicitly named a browser.
+    if let Some(browser) = browser_override {
+        if let Some(site) = match_builtin_site(&intent.target) {
+            if let Some(blocked) = check_private_scope(session, site.name, true) {
+                return blocked;
+            }
+            let clean_url = match sanitize_url(site.url) {
+                Ok(u) => u,
+                Err(e) => return RouteDecision::Error { message: e },
+            };
+            return RouteDecision::Launch(LaunchPlan::Website {
+                id: site.id.to_string(),
+                target_name: site.name.to_string(),
+                url: clean_url,
+                browser_id: browser.id.clone(),
+                browser_name: browser.name.clone(),
+                executable_path: browser.executable_path.clone(),
+                profile: sanitize_profile_name(&browser.default_profile),
+                reuse_existing_window: true,
+            });
+        }
+        let search_url = match google_search_url(&intent.target) {
+            Ok(u) => u,
+            Err(e) => return RouteDecision::Error { message: e },
         };
+        if let Some(blocked) = check_private_scope(session, &intent.target, true) {
+            return blocked;
+        }
+        return RouteDecision::Launch(LaunchPlan::Website {
+            id: format!("search-{}", normalize_id(&intent.target)),
+            target_name: format!("Search: {}", intent.target),
+            url: search_url,
+            browser_id: browser.id.clone(),
+            browser_name: browser.name.clone(),
+            executable_path: browser.executable_path.clone(),
+            profile: sanitize_profile_name(&browser.default_profile),
+            reuse_existing_window: true,
+        });
     }
 
     // 4. Direct browser launch ("Open Brave", "Open Chrome", "Open Edge").
@@ -1908,7 +2817,7 @@ pub fn route_command(
         };
     }
 
-    // 7. Discovered installed app match (skip auto-match for "my ..." phrases so they disambiguate cleanly).
+    // 7. Discovered installed app match (prefer native installed app when no browser clause is given).
     if !is_personal_generic && let Some(disc) = find_discovered_app(cache, &intent.target) {
         if let Some(blocked) = check_private_scope(session, &disc.display_name, false) {
             return blocked;
@@ -1924,12 +2833,33 @@ pub fn route_command(
         });
     }
 
-    // 8. Disambiguation for unmatched app/alias requests (e.g. "Open my coding app").
+    // 8. Built-in web catalog fallback (zero-config web opening without manual PC Knowledge setup).
+    if !is_personal_generic && let Some(site) = match_builtin_site(&intent.target) {
+        if let Some(blocked) = check_private_scope(session, site.name, true) {
+            return blocked;
+        }
+        if let Some(browser) = default_browser(&merged_prefs)
+            && let Ok(clean_url) = sanitize_url(site.url)
+        {
+            return RouteDecision::Launch(LaunchPlan::Website {
+                id: site.id.to_string(),
+                target_name: site.name.to_string(),
+                url: clean_url,
+                browser_id: browser.id.clone(),
+                browser_name: browser.name.clone(),
+                executable_path: browser.executable_path.clone(),
+                profile: sanitize_profile_name(&browser.default_profile),
+                reuse_existing_window: true,
+            });
+        }
+    }
+
+    // 9. Disambiguation for unmatched app/alias requests (e.g. "Open my coding app").
     let candidates = find_disambiguation_candidates(&intent.target, cache, MAX_DISAMBIGUATION_CANDIDATES);
     let suggested_alias = intent.target.trim().to_ascii_lowercase();
     let message = if candidates.is_empty() {
         format!(
-            "Could not find an app or website matching '{}'. You can add a mapping in Personal Computer Preferences.",
+            "Could not find an app or website matching '{}'. You can add a mapping in PC Knowledge.",
             intent.target
         )
     } else {
@@ -2419,5 +3349,185 @@ mod tests {
         assert_eq!(profiles[0].name, "Personal");
         assert_eq!(profiles[1].directory, "Profile 2");
         assert_eq!(profiles[1].name, "Work");
+    }
+
+    #[test]
+    fn osa_distance_and_thresholds_handle_typos_and_transpositions() {
+        assert_eq!(osa_distance("chrome", "chrome"), 0);
+        assert_eq!(osa_distance("crome", "chrome"), 1);
+        assert_eq!(osa_distance("chorme", "chrome"), 1);
+        assert_eq!(osa_distance("githb", "github"), 1);
+        assert_eq!(osa_distance("youtub", "youtube"), 1);
+        assert_eq!(osa_distance("firefx", "firefox"), 1);
+        assert_eq!(osa_distance("brav", "brave"), 1);
+
+        assert_eq!(max_fuzzy_dist(0), 0);
+        assert_eq!(max_fuzzy_dist(3), 0);
+        assert_eq!(max_fuzzy_dist(4), 1);
+        assert_eq!(max_fuzzy_dist(6), 1);
+        assert_eq!(max_fuzzy_dist(7), 2);
+    }
+
+    #[test]
+    fn smart_open_routes_builtin_catalog_domains_localhost_and_typos() {
+        let prefs = default_preferences();
+        let mut cache = sample_cache();
+        cache.browsers.push(DiscoveredBrowser {
+            id: "firefox".into(),
+            name: "Mozilla Firefox".into(),
+            executable_path: r"C:\Program Files\Mozilla Firefox\firefox.exe".into(),
+            profiles: vec!["Default".into()],
+            profile_labels: vec![],
+            source: "standard_path".into(),
+        });
+        let ctx = SessionContext::default();
+
+        for (cmd, want_browser, want_url) in [
+            ("open github on crome", "chrome", "https://github.com"),
+            ("open githb in chorme", "chrome", "https://github.com"),
+            ("open youtub with brav", "brave", "https://www.youtube.com"),
+            ("open github using firefx", "firefox", "https://github.com"),
+            ("open github on edg", "edge", "https://github.com"),
+            ("open docs.rs on edge", "edge", "https://docs.rs"),
+            (
+                "open news.ycombinator.com on crome",
+                "chrome",
+                "https://news.ycombinator.com",
+            ),
+            ("open localhost:20128 on chrome", "chrome", "http://localhost:20128"),
+            ("open github", "brave", "https://github.com"),
+            ("open chatgpt", "brave", "https://chatgpt.com"),
+            ("open spotify on chrome", "chrome", "https://open.spotify.com"),
+        ] {
+            match route_command(cmd, &prefs, &cache, &ctx) {
+                RouteDecision::Launch(LaunchPlan::Website { browser_id, url, .. }) => {
+                    assert_eq!(browser_id, want_browser, "browser mismatch for '{cmd}'");
+                    assert_eq!(url, want_url, "url mismatch for '{cmd}'");
+                }
+                other => panic!("expected Website launch for '{cmd}', got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_browser_clause_falls_back_to_safe_search_instead_of_app_picker() {
+        let prefs = default_preferences();
+        let cache = sample_cache();
+        let ctx = SessionContext::default();
+
+        match route_command("open obscurebrand on crome", &prefs, &cache, &ctx) {
+            RouteDecision::Launch(LaunchPlan::Website { browser_id, url, .. }) => {
+                assert_eq!(browser_id, "chrome");
+                assert_eq!(url, "https://www.google.com/search?q=obscurebrand");
+            }
+            other => panic!("expected safe search fallback, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pc_knowledge_override_beats_builtin_web_catalog() {
+        let mut prefs = default_preferences();
+        prefs.website_mappings.push(WebsiteMapping {
+            id: "github".into(),
+            name: "GitHub Enterprise".into(),
+            url: "https://git.corp.example.com".into(),
+            domains: vec!["git.corp.example.com".into()],
+            aliases: vec!["github".into()],
+            browser_id: "edge".into(),
+            profile: "Default".into(),
+            reuse_existing_window: true,
+            source: "explicit".into(),
+        });
+        let cache = sample_cache();
+        let ctx = SessionContext::default();
+
+        match route_command("open github", &prefs, &cache, &ctx) {
+            RouteDecision::Launch(LaunchPlan::Website { browser_id, url, .. }) => {
+                assert_eq!(browser_id, "edge");
+                assert_eq!(url, "https://git.corp.example.com");
+            }
+            other => panic!("expected PC Knowledge override, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn smart_open_rejects_unsafe_schemes_flags_and_metacharacters() {
+        let prefs = default_preferences();
+        let cache = sample_cache();
+        let ctx = SessionContext::default();
+
+        for bad in [
+            "open file:///C:/Windows/win.ini on chrome",
+            "open javascript:alert(1) on chrome",
+            "open --remote-debugging-port=9222 on chrome",
+            "open github & calc on chrome",
+            "open example.com;whoami on chrome",
+            "open $(id) on chrome",
+            "open file:///etc/passwd",
+            "open --headless",
+        ] {
+            match route_command(bad, &prefs, &cache, &ctx) {
+                RouteDecision::Error { .. } => {}
+                other => panic!("expected Error refusal for '{bad}', got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn short_ambiguous_tokens_and_exact_ties_do_not_false_match() {
+        let prefs = default_preferences();
+        let mut cache = sample_cache();
+        cache.apps.push(DiscoveredApp {
+            id: "mapp1".into(),
+            display_name: "Calker".into(),
+            aliases: vec!["calker".into()],
+            launch_type: "exe".into(),
+            executable_path: r"C:\Apps\Calker.exe".into(),
+            shortcut_path: String::new(),
+            aumid: String::new(),
+            source: "app_paths".into(),
+        });
+        cache.apps.push(DiscoveredApp {
+            id: "mapp2".into(),
+            display_name: "Caltex".into(),
+            aliases: vec!["caltex".into()],
+            launch_type: "exe".into(),
+            executable_path: r"C:\Apps\Caltex.exe".into(),
+            shortcut_path: String::new(),
+            aumid: String::new(),
+            source: "app_paths".into(),
+        });
+        let ctx = SessionContext::default();
+
+        // <=3 chars must never fuzzy-match unrelated apps ("not" != "Notepad", "git" != "GitHub").
+        for short in ["open not", "open git", "open spk"] {
+            assert!(
+                !matches!(route_command(short, &prefs, &cache, &ctx), RouteDecision::Launch(_)),
+                "short token '{short}' should not fuzzy-launch"
+            );
+        }
+
+        // Exact-distance tie ("calke" vs "calker"=1 and "calte" vs ...): test pick_unique_fuzzy directly.
+        let tied = pick_unique_fuzzy(
+            "calkex",
+            [
+                ("a", vec!["calker".to_string()], 1),
+                ("b", vec!["caltex".to_string()], 2),
+            ],
+        );
+        assert_eq!(tied, None, "exact-distance ties must be rejected");
+    }
+
+    #[test]
+    fn builtin_catalog_has_broad_coverage_and_valid_urls() {
+        assert!(BUILTIN_WEB_CATALOG.len() >= 80, "len={}", BUILTIN_WEB_CATALOG.len());
+        for site in BUILTIN_WEB_CATALOG {
+            assert!(
+                sanitize_url(site.url).is_ok(),
+                "invalid builtin url for {}: {}",
+                site.id,
+                site.url
+            );
+        }
     }
 }
