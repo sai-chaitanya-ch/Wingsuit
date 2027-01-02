@@ -340,7 +340,21 @@ fn execute_resolved(resolved: &ResolvedOpen, activate: bool) -> Result<(), Strin
                 .map_err(|e| format!("open_failed: {e}"))?;
             Ok(())
         }
-        ResolvedOpen::Url { url, .. } => shell_execute_raw(url, activate),
+        ResolvedOpen::Url { url, .. } => {
+            let low = url.trim().to_ascii_lowercase();
+            if low.starts_with("http://") || low.starts_with("https://") {
+                let clean = crate::routing::sanitize_url(url).map_err(|e| format!("open_failed: {e}"))?;
+                if let Some(exe) = crate::win::routing::find_default_browser_exe() {
+                    Command::new(&exe)
+                        .arg(&clean)
+                        .spawn()
+                        .map_err(|e| format!("open_failed: {e}"))?;
+                    return Ok(());
+                }
+                return shell_execute_raw(&clean, activate);
+            }
+            shell_execute_raw(url, activate)
+        }
     }
 }
 

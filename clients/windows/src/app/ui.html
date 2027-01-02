@@ -1399,7 +1399,7 @@
       <div class="disambig-foot">
         <label class="check-row" style="font-size:11.5px;">
           <input type="checkbox" id="disambig-remember" checked />
-          <span id="disambig-remember-label">Remember alias in My Computer Preferences</span>
+          <span id="disambig-remember-label">Remember alias in PC Knowledge</span>
         </label>
         <button type="button" class="disambig-browse" id="disambig-browse">
           <span>&#8599;</span> Browse manually...
@@ -3672,7 +3672,7 @@
     state.disambigAlias = alias;
     const cleanWord = alias.replace(/^my\s+/i, "").trim();
     $("disambig-title").textContent = `Which app do you use for "${cleanWord}"?`;
-    $("disambig-remember-label").textContent = `Remember "${cleanWord}" in My Computer Preferences`;
+    $("disambig-remember-label").textContent = `Remember "${cleanWord}" in PC Knowledge`;
     const list = $("disambig-list");
     list.innerHTML = "";
     const candidates = res.candidates || [];

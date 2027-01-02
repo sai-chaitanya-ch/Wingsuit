@@ -137,6 +137,27 @@ const KNOWN_BROWSERS: &[KnownBrowserDef] = &[
         rel_paths: &[r"Microsoft\Edge\Application\msedge.exe"],
         local_state_rel: r"Microsoft\Edge\User Data\Local State",
     },
+    KnownBrowserDef {
+        id: "firefox",
+        name: "Mozilla Firefox",
+        exe_name: "firefox.exe",
+        rel_paths: &[r"Mozilla Firefox\firefox.exe"],
+        local_state_rel: "",
+    },
+    KnownBrowserDef {
+        id: "opera",
+        name: "Opera",
+        exe_name: "opera.exe",
+        rel_paths: &[r"Opera\opera.exe", r"Opera\launcher.exe"],
+        local_state_rel: "",
+    },
+    KnownBrowserDef {
+        id: "vivaldi",
+        name: "Vivaldi",
+        exe_name: "vivaldi.exe",
+        rel_paths: &[r"Vivaldi\Application\vivaldi.exe"],
+        local_state_rel: r"Vivaldi\User Data\Local State",
+    },
 ];
 
 pub fn discover_browsers() -> Vec<DiscoveredBrowser> {
@@ -191,7 +212,11 @@ pub fn discover_browsers() -> Vec<DiscoveredBrowser> {
         }
         if let Some(exe_path) = exe_found {
             seen_ids.insert(def.id.to_string());
-            let profile_labels = read_chromium_profiles_safe(def.local_state_rel);
+            let profile_labels = if def.local_state_rel.is_empty() {
+                Vec::new()
+            } else {
+                read_chromium_profiles_safe(def.local_state_rel)
+            };
             let profiles = if profile_labels.is_empty() {
                 vec!["Default".to_string()]
             } else {
@@ -242,7 +267,12 @@ fn classify_browser(client_key: &str, exe_path: &Path) -> Option<(String, String
 
     for def in KNOWN_BROWSERS {
         if fname == def.exe_name || key_low.contains(def.id) {
-            return Some((def.id.to_string(), def.name.to_string(), Some(def.local_state_rel)));
+            let ls = if def.local_state_rel.is_empty() {
+                None
+            } else {
+                Some(def.local_state_rel)
+            };
+            return Some((def.id.to_string(), def.name.to_string(), ls));
         }
     }
     if fname == "firefox.exe" || key_low.contains("firefox") {
@@ -577,6 +607,40 @@ fn resolve_browser_exe_fallback(browser_id: &str, configured_path: &str, cache: 
     None
 }
 
+fn is_chromium_browser(exe_path: &Path) -> bool {
+    let fname = exe_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        fname.as_str(),
+        "brave.exe" | "chrome.exe" | "msedge.exe" | "vivaldi.exe" | "arc.exe"
+    )
+}
+
+/// Return the best discovered browser executable path for direct `Command::new` URL launches.
+pub(crate) fn find_default_browser_exe() -> Option<PathBuf> {
+    let cache = load_cached_discovery();
+    let prefs = routing::preferences_path()
+        .map(|p| routing::load_preferences_from(&p))
+        .unwrap_or_default();
+    if let Some(exe) = resolve_browser_exe_fallback(&prefs.default_browser_id, "", &cache) {
+        return Some(exe);
+    }
+    cache
+        .browsers
+        .iter()
+        .map(|b| PathBuf::from(&b.executable_path))
+        .find(|p| p.is_file() && !launcher::is_denied_binary_or_ext(&p.to_string_lossy()))
+        .or_else(|| {
+            discover_browsers()
+                .into_iter()
+                .map(|b| PathBuf::from(b.executable_path))
+                .find(|p| p.is_file() && !launcher::is_denied_binary_or_ext(&p.to_string_lossy()))
+        })
+}
+
 fn launch_browser_with_optional_url(
     exe_path: &Path,
     profile: &str,
@@ -606,7 +670,9 @@ fn launch_browser_with_optional_url(
     }
 
     let mut cmd = Command::new(exe_path);
-    cmd.arg(format!("--profile-directory={clean_profile}"));
+    if is_chromium_browser(exe_path) {
+        cmd.arg(format!("--profile-directory={clean_profile}"));
+    }
     if let Some(ref u) = clean_url {
         cmd.arg(u);
     }
@@ -708,9 +774,7 @@ pub fn execute_launch_plan(plan: &LaunchPlan, cache: &AppDiscoveryCache) -> Resu
             ..
         } => {
             let exe = resolve_browser_exe_fallback(browser_id, executable_path, cache).ok_or_else(|| {
-                format!(
-                    "{browser_name} executable could not be found on this PC. Check its path in Personal Computer Preferences."
-                )
+                format!("{browser_name} executable could not be found on this PC. Check its path in PC Knowledge.")
             })?;
             let reused = launch_browser_with_optional_url(&exe, profile, Some(url), *reuse_existing_window)?;
             Ok((reused, format!("{} -> {}", exe.display(), url)))
@@ -723,9 +787,7 @@ pub fn execute_launch_plan(plan: &LaunchPlan, cache: &AppDiscoveryCache) -> Resu
             reuse_existing_window,
         } => {
             let exe = resolve_browser_exe_fallback(browser_id, executable_path, cache).ok_or_else(|| {
-                format!(
-                    "{browser_name} executable could not be found on this PC. Check its path in Personal Computer Preferences."
-                )
+                format!("{browser_name} executable could not be found on this PC. Check its path in PC Knowledge.")
             })?;
             let reused = launch_browser_with_optional_url(&exe, profile, None, *reuse_existing_window)?;
             Ok((reused, exe.to_string_lossy().into_owned()))
